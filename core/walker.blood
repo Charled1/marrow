@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The walking character: speed, facing, animation timing and what it bumps into.
+namespace engine.walker;
+
+@repr(C) @derive(Copy)
+pub struct Walker { x: f32, z: f32, vx: f32, vz: f32, facing: f32, idle: f32, walk: f32 }
+
+/// A round obstacle on the ground.
+@derive(Copy)
+pub struct Post { x: f32, z: f32, radius: f32 }
+
+/// A turned box on the ground, by its half sizes.
+@derive(Copy)
+pub struct Block { x: f32, z: f32, angle: f32, wide: f32, deep: f32 }
+
+pub const SPEED: f32 = 2.4
+const BODY: f32 = 0.28
+const PI: f32 = 3.1415927
+
+pub fn start() -> Walker { Walker { x: 0.6, z: 3.4, vx: 0.0, vz: 0.0, facing: PI, idle: 0.0, walk: 0.0 } }
+
+/// From standing at zero to full walking speed at one.
+pub fn pace(w: Walker) -> f32 {
+    let p = (w.vx * w.vx + w.vz * w.vz).sqrt() / SPEED
+    if p > 1.0 { 1.0 } else { p }
+}
+
+/// Moves towards the wanted direction (length zero to one), turning the short way round.
+pub fn step(mut w: Walker, wish_x: f32, wish_z: f32, dt: f32, idle_length: f32, walk_length: f32) {
+    let quick = if dt * 10.0 > 1.0 { 1.0 } else { dt * 10.0 }
+    w.vx = w.vx + (wish_x * SPEED - w.vx) * quick
+    w.vz = w.vz + (wish_z * SPEED - w.vz) * quick
+    w.x = w.x + w.vx * dt
+    w.z = w.z + w.vz * dt
+    if wish_x * wish_x + wish_z * wish_z > 0.0001 {
+        let gap = wish_x.atan2(wish_z) - w.facing
+        if gap > PI { gap = gap - 2.0 * PI }
+        if gap < -PI { gap = gap + 2.0 * PI }
+        w.facing = w.facing + gap * quick
+        if w.facing > PI { w.facing = w.facing - 2.0 * PI }
+        if w.facing < -PI { w.facing = w.facing + 2.0 * PI }
+    }
+    w.idle = w.idle + dt
+    if w.idle >= idle_length { w.idle = 0.0 }
+    // The feet keep up with the ground: a slow walk plays slowly.
+    w.walk = w.walk + dt * pace(w) * 1.15
+    if w.walk >= walk_length { w.walk = w.walk - walk_length }
+    if w.walk >= walk_length { w.walk = 0.0 }
+}
+
+pub fn avoid_post(mut w: Walker, p: Post) {
+    let x = w.x - p.x
+    let z = w.z - p.z
+    let reach = p.radius + BODY
+    let d = (x * x + z * z).sqrt()
+    if d >= reach { return }
+    // Exactly in the middle there is no way out to prefer, so pick one.
+    let nx = if d > 0.0001 { x / d } else { 1.0f32 }
+    let nz = if d > 0.0001 { z / d } else { 0.0f32 }
+    w.x = p.x + nx * reach
+    w.z = p.z + nz * reach
+}
+
+pub fn avoid_block(mut w: Walker, b: Block) {
+    let s = b.angle.sin()
+    let c = b.angle.cos()
+    let x = (w.x - b.x) * c - (w.z - b.z) * s
+    let z = (w.x - b.x) * s + (w.z - b.z) * c
+    let wide = b.wide + BODY
+    let deep = b.deep + BODY
+    if x.abs() >= wide || z.abs() >= deep { return }
+    if wide - x.abs() < deep - z.abs() { x = if x < 0.0 { -wide } else { wide } } else { z = if z < 0.0 { -deep } else { deep } }
+    w.x = b.x + x * c + z * s
+    w.z = b.z - x * s + z * c
+}
+
+/// Keeps the character on a square ground.
+pub fn stay_within(mut w: Walker, half: f32) {
+    let edge = half - BODY
+    if w.x > edge { w.x = edge }
+    if w.x < -edge { w.x = -edge }
+    if w.z > edge { w.z = edge }
+    if w.z < -edge { w.z = -edge }
+}
+
+test "it walks where it is told, faces that way, and stops" {
+    let w = start()
+    let x = w.x
+    for _ in 0..60 { step(mut w, 1.0, 0.0, 1.0 / 60.0, 3.0, 0.8) }
+    assert w.x > x + 1.5
+    assert (w.facing - PI / 2.0).abs() < 0.05
+    assert pace(w) > 0.95
+    for _ in 0..60 { step(mut w, 0.0, 0.0, 1.0 / 60.0, 3.0, 0.8) }
+    assert pace(w) < 0.01
+}
+
+test "it slides along a tree and a turned house instead of entering them" {
+    let w = start()
+    let post = Post { x: 3.0, z: 3.45, radius: 0.4 }
+    let house = Block { x: 0.0, z: -1.0, angle: 0.35, wide: 2.0, deep: 1.7 }
+    for _ in 0..240 {
+        step(mut w, 1.0, 0.0, 1.0 / 60.0, 3.0, 0.8)
+        avoid_post(mut w, post)
+        let x = w.x - post.x
+        let z = w.z - post.z
+        assert (x * x + z * z).sqrt() > 0.67
+    }
+    w = Walker { x: 0.1, z: -1.2, vx: 0.0, vz: 0.0, facing: 0.0, idle: 0.0, walk: 0.0 }
+    avoid_block(mut w, house)
+    let before = w
+    avoid_block(mut w, house)
+    assert (w.x - before.x).abs() < 0.001 && (w.z - before.z).abs() < 0.001
+    assert (before.x - 0.1).abs() + (before.z + 1.2).abs() > 1.0
+}

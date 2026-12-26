@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Skeletal animation. A clip is sampled once, when its file is read, into ready skinning matrices;
+/// playing it only mixes the two nearest samples.
+namespace engine.rig;
+
+pub const JOINTS: u32 = 32
+const RATE: f32 = 30.0
+const LONGEST: f32 = 20.0
+
+/// `frames` samples of every joint, starting at matrix `start`. The last sample closes the loop.
+@repr(C) @derive(Copy)
+pub struct Clip { start: u32, frames: u32 }
+
+@repr(C) @derive(Copy)
+pub struct Rig { joints: u32, idle: Clip, walk: Clip }
+
+@derive(Copy)
+struct Rest { t: engine.space.V3, q: engine.space.V4, s: engine.space.V3, parent: u64 }
+
+struct Track { node: u64, path: u32, times: engine.glb.Accessor, values: engine.glb.Accessor, hold: bool }
+
+const NOBODY: u64 = 1000000
+
+fn rest(node: std.json.Cursor) -> Rest fails { std.json.Bad, engine.glb.Unsupported } {
+    engine.glb.need(node.opt_field("matrix")? is .None, 40)?
+    let r = Rest { t: engine.space.v3(0.0, 0.0, 0.0), q: engine.space.v4(0.0, 0.0, 0.0, 1.0), s: engine.space.v3(1.0, 1.0, 1.0), parent: NOBODY }
+    if node.opt_field("translation")? is .Some(v) { r.t = engine.space.v3(engine.glb.number(v, 0)?, engine.glb.number(v, 1)?, engine.glb.number(v, 2)?) }
+    if node.opt_field("scale")? is .Some(v) { r.s = engine.space.v3(engine.glb.number(v, 0)?, engine.glb.number(v, 1)?, engine.glb.number(v, 2)?) }
+    if node.opt_field("rotation")? is .Some(v) {
+        r.q = engine.space.v4(engine.glb.number(v, 0)?, engine.glb.number(v, 1)?, engine.glb.number(v, 2)?, engine.glb.number(v, 3)?)
+    }
+    r
+}
+
+fn skeleton(doc: std.json.Cursor) -> Vec<Rest> fails { std.json.Bad, engine.glb.Unsupported } {
+    let out: Vec<Rest> = []
+    let nodes = doc.field("nodes")?
+    while nodes.next_elem()? is .Some(node) {
+        engine.glb.need(out.len() < 256, 41)?
+        out.push(rest(node)?)
+    }
+    let again = doc.field("nodes")?
+    let id = 0u64
+    while again.next_elem()? is .Some(node) {
+        if node.opt_field("children")? is .Some(found) {
+            let children = found
+            while children.next_elem()? is .Some(child) {
+                let c = child.as_u64()?
+                engine.glb.need(c < out.len(), 42)?
+                out[c].parent = id
+            }
+        }
+        id += 1
+    }
+    out
+}
+
+fn tracks(doc: std.json.Cursor, animation: std.json.Cursor, nodes: u64, bin: [u8]) -> Vec<Track>
+    fails { std.json.Bad, engine.glb.Unsupported } {
+    let out: Vec<Track> = []
+    let channels = animation.field("channels")?
+    while channels.next_elem()? is .Some(channel) {
+        engine.glb.need(out.len() < 1024, 43)?
+        let target = channel.field("target")?
+        let node = target.field("node")?.as_u64()?
+        let name = target.field("path")?.as_str()?
+        let path = if name == "translation" { 0u32 } else if name == "rotation" { 1u32 } else if name == "scale" { 2u32 } else { 3u32 }
+        let sampler = animation.field("samplers")?.index(channel.field("sampler")?.as_u64()?)?
+        let kind = sampler.str_or("interpolation", "LINEAR")?
+        engine.glb.need(node < nodes && path < 3 && (kind == "LINEAR" || kind == "STEP"), 44)?
+        let times = engine.glb.accessor(doc, sampler.field("input")?.as_u64()?, bin)?
+        let values = engine.glb.accessor(doc, sampler.field("output")?.as_u64()?, bin)?
+        engine.glb.need(times.kind == engine.glb.FLOAT && times.lanes == 1 && times.count > 0, 45)?
+        engine.glb.need(values.kind == engine.glb.FLOAT && values.lanes == (if path == 1 { 4u64 } else { 3u64 }) && values.count >= times.count, 46)?
+        out.push(Track { node, path, times, values, hold: kind == "STEP" })
+    }
+    out
+}
+
+fn time_at(bin: [u8], a: engine.glb.Accessor, i: u64) -> f32 { engine.glb.real(bin, a.start + i * a.stride) }
+
+/// Puts one track's value at `time` into its node.
+fn play(track: Track, time: f32, bin: [u8], mut nodes: Vec<Rest>) {
+    // Times ascend; find the last one that is not after `time`.
+    let low = 0u64
+    let high = track.times.count
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if time_at(bin, track.times, middle) <= time { low = middle } else { high = middle }
+    }
+    let next = if low + 1 < track.times.count { low + 1 } else { low }
+    let a = time_at(bin, track.times, low)
+    let b = time_at(bin, track.times, next)
+    let k = if track.hold || !(b > a) || !(time > a) { 0.0f32 } else if time >= b { 1.0f32 } else { (time - a) / (b - a) }
+    if track.path == 1 {
+        nodes[track.node].q = engine.space.turn_between(engine.glb.vector4(bin, track.values, low), engine.glb.vector4(bin, track.values, next), k)
+        return
+    }
+    let p = engine.glb.vector(bin, track.values, low)
+    let q = engine.glb.vector(bin, track.values, next)
+    let v = engine.space.add(p, engine.space.scale(engine.space.sub(q, p), k))
+    if track.path == 0 { nodes[track.node].t = v } else { nodes[track.node].s = v }
+}
+
+fn global(nodes: Vec<Rest>, id: u64) -> engine.space.Mat4 fails { engine.glb.Unsupported } {
+    let m = engine.space.identity()
+    let at = id
+    for _ in 0..64 {
+        if at == NOBODY { return m }
+        let r = nodes[at]
+        m = engine.space.mul(engine.space.compose(r.t, r.q, r.s), m)
+        at = r.parent
+    }
+    fail engine.glb.Unsupported { at: 47 }
+}
+
+fn bake(doc: std.json.Cursor, name: str, joints: Vec<u64>, inverse: Vec<engine.space.Mat4>, bin: [u8], mut out: [engine.space.Mat4], start: u64) -> Clip
+    fails { std.json.Bad, engine.glb.Unsupported } {
+    let animations = doc.field("animations")?
+    while animations.next_elem()? is .Some(animation) {
+        if animation.str_or("name", "")? != name { continue }
+        let nodes = skeleton(doc)?
+        let list = tracks(doc, animation, nodes.len(), bin)?
+        let length = 0.0f32
+        for t in list {
+            let end = time_at(bin, t.times, t.times.count - 1)
+            engine.glb.need(end >= 0.0 && end <= LONGEST, 48)?
+            if end > length { length = end }
+        }
+        let frames = (length * RATE + 0.5).to_u64() + 1
+        engine.glb.need(frames > 1 && frames * joints.len() <= out.len() - start, 49)?
+        let n = start
+        for f in 0..frames {
+            let time = f.to_f32() / RATE
+            for t in list { play(t, time, bin, mut nodes) }
+            for k in 0..joints.len() {
+                out[n] = engine.space.mul(global(nodes, joints[k])?, inverse[k])
+                n += 1
+            }
+        }
+        return Clip { start: start.to_u32(), frames: frames.to_u32() }
+    }
+    fail engine.glb.Unsupported { at: 50 }
+}
+
+/// Reads the first skin and its "idle" and "walk" clips. Returns the number of matrices written.
+pub fn read(file: [u8], mut rig: Rig, mut out: [engine.space.Mat4]) -> u64 fails { std.json.Bad, engine.glb.Unsupported } {
+    let (json, json_end, data, data_end) = engine.glb.chunks(file)?
+    let doc = std.json.Cursor.new(file[json..json_end])
+    let bin = file[data..data_end]
+    let skin = doc.field("skins")?.index(0)?
+    let a = engine.glb.accessor(doc, skin.field("inverseBindMatrices")?.as_u64()?, bin)?
+    engine.glb.need(a.kind == engine.glb.FLOAT && a.lanes == 16, 51)?
+    let count = skeleton(doc)?.len()
+    let joints: Vec<u64> = []
+    let inverse: Vec<engine.space.Mat4> = []
+    let list = skin.field("joints")?
+    while list.next_elem()? is .Some(joint) {
+        let id = joint.as_u64()?
+        engine.glb.need(id < count && joints.len() < JOINTS.to_u64() && joints.len() < a.count, 52)?
+        let p = a.start + joints.len() * a.stride
+        inverse.push(engine.space.Mat4 {
+            a: column(bin, p), b: column(bin, p + 16), c: column(bin, p + 32), d: column(bin, p + 48),
+        })
+        joints.push(id)
+    }
+    engine.glb.need(joints.len() > 0, 53)?
+    let idle = bake(doc, "idle", joints, inverse, bin, mut out, 0)?
+    let after = idle.frames.to_u64() * joints.len()
+    let walk = bake(doc, "walk", joints, inverse, bin, mut out, after)?
+    rig = Rig { joints: joints.len().to_u32(), idle, walk }
+    after + walk.frames.to_u64() * joints.len()
+}
+
+fn column(bin: [u8], p: u64) -> engine.space.V4 {
+    engine.space.v4(engine.glb.real(bin, p), engine.glb.real(bin, p + 4), engine.glb.real(bin, p + 8), engine.glb.real(bin, p + 12))
+}
+
+pub fn seconds(c: Clip) -> f32 { if c.frames < 2 { 1.0 } else { (c.frames - 1).to_f32() / RATE } }
+
+fn sample(rig: Rig, clip: Clip, baked: [engine.space.Mat4], time: f32, joint: u64) -> engine.space.Mat4 {
+    let place = time * RATE
+    let last = (clip.frames - 2).to_f32()
+    let whole = if place > last { last } else { place.floor() }
+    let k = place - whole
+    let at = clip.start.to_u64() + whole.to_u64() * rig.joints.to_u64() + joint
+    engine.space.mix(baked[at], baked[at + rig.joints.to_u64()], if k > 1.0 { 1.0 } else { k })
+}
+
+/// Writes the pose `walking` of the way from idle to walk. Both times run from zero to the clip's length.
+pub fn pose(rig: Rig, baked: [engine.space.Mat4], idle: f32, walk: f32, walking: f32, mut out: [engine.space.Mat4]) -> u32 {
+    let n = rig.joints.to_u64()
+    if n == 0 || n > out.len() || rig.idle.frames < 2 || rig.walk.frames < 2 { return 0 }
+    for j in 0..n {
+        out[j] = engine.space.mix(sample(rig, rig.idle, baked, idle, j), sample(rig, rig.walk, baked, walk, j), walking)
+    }
+    rig.joints
+}
+
+priv fn raised(y: f32) -> engine.space.Mat4 { engine.space.place(engine.space.v3(0.0, y, 0.0), 0.0, 1.0) }
+
+test "a pose halfway between two samples is their middle" {
+    let baked: Vec<engine.space.Mat4> = [raised(0.0), raised(2.0), raised(10.0), raised(20.0)]
+    let rig = Rig { joints: 1, idle: Clip { start: 0, frames: 2 }, walk: Clip { start: 2, frames: 2 } }
+    let out: Vec<engine.space.Mat4> = [engine.space.identity()]
+    assert pose(rig, baked, 0.5 / RATE, 0.0, 0.0, mut out) == 1
+    assert (out[0].d.y - 1.0).abs() < 0.001
+    let _ = pose(rig, baked, 0.0, 1.0 / RATE, 0.5, mut out)
+    assert (out[0].d.y - 10.0).abs() < 0.001
+}

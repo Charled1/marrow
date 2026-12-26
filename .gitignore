@@ -3,3 +3,4 @@ build/
 *.so
 *.dll
 *.exe
+__pycache__/

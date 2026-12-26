@@ -13,7 +13,7 @@ static DWORD WINAPI work(void *unused) {
     engine_root_State s;
     for (int i = 0; i < 200; i++) {
         if (blood_last_trap_code()) InterlockedIncrement(&bad);
-        engine_open(&s);
+        engine_open(&s, 0);
         if (blood_last_trap_code() || s.taps) InterlockedIncrement(&bad);
     }
     return 0;
@@ -26,8 +26,12 @@ static int damage(const char *path) {
     if (!f) { printf("cannot open %s\n", path); return 1; }
     size_t size = fread(file, 1, sizeof file, f);
     fclose(f);
+    static engine_space_Mat4 poses[8192];
+    engine_rig_Rig rig = {0};
+    int bones = strstr(path, "player") != NULL;
     int count = engine_model(file, size, out, ROOM), traps = 0, refused = 0;
     int broken = count <= 0 || blood_last_trap_code() || engine_model(file, size, out, (size_t)count - 1) >= 0;
+    if (bones) broken |= engine_rig(file, size, &rig, poses, 8192) <= 0 || rig.joints != 11 || rig.idle.frames != 91 || rig.walk.frames != 25;
     float low = 1e9f, high = -1e9f;
     count = engine_model(file, size, out, ROOM);
     for (int i = 0; i < count; i++) {
@@ -37,16 +41,23 @@ static int damage(const char *path) {
         broken |= !(fabsf(n - 1) < 0.001f);
     }
     srand(1);
-    for (int round = 0; round < 20000; round++) {
+    // Reading a skeleton takes longer, so it gets fewer rounds.
+    int rounds = bones ? 1500 : 20000;
+    for (int round = 0; round < rounds; round++) {
         size_t length = round % 4 ? size : (size_t)((unsigned)(rand() * 32768 + rand()) % size);
         memcpy(copy, file, size);
         for (int k = 0; k < 1 + round % 5; k++) copy[(unsigned)(rand() * 32768 + rand()) % size] = (unsigned char)rand();
         refused += engine_model(copy, length, out, ROOM) < 0;
-        if (blood_last_trap_code()) {
+        int trap = blood_last_trap_code();
+        if (!trap && bones) {
+            engine_rig(copy, length, &rig, poses, 8192);
+            trap = blood_last_trap_code();
+        }
+        if (trap) {
             if (!traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
         }
     }
-    printf("%s: %d vertices, height %.2f to %.2f, damaged copies refused %d of 20000, traps %d\n", path, count, low, high, refused, traps);
+    printf("%s: %d vertices, height %.2f to %.2f, damaged copies refused %d of %d, traps %d\n", path, count, low, high, refused, rounds, traps);
     return broken || traps;
 }
 

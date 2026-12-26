@@ -16,19 +16,23 @@ for pair in kernel32 ucrt vcruntime:vcruntime140 bcrypt ws2_32 synchronization; 
 done
 CC="$LINK/bin/clang.exe --target=x86_64-pc-windows-msvc -O2 -ffreestanding -c"
 $CC windows/crt/crt.c -o "$LINK/crt.obj"
-echo 'int blood_engine_empty_library;' > "$LINK/empty.c"
-$CC "$LINK/empty.c" -o "$LINK/empty.obj"
 rm -f "$LINK"/lib/{msvcrt,oldnames,legacy_stdio_definitions}.lib
 "$LLVM/llvm-ar" rcs "$LINK/lib/msvcrt.lib" "$LINK/crt.obj"
-"$LLVM/llvm-ar" rcs "$LINK/lib/oldnames.lib" "$LINK/empty.obj"
-"$LLVM/llvm-ar" rcs "$LINK/lib/legacy_stdio_definitions.lib" "$LINK/empty.obj"
+# Older MinGW-w64 releases lack these two, so take them from Windows itself. The libraries are named
+# after two that Blood always asks for and that would otherwise be empty.
+import_from() { # library, DLL, function
+    printf 'LIBRARY %s\nEXPORTS\n%s\n' "$2" "$3" > "$LINK/$1.def"
+    "$LLVM/llvm-dlltool" -m i386:x86-64 -d "$LINK/$1.def" -l "$LINK/lib/$1.lib"
+}
+import_from oldnames api-ms-win-crt-runtime-l1-1-0.dll _exit
+import_from legacy_stdio_definitions api-ms-win-crt-private-l1-1-0.dll "_setjmp == __intrinsic_setjmp"
 export LIB="$(cygpath -w "$PWD/$LINK/lib")" BLOOD_CC="$(cygpath -m "$PWD/$LINK/bin/clang.exe")"
 
 (cd core && blood build engine.root --emit cdylib --emit-header "../$OUT/engine.h" -o "../$OUT/engine.dll")
 gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I render windows/host.c render/render.c "$OUT/engine.lib" -lopengl32 -lgdi32 -o "$OUT/host.exe"
 gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" windows/crt/check.c "$OUT/engine.lib" -o "$OUT/check.exe"
-"$OUT/check.exe" models/tree.glb models/house.glb
+"$OUT/check.exe" models/tree.glb models/house.glb models/player.glb
 if [ "${1:-}" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot.bmp"
-    "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" 0.4 -0.1 1.5
+    "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50
 fi

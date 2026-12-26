@@ -154,7 +154,7 @@ void android_main(struct android_app *app) {
     app->onAppCmd = on_command;
     app->onInputEvent = on_input;
     if (app->savedState && app->savedStateSize == sizeof(State)) memcpy(&h.scene, app->savedState, sizeof(State));
-    else engine_open(&h.scene);
+    else engine_open(&h.scene, 1);
     engine_release(&h.scene);
     check(&h, "start");
     while (!app->destroyRequested) {

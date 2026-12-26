@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Reads the still meshes of a binary glTF 2.0 file (`.glb`), as Blender exports it.
-/// Uses node transforms, normals and each material's base colour. Refuses what it cannot draw
+/// Reads the meshes of a binary glTF 2.0 file (`.glb`), as Blender exports it.
+/// Uses node transforms, normals, bone weights and each material's base colour. Refuses what it cannot draw
 /// instead of guessing: outside buffers, sparse or compressed data, and shapes other than triangles.
 namespace engine.glb;
 
@@ -9,15 +9,15 @@ namespace engine.glb;
 pub struct Unsupported { at: u32 }
 
 @derive(Copy)
-struct Accessor { start: u64, stride: u64, count: u64, kind: u64, lanes: u64 }
+pub struct Accessor { start: u64, stride: u64, count: u64, kind: u64, lanes: u64 }
 
-const FLOAT: u64 = 5126
+pub const FLOAT: u64 = 5126
 const DEPTH: u32 = 32
 
-fn need(ok: bool, at: u32) fails { Unsupported } { if !ok { fail Unsupported { at } } }
+pub fn need(ok: bool, at: u32) fails { Unsupported } { if !ok { fail Unsupported { at } } }
 
 /// The JSON chunk, then the binary chunk (empty when the file has none).
-fn chunks(file: [u8]) -> (u64, u64, u64, u64) fails { Unsupported } {
+pub fn chunks(file: [u8]) -> (u64, u64, u64, u64) fails { Unsupported } {
     need(file.len() >= 20, 1)?
     need(std.bytes.load_u32_le(file, 0) == 0x46546C67 && std.bytes.load_u32_le(file, 4) == 2, 2)?
     let json = std.bytes.load_u32_le(file, 12).to_u64()
@@ -29,7 +29,7 @@ fn chunks(file: [u8]) -> (u64, u64, u64, u64) fails { Unsupported } {
     (20, next, next + 8, next + 8 + size)
 }
 
-fn accessor(doc: std.json.Cursor, id: u64, bin: [u8]) -> Accessor fails { std.json.Bad, Unsupported } {
+pub fn accessor(doc: std.json.Cursor, id: u64, bin: [u8]) -> Accessor fails { std.json.Bad, Unsupported } {
     let a = doc.field("accessors")?.index(id)?
     need(a.opt_field("sparse")? is .None, 10)?
     let v = doc.field("bufferViews")?.index(a.field("bufferView")?.as_u64()?)?
@@ -37,7 +37,7 @@ fn accessor(doc: std.json.Cursor, id: u64, bin: [u8]) -> Accessor fails { std.js
     let kind = a.field("componentType")?.as_u64()?
     let wide = match kind { 5121 => 1u64, 5123 => 2u64, 5125 => 4u64, 5126 => 4u64, _ => 0u64 }
     let shape = a.field("type")?.as_str()?
-    let lanes = if shape == "SCALAR" { 1u64 } else if shape == "VEC3" { 3u64 } else { 0u64 }
+    let lanes = if shape == "SCALAR" { 1u64 } else if shape == "VEC3" { 3u64 } else if shape == "VEC4" { 4u64 } else if shape == "MAT4" { 16u64 } else { 0u64 }
     need(wide > 0 && lanes > 0, 12)?
     let count = a.field("count")?.as_u64()?
     let stride = v.u64_or("byteStride", wide * lanes)?
@@ -51,15 +51,24 @@ fn accessor(doc: std.json.Cursor, id: u64, bin: [u8]) -> Accessor fails { std.js
     Accessor { start, stride, count, kind, lanes }
 }
 
-fn real(bin: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bin, at)) }
+pub fn real(bin: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bin, at)) }
 
-fn vector(bin: [u8], a: Accessor, i: u64) -> engine.space.V3 {
+pub fn vector(bin: [u8], a: Accessor, i: u64) -> engine.space.V3 {
     let p = a.start + i * a.stride
     engine.space.v3(real(bin, p), real(bin, p + 4), real(bin, p + 8))
 }
 
-fn index_at(bin: [u8], a: Accessor, i: u64) -> u64 {
+pub fn vector4(bin: [u8], a: Accessor, i: u64) -> engine.space.V4 {
     let p = a.start + i * a.stride
+    engine.space.v4(real(bin, p), real(bin, p + 4), real(bin, p + 8), real(bin, p + 12))
+}
+
+pub fn index_at(bin: [u8], a: Accessor, i: u64) -> u64 { lane_at(bin, a, i, 0) }
+
+/// Whole number `lane` of element `i`.
+fn lane_at(bin: [u8], a: Accessor, i: u64, lane: u64) -> u64 {
+    let wide = match a.kind { 5121 => 1u64, 5123 => 2u64, _ => 4u64 }
+    let p = a.start + i * a.stride + lane * wide
     match a.kind {
         5121 => bin[p].to_u64(),
         5123 => std.bytes.load_u16_le(bin, p).to_u64(),
@@ -67,7 +76,7 @@ fn index_at(bin: [u8], a: Accessor, i: u64) -> u64 {
     }
 }
 
-fn number(list: std.json.Cursor, i: u64) -> f32 fails { std.json.Bad } { list.index(i)?.as_f64()?.to_f32() }
+pub fn number(list: std.json.Cursor, i: u64) -> f32 fails { std.json.Bad } { list.index(i)?.as_f64()?.to_f32() }
 
 /// A node's own transform, from its matrix or its translation, rotation and scale.
 fn local(node: std.json.Cursor) -> engine.space.Mat4 fails { std.json.Bad } {
@@ -99,7 +108,17 @@ fn color(doc: std.json.Cursor, primitive: std.json.Cursor) -> engine.space.V3 fa
     engine.space.v3(shown(number(c, 0)?), shown(number(c, 1)?), shown(number(c, 2)?))
 }
 
-fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, bin: [u8], mut out: [engine.root.Vertex], at: u64) -> u64
+fn bones(bin: [u8], a: Accessor, i: u64) -> engine.space.V4 fails { Unsupported } {
+    let x = lane_at(bin, a, i, 0)
+    let y = lane_at(bin, a, i, 1)
+    let z = lane_at(bin, a, i, 2)
+    let w = lane_at(bin, a, i, 3)
+    let most = engine.rig.JOINTS.to_u64()
+    need(x < most && y < most && z < most && w < most, 29)?
+    engine.space.v4(x.to_f32(), y.to_f32(), z.to_f32(), w.to_f32())
+}
+
+fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, bin: [u8], mut out: [engine.root.Vertex], at: u64) -> u64
     fails { std.json.Bad, Unsupported } {
     let n = at
     let list = doc.field("meshes")?.index(id)?.field("primitives")?
@@ -117,6 +136,11 @@ fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, bin: [u8], mut
         let total = if order is .Some(o) { o.count } else { place.count }
         if order is .Some(o) { need(o.lanes == 1 && o.kind != FLOAT, 23)? }
         need(total % 3 == 0, 24)?
+        let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
+        let owners = if skinned { Option<Accessor>.Some(accessor(doc, attributes.field("JOINTS_0")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
+        let shares = if skinned { Option<Accessor>.Some(accessor(doc, attributes.field("WEIGHTS_0")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
+        if owners is .Some(o) { need(o.lanes == 4 && o.kind != FLOAT && o.count >= place.count, 27)? }
+        if shares is .Some(w) { need(w.lanes == 4 && w.kind == FLOAT && w.count >= place.count, 28)? }
         need(total <= out.len() - n, 25)?
         let tint = color(doc, p)?
         for k in 0..total {
@@ -131,6 +155,8 @@ fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, bin: [u8], mut
                 at: engine.space.v3(w.x, w.y, w.z),
                 normal: engine.space.unit(engine.space.v3(g.x, g.y, g.z)),
                 color: tint,
+                bones: if owners is .Some(o) { bones(bin, o, i)? } else { none },
+                weights: if shares is .Some(w) { vector4(bin, w, i) } else { none },
             }
             n += 1
         }
@@ -144,7 +170,12 @@ fn draw_node(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, bin: [u8]
     let node = doc.field("nodes")?.index(id)?
     let m = engine.space.mul(parent, local(node)?)
     let n = at
-    if node.opt_u64("mesh")? is .Some(mesh) { n = draw_mesh(doc, mesh, m, bin, mut out, n)? }
+    if node.opt_u64("mesh")? is .Some(mesh) {
+        // glTF places a skinned mesh by its bones alone, so its own node does not move it.
+        let skinned = node.opt_u64("skin")? is .Some(_)
+        let own = if skinned { engine.space.identity() } else { m }
+        n = draw_mesh(doc, mesh, own, skinned, bin, mut out, n)?
+    }
     if node.opt_field("children")? is .Some(found) {
         let children = found
         while children.next_elem()? is .Some(child) { n = draw_node(doc, child.as_u64()?, m, bin, mut out, n, depth + 1)? }
@@ -162,7 +193,7 @@ pub fn read(file: [u8], mut out: [engine.root.Vertex]) -> u64 fails { std.json.B
     let n = 0u64
     let roots = scene.field("nodes")?
     while roots.next_elem()? is .Some(root) {
-        n = draw_node(doc, root.as_u64()?, engine.space.place(engine.space.v3(0.0, 0.0, 0.0), 0.0, 1.0), bin, mut out, n, 0)?
+        n = draw_node(doc, root.as_u64()?, engine.space.identity(), bin, mut out, n, 0)?
     }
     n
 }
