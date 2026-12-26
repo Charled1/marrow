@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The engine core. It is pure Blood: a platform host owns the window and the GPU, uploads the
+/// meshes once, and each frame draws the list it gets back.
+namespace engine.root;
+
+/// Everything the scene remembers. The host stores it, so it survives a lost window.
+@repr(C) @derive(Copy)
+pub struct State { orbit: engine.orbit.Orbit, time: f32, taps: u32 }
+
+@repr(C) @derive(Copy)
+pub struct Vertex { at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3 }
+
+/// One mesh to draw this frame. `tint` multiplies the vertex colours.
+@repr(C)
+pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32 }
+
+/// The camera, and the direction towards the light.
+@repr(C)
+pub struct View { clip: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3 }
+
+const TURN: f32 = 6.2831855
+const GROUND: u32 = 0
+const CUBE: u32 = 1
+/// Model files follow the built-in meshes, in the order of `asset_name`.
+const TREE: u32 = 2
+const HOUSE: u32 = 3
+const TILES: i32 = 12
+const TREES: [[f32; 4]; 11] = [
+    [-4.6, -3.4, 0.2, 1.25], [-2.4, -5.0, 1.1, 1.0], [0.8, -5.4, 2.0, 1.35], [4.2, -4.6, 0.7, 1.1],
+    [5.6, -1.6, 2.6, 1.3], [5.2, 2.6, 0.1, 0.95], [-5.6, 0.4, 1.7, 1.05], [-5.0, 3.8, 0.9, 1.4],
+    [-8.0, -7.0, 0.4, 1.5], [8.4, 6.2, 1.4, 1.2], [7.6, -7.8, 2.2, 1.45],
+]
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+/// Writes a square as two triangles, counter-clockwise seen from the side `normal` points to.
+/// `u` cross `v` must point along `normal`; both run from the centre to an edge.
+fn square(mut out: [Vertex], at: u64, centre: engine.space.V3, u: engine.space.V3, v: engine.space.V3, color: engine.space.V3) -> u64 {
+    let normal = engine.space.unit(engine.space.cross(u, v))
+    let low = engine.space.sub(centre, v)
+    let high = engine.space.add(centre, v)
+    let a = Vertex { at: engine.space.sub(low, u), normal, color }
+    let b = Vertex { at: engine.space.add(low, u), normal, color }
+    let c = Vertex { at: engine.space.add(high, u), normal, color }
+    let d = Vertex { at: engine.space.sub(high, u), normal, color }
+    out[at] = a
+    out[at + 1] = b
+    out[at + 2] = c
+    out[at + 3] = a
+    out[at + 4] = c
+    out[at + 5] = d
+    at + 6
+}
+
+fn cube(mut out: [Vertex]) -> u64 {
+    let h = 0.5f32
+    let x = v3(h, 0.0, 0.0)
+    let y = v3(0.0, h, 0.0)
+    let z = v3(0.0, 0.0, h)
+    let white = v3(1.0, 1.0, 1.0)
+    let n = square(mut out, 0, x, y, z, white)
+    n = square(mut out, n, engine.space.scale(x, -1.0), z, y, white)
+    n = square(mut out, n, y, z, x, white)
+    n = square(mut out, n, engine.space.scale(y, -1.0), x, z, white)
+    n = square(mut out, n, z, x, y, white)
+    square(mut out, n, engine.space.scale(z, -1.0), y, x, white)
+}
+
+fn ground(mut out: [Vertex]) -> u64 {
+    let n = 0u64
+    for i in 0..TILES {
+        for j in 0..TILES {
+            let color = if (i + j) % 2 == 0 { v3(0.36, 0.55, 0.30) } else { v3(0.42, 0.62, 0.34) }
+            let x = (i * 2 - TILES + 1).to_f32()
+            let z = (j * 2 - TILES + 1).to_f32()
+            n = square(mut out, n, v3(x, 0.0, z), v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0), color)
+        }
+    }
+    n
+}
+
+fn start() -> State { State { orbit: engine.orbit.start(), time: 0.0, taps: 0 } }
+
+fn asset_name(id: u32) -> str {
+    match id { 0 => "tree.glb", 1 => "house.glb", _ => "" }
+}
+
+fn accent(taps: u32) -> engine.space.V3 {
+    match taps % 3 {
+        0 => v3(0.95, 0.45, 0.25),
+        1 => v3(0.30, 0.60, 0.95),
+        _ => v3(0.95, 0.80, 0.30),
+    }
+}
+
+@export("engine_open")
+pub fn open(mut s: State) { s = start() }
+
+/// Forgets held fingers. Call it when the window is lost.
+@export("engine_release")
+pub fn release(mut s: State) { engine.orbit.release(mut s.orbit) }
+
+/// A finger or mouse event. `phase`: 0 down, 1 move, 2 up. `x` and `y` are in screen heights.
+@export("engine_pointer")
+pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    if engine.orbit.pointer(mut s.orbit, id, phase, x, y) { s.taps = (s.taps + 1) % 3 }
+}
+
+/// Above one comes closer. For a mouse wheel.
+@export("engine_zoom")
+pub fn zoom(mut s: State, factor: f32) { engine.orbit.zoom(mut s.orbit, factor) }
+
+/// Writes mesh `id` and returns its vertex count, or zero past the last mesh or if `out` is short.
+@export("engine_mesh")
+pub fn mesh(id: u32, mut out: [Vertex]) -> u32 {
+    let tiles = (TILES * TILES * 6).to_u64()
+    if id == GROUND && out.len() >= tiles { return ground(mut out).to_u32() }
+    if id == CUBE && out.len() >= 36 { return cube(mut out).to_u32() }
+    0
+}
+
+/// Writes the file name of model `id` and returns its length, or zero past the last model.
+@export("engine_asset")
+pub fn asset(id: u32, mut out: [u8]) -> u32 {
+    let name = asset_name(id)
+    if name.len() > out.len() { return 0 }
+    for i in 0..name.len() { out[i] = name.byte(i) }
+    name.len().to_u32()
+}
+
+/// Reads a `.glb` file into triangles. Returns the vertex count, -1 for broken JSON, or
+/// -100 minus the number of the `need` check in `glb.blood` that refused the file.
+@export("engine_model")
+pub fn model(file: [u8], mut out: [Vertex]) -> i32 {
+    try { engine.glb.read(file, mut out)?.to_i32() } catch {
+        std.json.Bad { .. } => -1,
+        engine.glb.Unsupported { at } => -100 - at.to_i32(),
+    }
+}
+
+fn thing(mesh: u32, at: engine.space.V3, angle: f32, size: f32) -> Draw {
+    Draw { model: engine.space.place(at, angle, size), tint: v3(1.0, 1.0, 1.0), mesh }
+}
+
+fn box(at: engine.space.V3, angle: f32, size: f32, tint: engine.space.V3) -> Draw {
+    Draw { model: engine.space.place(at, angle, size), tint, mesh: CUBE }
+}
+
+/// Moves the scene by `dt` seconds, then writes the camera and the draw list. Returns its length.
+@export("engine_frame")
+pub fn frame(mut s: State, dt: f32, aspect: f32, mut view: View, mut out: [Draw]) -> u32 {
+    if out.len() < TREES.len() + 5 { return 0 }
+    engine.orbit.advance(mut s.orbit, dt)
+    s.time = s.time + dt
+    if s.time > 20.0 * TURN { s.time = s.time - 20.0 * TURN }
+
+    let target = v3(0.0, 1.3, 0.0)
+    let eye = engine.orbit.eye(s.orbit, target)
+    let lens = engine.space.perspective(0.95, aspect, 0.1, 80.0)
+    view = View { clip: engine.space.mul(lens, engine.space.look_at(eye, target)), eye, light: engine.space.unit(v3(0.5, 1.0, 0.35)) }
+
+    out[0] = thing(GROUND, v3(0.0, 0.0, 0.0), 0.0, 1.0)
+    out[1] = thing(HOUSE, v3(0.0, 0.0, -1.0), 0.35, 1.25)
+    // Tapping changes the colour of the floating cube.
+    out[2] = box(v3(2.9, 1.9 + s.time.sin() * 0.15, 3.4), s.time * 0.8, 0.7, accent(s.taps))
+    out[3] = box(v3(2.9, 0.45, 3.4), 0.3, 0.9, v3(0.62, 0.45, 0.30))
+    out[4] = box(v3(-2.9, 0.3, 2.8), 0.7, 0.6, v3(0.62, 0.45, 0.30))
+    for i in 0..TREES.len() {
+        let t = TREES[i]
+        out[5 + i] = thing(TREE, v3(t[0], 0.0, t[1]), t[2], t[3])
+    }
+    (5 + TREES.len()).to_u32()
+}
+
+priv fn blank() -> Vertex { Vertex { at: v3(0.0, 0.0, 0.0), normal: v3(0.0, 0.0, 0.0), color: v3(0.0, 0.0, 0.0) } }
+
+test "every cube face points outwards and winds counter-clockwise" {
+    let out: Vec<Vertex> = []
+    for _ in 0..36 { out.push(blank()) }
+    assert cube(mut out) == 36
+    for t in 0..12 {
+        let i = t * 3
+        let a = out[i]
+        let turn = engine.space.cross(engine.space.sub(out[i + 1].at, a.at), engine.space.sub(out[i + 2].at, a.at))
+        assert engine.space.dot(turn, a.normal) > 0.0
+        assert engine.space.dot(a.at, a.normal) > 0.0
+    }
+}
+
+test "the ground faces up" {
+    let out: Vec<Vertex> = []
+    for _ in 0..(TILES * TILES * 6) { out.push(blank()) }
+    assert ground(mut out) == out.len()
+    for v in out { assert v.normal.y > 0.9 }
+}
+
+test "a tap changes the colour" {
+    let s = start()
+    let before = accent(s.taps)
+    if engine.orbit.pointer(mut s.orbit, 0, 0, 0.1, 0.1) { s.taps += 1 }
+    if engine.orbit.pointer(mut s.orbit, 0, 2, 0.1, 0.1) { s.taps += 1 }
+    assert s.taps == 1
+    assert accent(s.taps).x != before.x
+}

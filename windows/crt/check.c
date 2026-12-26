@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MPL-2.0
+// Calls the core from eight threads: a fresh thread must start without a trap, whatever its memory held.
+// Then feeds it damaged copies of the given models: it may refuse them, but must never trap.
+#include <windows.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "engine.h"
+static LONG bad;
+static DWORD WINAPI work(void *unused) {
+    (void)unused;
+    engine_root_State s;
+    for (int i = 0; i < 200; i++) {
+        if (blood_last_trap_code()) InterlockedIncrement(&bad);
+        engine_open(&s);
+        if (blood_last_trap_code() || s.taps) InterlockedIncrement(&bad);
+    }
+    return 0;
+}
+#define ROOM 65536
+static int damage(const char *path) {
+    static engine_root_Vertex out[ROOM];
+    static unsigned char file[1 << 20], copy[1 << 20];
+    FILE *f = fopen(path, "rb");
+    if (!f) { printf("cannot open %s\n", path); return 1; }
+    size_t size = fread(file, 1, sizeof file, f);
+    fclose(f);
+    int count = engine_model(file, size, out, ROOM), traps = 0, refused = 0;
+    int broken = count <= 0 || blood_last_trap_code() || engine_model(file, size, out, (size_t)count - 1) >= 0;
+    float low = 1e9f, high = -1e9f;
+    count = engine_model(file, size, out, ROOM);
+    for (int i = 0; i < count; i++) {
+        low = fminf(low, out[i].at.y);
+        high = fmaxf(high, out[i].at.y);
+        float n = out[i].normal.x * out[i].normal.x + out[i].normal.y * out[i].normal.y + out[i].normal.z * out[i].normal.z;
+        broken |= !(fabsf(n - 1) < 0.001f);
+    }
+    srand(1);
+    for (int round = 0; round < 20000; round++) {
+        size_t length = round % 4 ? size : (size_t)((unsigned)(rand() * 32768 + rand()) % size);
+        memcpy(copy, file, size);
+        for (int k = 0; k < 1 + round % 5; k++) copy[(unsigned)(rand() * 32768 + rand()) % size] = (unsigned char)rand();
+        refused += engine_model(copy, length, out, ROOM) < 0;
+        if (blood_last_trap_code()) {
+            if (!traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
+        }
+    }
+    printf("%s: %d vertices, height %.2f to %.2f, damaged copies refused %d of 20000, traps %d\n", path, count, low, high, refused, traps);
+    return broken || traps;
+}
+
+int main(int argc, char **argv) {
+    for (int round = 0; round < 50; round++) {
+        HANDLE t[8];
+        for (int i = 0; i < 8; i++) t[i] = CreateThread(NULL, 0, work, NULL, 0, NULL);
+        WaitForMultipleObjects(8, t, TRUE, INFINITE);
+        for (int i = 0; i < 8; i++) CloseHandle(t[i]);
+    }
+    printf("thread check: %ld bad of 160000\n", bad);
+    int result = bad != 0;
+    for (int i = 1; i < argc; i++) result |= damage(argv[i]);
+    return result;
+}
