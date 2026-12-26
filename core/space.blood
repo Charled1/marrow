@@ -120,6 +120,24 @@ pub fn normal_matrix(m: Mat4) -> Mat4 {
     Mat4 { a: v4(a.x, a.y, a.z, 0.0), b: v4(b.x, b.y, b.z, 0.0), c: v4(c.x, c.y, c.z, 0.0), d: v4(0.0, 0.0, 0.0, 1.0) }
 }
 
+/// The sun's view of everything within `radius` of `centre`, for a shadow map `size` texels wide.
+/// The centre moves in whole texels, so shadow edges stay still while it follows someone.
+pub fn sun_view(centre: V3, sun: V3, radius: f32, size: f32) -> Mat4 {
+    let turn = look_at(sun, v3(0.0, 0.0, 0.0))
+    let c = apply(turn, v4(centre.x, centre.y, centre.z, 1.0))
+    let texel = 2.0 * radius / size
+    let x = (c.x / texel).floor() * texel
+    let y = (c.y / texel).floor() * texel
+    let k = 1.0 / radius
+    // Twice as deep as wide: tall things outside the circle can still throw a shadow into it.
+    let d = 0.5 / radius
+    let fit = Mat4 {
+        a: v4(k, 0.0, 0.0, 0.0), b: v4(0.0, k, 0.0, 0.0), c: v4(0.0, 0.0, -d, 0.0),
+        d: v4(-x * k, -y * k, c.z * d, 1.0),
+    }
+    mul(fit, turn)
+}
+
 priv fn near_to(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
 
 test "the target lands in the middle and nearer points have less depth" {
@@ -159,4 +177,17 @@ test "normals stay square to a stretched surface" {
     let along = apply(m, v4(1.0, -1.0, 0.0, 0.0))
     let normal = apply(normal_matrix(m), v4(1.0, 1.0, 0.0, 0.0))
     assert near_to(along.x * normal.x + along.y * normal.y, 0.0)
+}
+
+test "the sun sees higher things first and its map moves in whole texels" {
+    let sun = unit(v3(0.5, 1.0, 0.35))
+    let m = sun_view(v3(3.0, 0.0, 2.0), sun, 13.0, 2048.0)
+    let ground = apply(m, v4(3.0, 0.0, 2.0, 1.0))
+    let above = apply(m, v4(3.0 + sun.x, sun.y, 2.0 + sun.z, 1.0))
+    assert near_to(ground.x, above.x) && near_to(ground.y, above.y)
+    assert above.z < ground.z
+    assert ground.x.abs() < 0.002 && ground.y.abs() < 0.002
+    let next = apply(sun_view(v3(3.337, 0.0, 2.119), sun, 13.0, 2048.0), v4(3.0, 0.0, 2.0, 1.0))
+    let steps = (next.x - ground.x) * 1024.0
+    assert (steps - (steps + 0.5).floor()).abs() < 0.02
 }

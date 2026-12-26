@@ -13,23 +13,25 @@ pub struct State {
 @repr(C) @derive(Copy)
 pub struct Vertex { at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3, bones: engine.space.V4, weights: engine.space.V4 }
 
-/// How the renderer treats a mesh: lit and solid, a see-through mark in the world, or a see-through
-/// mark on the screen, where the matrix goes straight to clip space.
+/// How the renderer treats a mesh: lit, solid and throwing a shadow, or a see-through mark on the
+/// screen, where the matrix goes straight to clip space.
 pub const SOLID: u32 = 0
-pub const MARK: u32 = 1
-pub const SCREEN: u32 = 2
+pub const SCREEN: u32 = 1
 
 /// One mesh to draw this frame. `tint` multiplies the vertex colours. `skinned` is 1 when the mesh
 /// follows this frame's joints.
 @repr(C)
 pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, alpha: f32, mesh: u32, kind: u32, skinned: u32 }
 
-/// The camera, and the direction towards the light.
+/// The camera, the light's view for the shadow map, and the direction towards the light.
 @repr(C)
-pub struct View { clip: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3 }
+pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3 }
 
 const TURN: f32 = 6.2831855
 const HALF: f32 = 12.0
+const SHADE_RADIUS: f32 = 13.0
+/// Width of the shadow map in texels. The renderer asks for it.
+const SHADE_SIZE: u32 = 2048
 const GROUND: u32 = 0
 const CUBE: u32 = 1
 const DISC: u32 = 2
@@ -208,14 +210,8 @@ fn box(at: engine.space.V3, angle: f32, size: f32, tint: engine.space.V3) -> Dra
     Draw { model: engine.space.place(at, angle, size), tint, alpha: 1.0, mesh: CUBE, kind: SOLID, skinned: 0 }
 }
 
-/// A soft-looking dark spot on the ground.
-fn spot(x: f32, z: f32, radius: f32, height: f32) -> Draw {
-    let m = engine.space.Mat4 {
-        a: engine.space.v4(radius, 0.0, 0.0, 0.0), b: engine.space.v4(0.0, 0.0, -radius, 0.0),
-        c: engine.space.v4(0.0, 1.0, 0.0, 0.0), d: engine.space.v4(x, height, z, 1.0),
-    }
-    Draw { model: m, tint: v3(0.05, 0.10, 0.06), alpha: 0.35, mesh: DISC, kind: MARK, skinned: 0 }
-}
+@export("engine_shade_size")
+pub fn shade_size() -> u32 { SHADE_SIZE }
 
 /// A circle on the screen. Position and radius are in screen heights, from the top left.
 fn dot(x: f32, y: f32, radius: f32, alpha: f32, aspect: f32) -> Draw {
@@ -265,7 +261,7 @@ pub fn frame(
     mut s: State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4],
     mut view: View, mut joints: [engine.space.Mat4], mut out: [Draw],
 ) -> u32 {
-    if out.len() < TREES.len() * 2 + 12 { return 0 }
+    if out.len() < TREES.len() + 8 { return 0 }
     s.aspect = aspect
     s.time = s.time + dt
     if s.time > 20.0 * TURN { s.time = s.time - 20.0 * TURN }
@@ -276,7 +272,12 @@ pub fn frame(
     let target = v3(w.x, 1.15, w.z)
     let eye = camera(s, target)
     let lens = engine.space.perspective(0.95, aspect, 0.1, 80.0)
-    view = View { clip: engine.space.mul(lens, engine.space.look_at(eye, target)), eye, light: engine.space.unit(v3(0.5, 1.0, 0.35)) }
+    let light = engine.space.unit(v3(0.6, 1.0, 0.45))
+    view = View {
+        clip: engine.space.mul(lens, engine.space.look_at(eye, target)),
+        shade: engine.space.sun_view(v3(w.x, 0.0, w.z), light, SHADE_RADIUS, SHADE_SIZE.to_f32()),
+        eye, light,
+    }
 
     out[0] = thing(GROUND, v3(0.0, 0.0, 0.0), 0.0, 1.0)
     out[1] = thing(HOUSE, v3(0.0, 0.0, -1.0), 0.35, HOUSE_SIZE)
@@ -292,12 +293,6 @@ pub fn frame(
         n += 1
     }
     // See-through marks come last, over everything solid.
-    for t in TREES {
-        out[n] = spot(t[0], t[1], t[3] * 1.05, 0.010)
-        n += 1
-    }
-    out[n] = spot(w.x, w.z, 0.33, 0.016)
-    n += 1
     if engine.hands.steering(s.hands) {
         let (x, y) = engine.hands.lean(s.hands)
         let reach = engine.hands.REACH

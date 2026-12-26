@@ -10,7 +10,7 @@ One Blood code base computes the scene. Thin C hosts open the window, pass on to
 There is no Unity, Godot or raylib underneath, and no Visual Studio is needed to build it.
 
 > **Status: early.** A skinned character walks through a lit 3D scene made in Blender. There is no sound,
-> physics engine, texture, real shadow or editor yet, and the interface changes without notice. Blood itself is pre-alpha.
+> physics engine, texture or editor yet, and the interface changes without notice. Blood itself is pre-alpha.
 > The name has nothing to do with the 1997 game *Blood* or its Build engine.
 
 ## What works
@@ -24,7 +24,8 @@ There is no Unity, Godot or raylib underneath, and no Visual Studio is needed to
 | Walking | Touch stick or WASD; slides along trees, the house and crates |
 | Camera | Follows the character; drag to turn, pinch or wheel to zoom; moves in when something blocks the view |
 | Light | One sun, sky light, distance haze |
-| Real shadows, textures, sound, physics | Planned (a dark spot marks the ground for now) |
+| Shadows | The sun's shadows within 13 m of the character, from a 2048 x 2048 shadow map with soft edges |
+| Textures, sound, text, physics | Planned |
 | Linux, macOS, iOS, web | Not supported |
 
 ## Quick start
@@ -48,7 +49,7 @@ render/    C: uploads each mesh once, then draws the list the core returns every
 android/   C: NativeActivity, EGL, touch        windows/   C: Win32, WGL, mouse
 ```
 
-The core never touches the GPU. Each frame, `engine_frame` returns a camera, the character's bones and a list of *mesh, position, colour*.
+The core never touches the GPU. Each frame, `engine_frame` returns a camera, the sun's view for shadows, the character's bones and a list of *mesh, position, colour*.
 That keeps the engine testable without a screen and makes a new platform a matter of one small host.
 
 ## Use your own model
@@ -74,7 +75,7 @@ scripts/lifecycle.sh           # on a phone: background and reopen 20 times, wat
 
 ## Roadmap
 
-1. Real shadows and textures
+1. Textures
 2. Sound, text and a simple interface
 3. A small playable game made with the engine
 4. A scene editor

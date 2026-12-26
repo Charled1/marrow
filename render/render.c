@@ -13,8 +13,11 @@
 
 static struct { GLuint array; GLsizei count; } meshes[MAX_MESHES];
 static uint32_t mesh_count;
-static GLuint program;
-static GLint u_clip, u_model, u_tint, u_eye, u_sun, u_sky, u_alpha, u_lit, u_skinned, u_joints;
+// `paint` draws the picture; `cast` only fills the shadow map with depth.
+typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, alpha, lit, skinned, joints, shade, shadow; } Program;
+static Program paint, cast;
+static GLuint shadow_map, shadow_target;
+static GLsizei shadow_size;
 static engine_rig_Rig rig;
 static engine_space_Mat4 baked[MAX_POSES];
 static size_t baked_count;
@@ -23,8 +26,8 @@ static const float SKY[3] = {0.62f, 0.76f, 0.88f};
 static const char *VERTEX = SHADER_HEADER
     "layout(location=0) in vec3 at; layout(location=1) in vec3 normal; layout(location=2) in vec3 color;\n"
     "layout(location=3) in vec4 bones; layout(location=4) in vec4 weights;\n"
-    "uniform mat4 clip, model, joints[32]; uniform vec3 tint; uniform float skinned;\n"
-    "out vec3 v_at, v_normal, v_color;\n"
+    "uniform mat4 clip, model, shade, joints[32]; uniform vec3 tint; uniform float skinned;\n"
+    "out vec3 v_at, v_normal, v_color, v_shade;\n"
     "void main() {\n"
     "  mat4 place = model;\n"
     "  if (skinned > 0.5) {\n"
@@ -33,17 +36,30 @@ static const char *VERTEX = SHADER_HEADER
     "  }\n"
     "  vec4 world = place * vec4(at, 1.0);\n"
     "  v_at = world.xyz; v_normal = mat3(place) * normal; v_color = color * tint;\n"
+    "  // Looking up the shadow a little outside the surface keeps it from shading itself.\n"
+    "  v_shade = (shade * (world + vec4(normalize(v_normal) * 0.03, 0.0))).xyz * 0.5 + 0.5;\n"
     "  gl_Position = clip * world;\n"
     "}\n";
 static const char *FRAGMENT = SHADER_HEADER
-    "in vec3 v_at, v_normal, v_color; uniform vec3 eye, sun, sky; uniform float alpha, lit; out vec4 result;\n"
+    "in vec3 v_at, v_normal, v_color, v_shade; uniform sampler2DShadow shadow; uniform vec3 eye, sun, sky; uniform float alpha, lit; out vec4 result;\n"
+    "float sunlight() {\n"
+    "  vec2 edge = abs(v_shade.xy - 0.5) * 2.0;\n"
+    "  float inside = 1.0 - smoothstep(0.85, 0.98, max(edge.x, edge.y));\n"
+    "  if (inside <= 0.0 || v_shade.z >= 1.0) return 1.0;\n"
+    "  vec2 step = 0.75 / vec2(textureSize(shadow, 0));\n"
+    "  float sum = texture(shadow, v_shade + vec3(-step.x, -step.y, 0.0)) + texture(shadow, v_shade + vec3(step.x, -step.y, 0.0))\n"
+    "            + texture(shadow, v_shade + vec3(-step.x, step.y, 0.0)) + texture(shadow, v_shade + vec3(step.x, step.y, 0.0));\n"
+    "  return mix(1.0, sum * 0.25, inside);\n"
+    "}\n"
     "void main() {\n"
     "  if (lit < 0.5) { result = vec4(v_color, alpha); return; }\n"
     "  vec3 n = normalize(v_normal);\n"
-    "  float light = max(dot(n, sun), 0.0) * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5);\n"
+    "  float light = max(dot(n, sun), 0.0) * sunlight() * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5);\n"
     "  float haze = smoothstep(18.0, 42.0, distance(eye, v_at));\n"
     "  result = vec4(mix(v_color * light, sky, haze), alpha);\n"
     "}\n";
+
+static const char *DEPTH_ONLY = SHADER_HEADER "void main() {}\n";
 
 int render_trapped(const char *where, char *error, int size) {
     int32_t code = blood_last_trap_code();
@@ -51,7 +67,7 @@ int render_trapped(const char *where, char *error, int size) {
     return code != 0;
 }
 
-static int attach(GLenum kind, const char *text, char *error, int size) {
+static int attach(GLuint program, GLenum kind, const char *text, char *error, int size) {
     GLuint shader = glCreateShader(kind);
     glShaderSource(shader, 1, &text, NULL);
     glCompileShader(shader);
@@ -60,6 +76,44 @@ static int attach(GLenum kind, const char *text, char *error, int size) {
     if (!ok) glGetShaderInfoLog(shader, size, NULL, error);
     glAttachShader(program, shader);
     glDeleteShader(shader);
+    return ok;
+}
+
+static int build(Program *p, const char *fragment, char *error, int size) {
+    p->id = glCreateProgram();
+    if (!attach(p->id, GL_VERTEX_SHADER, VERTEX, error, size) || !attach(p->id, GL_FRAGMENT_SHADER, fragment, error, size)) return 0;
+    glLinkProgram(p->id);
+    GLint ok = 0;
+    glGetProgramiv(p->id, GL_LINK_STATUS, &ok);
+    if (!ok) { glGetProgramInfoLog(p->id, size, NULL, error); return 0; }
+#define FIND(name) p->name = glGetUniformLocation(p->id, #name)
+    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(alpha); FIND(lit); FIND(skinned); FIND(shade); FIND(shadow);
+#undef FIND
+    p->joints = glGetUniformLocation(p->id, "joints[0]");
+    return 1;
+}
+
+static int make_shadow_map(char *error, int size) {
+    shadow_size = (GLsizei)engine_shade_size();
+    if (render_trapped("engine_shade_size", error, size)) return 0;
+    glGenTextures(1, &shadow_map);
+    glBindTexture(GL_TEXTURE_2D, shadow_map);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadow_size, shadow_size, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glGenFramebuffers(1, &shadow_target);
+    glBindFramebuffer(GL_FRAMEBUFFER, shadow_target);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadow_map, 0);
+    const GLenum none = GL_NONE;
+    glDrawBuffers(1, &none);
+    glReadBuffer(GL_NONE);
+    int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!ok) snprintf(error, size, "this GPU cannot draw a %d shadow map", (int)shadow_size);
     return ok;
 }
 
@@ -101,26 +155,11 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
 
 int render_open(ReadAsset read, void *host, char *error, int size) {
     if (!load_gl()) { snprintf(error, size, "this computer has no OpenGL 3.3"); return 0; }
-    program = glCreateProgram();
-    if (!attach(GL_VERTEX_SHADER, VERTEX, error, size) || !attach(GL_FRAGMENT_SHADER, FRAGMENT, error, size)) return 0;
-    glLinkProgram(program);
-    GLint ok = 0;
-    glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (!ok) { glGetProgramInfoLog(program, size, NULL, error); return 0; }
-    u_clip = glGetUniformLocation(program, "clip");
-    u_model = glGetUniformLocation(program, "model");
-    u_tint = glGetUniformLocation(program, "tint");
-    u_eye = glGetUniformLocation(program, "eye");
-    u_sun = glGetUniformLocation(program, "sun");
-    u_sky = glGetUniformLocation(program, "sky");
-    u_alpha = glGetUniformLocation(program, "alpha");
-    u_lit = glGetUniformLocation(program, "lit");
-    u_skinned = glGetUniformLocation(program, "skinned");
-    u_joints = glGetUniformLocation(program, "joints[0]");
+    if (!build(&paint, FRAGMENT, error, size) || !build(&cast, DEPTH_ONLY, error, size) || !make_shadow_map(error, size)) return 0;
 
     Vertex *vertices = malloc(MAX_VERTICES * sizeof *vertices);
     if (!vertices) { snprintf(error, size, "out of memory"); return 0; }
-    ok = 1;
+    int ok = 1;
     for (mesh_count = 0; mesh_count < MAX_MESHES; mesh_count++) {
         int count = fetch(mesh_count, vertices, read, host, error, size);
         if (count < 0) ok = 0;
@@ -146,6 +185,20 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     return ok;
 }
 
+static void draw_mesh(const Program *p, const Draw *draw) {
+    glUniform1f(p->skinned, draw->skinned ? 1.0f : 0.0f);
+    glUniformMatrix4fv(p->model, 1, GL_FALSE, &draw->model.a.x);
+    glUniform3fv(p->tint, 1, &draw->tint.x);
+    glBindVertexArray(meshes[draw->mesh].array);
+    glDrawArrays(GL_TRIANGLES, 0, meshes[draw->mesh].count);
+}
+
+static void use(const Program *p, const engine_space_Mat4 *clip, const engine_space_Mat4 *joints) {
+    glUseProgram(p->id);
+    glUniformMatrix4fv(p->clip, 1, GL_FALSE, &clip->a.x);
+    if (rig.joints) glUniformMatrix4fv(p->joints, (GLsizei)rig.joints, GL_FALSE, &joints[0].a.x);
+}
+
 int render_frame(State *scene, float dt, int width, int height, char *error, int size) {
     static Draw draws[MAX_DRAWS];
     static View view;
@@ -155,29 +208,46 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, &rig, baked, baked_count, &view,
                                   joints, MAX_JOINTS, draws, MAX_DRAWS);
     if (render_trapped("engine_frame", error, size)) return 0;
+
+    // First pass: what the sun sees. The slope offset hides the map's own steps.
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glBindFramebuffer(GL_FRAMEBUFFER, shadow_target);
+    glViewport(0, 0, shadow_size, shadow_size);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.5f, 2.0f);
+    use(&cast, &view.shade, joints);
+    for (uint32_t i = 0; i < count; i++)
+        if (draws[i].kind == 0 && draws[i].mesh < mesh_count) draw_mesh(&cast, &draws[i]);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+
+    // Second pass: the picture.
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
-    glDepthMask(GL_TRUE); // clearing the depth needs it
     glClearColor(SKY[0], SKY[1], SKY[2], 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glUseProgram(program);
-    if (rig.joints) glUniformMatrix4fv(u_joints, (GLsizei)rig.joints, GL_FALSE, &joints[0].a.x);
-    glUniform3fv(u_eye, 1, &view.eye.x);
-    glUniform3fv(u_sun, 1, &view.light.x);
-    glUniform3fv(u_sky, 1, SKY);
+    use(&paint, &view.clip, joints);
+    glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &view.shade.a.x);
+    glUniform1i(paint.shadow, 0);
+    glUniform3fv(paint.eye, 1, &view.eye.x);
+    glUniform3fv(paint.sun, 1, &view.light.x);
+    glUniform3fv(paint.sky, 1, SKY);
+    glUniform1f(paint.lit, 1.0f);
+    glUniform1f(paint.alpha, 1.0f);
+    int on_screen = 0;
     for (uint32_t i = 0; i < count; i++) {
         if (draws[i].mesh >= mesh_count) continue;
-        int solid = draws[i].kind == 0, screen = draws[i].kind == 2;
-        if (solid) glDisable(GL_BLEND); else glEnable(GL_BLEND);
-        if (screen) glDisable(GL_DEPTH_TEST); else glEnable(GL_DEPTH_TEST);
-        glDepthMask(solid ? GL_TRUE : GL_FALSE);
-        glUniformMatrix4fv(u_clip, 1, GL_FALSE, screen ? &same.a.x : &view.clip.a.x);
-        glUniform1f(u_alpha, draws[i].alpha);
-        glUniform1f(u_lit, solid ? 1.0f : 0.0f);
-        glUniform1f(u_skinned, draws[i].skinned ? 1.0f : 0.0f);
-        glUniformMatrix4fv(u_model, 1, GL_FALSE, &draws[i].model.a.x);
-        glUniform3fv(u_tint, 1, &draws[i].tint.x);
-        glBindVertexArray(meshes[draws[i].mesh].array);
-        glDrawArrays(GL_TRIANGLES, 0, meshes[draws[i].mesh].count);
+        int screen = draws[i].kind == 1;
+        if (screen != on_screen) {
+            on_screen = screen;
+            if (screen) { glEnable(GL_BLEND); glDisable(GL_DEPTH_TEST); } else { glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); }
+            glUniform1f(paint.lit, screen ? 0.0f : 1.0f);
+            glUniformMatrix4fv(paint.clip, 1, GL_FALSE, screen ? &same.a.x : &view.clip.a.x);
+        }
+        glUniform1f(paint.alpha, draws[i].alpha);
+        draw_mesh(&paint, &draws[i]);
     }
     return 1;
 }
