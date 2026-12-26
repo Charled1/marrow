@@ -11,8 +11,11 @@ esac
 mkdir -p "$1"; cd "$1"
 curl -fsSL --retry 3 -o "$FILE" "https://github.com/anomalyco/blood/releases/download/v$VERSION/$FILE"
 echo "$SUM *$FILE" | sha256sum -c -
-case "$FILE" in *.zip) unzip -qo "$FILE" ;; *) tar xzf "$FILE" ;; esac
+case "$FILE" in
+    *.zip) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" xf "$FILE" ;; # Git Bash may lack unzip
+    *) tar xzf "$FILE" ;;
+esac
 rm "$FILE"
-# Some archives hold one top folder; the caller wants `bin` directly inside.
-[ -d bin ] || { inner=$(dirname "$(find . -maxdepth 3 -type d -name bin | head -1)"); mv "$inner"/* .; }
+# The Linux archive keeps the program at the top; the scripts look in `bin`.
+[ -d bin ] || ln -s . bin
 bin/blood --version
