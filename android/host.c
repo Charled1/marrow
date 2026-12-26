@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // Android host: owns the window, touch and OpenGL ES 3. All scene logic lives in the Blood core.
 #include <EGL/egl.h>
+#include <aaudio/AAudio.h>
 #include <GLES3/gl3.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include "render.h"
+#include "sound.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "BloodEngine", __VA_ARGS__)
 
@@ -21,6 +23,8 @@ typedef struct {
     int loaded, ready, opens, frames;
     char error[512];
     double last, report;
+    AAudioStream *speaker;
+    atomic_int speaker_lost;
 } Host;
 
 static double now(void) {
@@ -43,8 +47,49 @@ static unsigned char *read_asset(void *host, const char *name, size_t *size) {
     return file;
 }
 
+static aaudio_data_callback_result_t on_sound(AAudioStream *stream, void *host, void *out, int32_t frames) {
+    (void)stream; (void)host;
+    sound_fill(out, frames);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+// Runs on a thread of the system, for example when headphones are pulled out.
+static void on_sound_error(AAudioStream *stream, void *host, aaudio_result_t error) {
+    (void)stream; (void)error;
+    atomic_store(&((Host *)host)->speaker_lost, 1);
+}
+
+static void close_speaker(Host *h) {
+    if (!h->speaker) return;
+    AAudioStream_requestStop(h->speaker);
+    AAudioStream_close(h->speaker); // waits for the callback to finish
+    h->speaker = NULL;
+}
+
+// The game goes on without sound when there is no speaker.
+static void open_speaker(Host *h) {
+    AAudioStreamBuilder *b = NULL;
+    atomic_store(&h->speaker_lost, 0);
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT);
+    AAudioStreamBuilder_setChannelCount(b, 2);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setDataCallback(b, on_sound, h);
+    AAudioStreamBuilder_setErrorCallback(b, on_sound_error, h);
+    aaudio_result_t result = AAudioStreamBuilder_openStream(b, &h->speaker);
+    AAudioStreamBuilder_delete(b);
+    if (result != AAUDIO_OK) { h->speaker = NULL; LOG("no sound: %s", AAudio_convertResultToText(result)); return; }
+    int32_t rate = AAudioStream_getSampleRate(h->speaker), burst = AAudioStream_getFramesPerBurst(h->speaker);
+    AAudioStream_setBufferSizeInFrames(h->speaker, burst * 2);
+    if (!sound_open(read_asset, h, (float)rate, h->error, sizeof h->error)) { LOG("failed: %s", h->error); close_speaker(h); return; }
+    result = AAudioStream_requestStart(h->speaker);
+    LOG("sound open, %d samples a second, %d at a time, %s", (int)rate, (int)burst, AAudio_convertResultToText(result));
+}
+
 static void close_window(Host *h) {
     h->ready = 0;
+    close_speaker(h);
     if (h->surface == EGL_NO_SURFACE) return;
     LOG("window closed");
     eglMakeCurrent(h->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -90,6 +135,7 @@ static void open_window(Host *h) {
     }
     h->loaded = 1;
     h->ready = 1;
+    open_speaker(h);
     h->last = h->report = now();
     h->frames = 0;
     LOG("window %d open, taps %u, %s", ++h->opens, h->scene.taps, glGetString(GL_RENDERER));
@@ -103,7 +149,8 @@ static void draw(Host *h) {
     double time = now();
     float dt = (float)(time - h->last);
     h->last = time;
-    if (!render_frame(&h->scene, dt, width, height, h->error, sizeof h->error)) {
+    if (atomic_load(&h->speaker_lost)) { close_speaker(h); open_speaker(h); }
+    if (!render_frame(&h->scene, dt, width, height, h->error, sizeof h->error) || !sound_frame(&h->scene, h->error, sizeof h->error)) {
         LOG("failed: %s", h->error);
         h->ready = 0;
         return;
@@ -111,7 +158,8 @@ static void draw(Host *h) {
     if (!eglSwapBuffers(h->display, h->surface)) LOG("swap failed: 0x%x", eglGetError());
     h->frames++;
     if (time - h->report >= 2) {
-        LOG("%.1f fps, gl error 0x%x", h->frames / (time - h->report), glGetError());
+        LOG("%.1f fps, gl error 0x%x, sound gaps %d, sound trap %d", h->frames / (time - h->report), glGetError(),
+            h->speaker ? (int)AAudioStream_getXRunCount(h->speaker) : -1, sound_trap());
         h->frames = 0;
         h->report = time;
     }

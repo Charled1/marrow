@@ -7,8 +7,12 @@ namespace engine.root;
 @repr(C)
 pub struct State {
     orbit: engine.orbit.Orbit, hands: engine.hands.Hands, walker: engine.walker.Walker,
-    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, touch: u32,
+    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, touch: u32, ear: Ear,
 }
+
+/// What should be heard next. `luck` feeds the small differences between steps and birds.
+@repr(C)
+pub struct Ear { cues: [engine.sound.Cue; 8], count: u32, luck: u32, quiet: f32 }
 
 /// `image` is one more than the number of the picture in the model's file, or zero for plain colour.
 @repr(C)
@@ -47,6 +51,11 @@ const HOUSE: u32 = 3
 const PLAYER: u32 = 4
 const GROUND: u32 = 5
 const CRATE: u32 = 6
+/// Sounds, in the order of `sound_name`.
+const STEP: u32 = 0
+const WIND: u32 = 3
+const BIRD: u32 = 4
+const POP: u32 = 6
 const HOUSE_SIZE: f32 = 1.25
 const TREES: [[f32; 4]; 11] = [
     [-4.6, -3.4, 0.2, 1.25], [-2.4, -5.0, 1.1, 1.0], [0.8, -5.4, 2.0, 1.35], [4.2, -4.6, 0.7, 1.1],
@@ -112,11 +121,30 @@ fn start(touch: u32) -> State {
     State {
         orbit: engine.orbit.start(), hands: engine.hands.start(), walker: engine.walker.start(),
         time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0, touch,
+        ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
     }
 }
 
 fn asset_name(id: u32) -> str {
     match id { 0 => "tree.glb", 1 => "house.glb", 2 => "player.glb", 3 => "ground.glb", 4 => "crate.glb", _ => "" }
+}
+
+fn sound_name(id: u32) -> str {
+    match id {
+        0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", _ => "",
+    }
+}
+
+/// The next chance number, from zero to just under one.
+fn chance(mut e: Ear) -> f32 {
+    e.luck = ((e.luck.to_u64() * 48271) % 2147483647).to_u32()
+    (e.luck % 4096).to_f32() / 4096.0
+}
+
+fn hear(mut e: Ear, id: u32, left: f32, right: f32, pitch: f32) {
+    if e.count >= 8 { return }
+    e.cues[e.count.to_u64()] = engine.sound.cue(id, left, right, pitch)
+    e.count += 1
 }
 
 fn accent(taps: u32) -> engine.space.V3 {
@@ -144,7 +172,10 @@ pub fn release(mut s: State) {
 @export("engine_pointer")
 pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
     let .Some(finger) = engine.hands.assign(mut s.hands, id, phase, x, y, s.aspect) else { return }
-    if engine.orbit.pointer(mut s.orbit, finger, phase, x, y) { s.taps = (s.taps + 1) % 3 }
+    if engine.orbit.pointer(mut s.orbit, finger, phase, x, y) {
+        s.taps = (s.taps + 1) % 3
+        hear(mut s.ear, POP, 0.5, 0.5, 1.0)
+    }
 }
 
 /// Walking by keyboard: x to the right, y towards the player, each from -1 to 1.
@@ -166,13 +197,55 @@ pub fn mesh(id: u32, mut out: [Vertex]) -> u32 {
     0
 }
 
-/// Writes the file name of model `id` and returns its length, or zero past the last model.
-@export("engine_asset")
-pub fn asset(id: u32, mut out: [u8]) -> u32 {
-    let name = asset_name(id)
+fn write_name(name: str, mut out: [u8]) -> u32 {
     if name.len() > out.len() { return 0 }
     for i in 0..name.len() { out[i] = name.byte(i) }
     name.len().to_u32()
+}
+
+/// Writes the file name of model `id` and returns its length, or zero past the last model.
+@export("engine_asset")
+pub fn asset(id: u32, mut out: [u8]) -> u32 {
+    write_name(asset_name(id), mut out)
+}
+
+/// Like `engine_asset`, for sounds.
+@export("engine_sound_asset")
+pub fn sound_asset(id: u32, mut out: [u8]) -> u32 { write_name(sound_name(id), mut out) }
+
+/// Reads the `.wav` file of sound `id` into `out` and describes it in `about`, except for its place in
+/// the bank. Returns the number of samples, or an error like `engine_model`.
+@export("engine_sound_read")
+pub fn sound_read(id: u32, file: [u8], mut about: engine.sound.Sound, mut out: [f32]) -> i32 {
+    try {
+        let (count, rate) = engine.sound.read(file, mut out)?
+        about = engine.sound.Sound { start: 0, count: count.to_u32(), rate: rate.to_f32(), loops: if id == WIND { 1u32 } else { 0u32 } }
+        count.to_i32()
+    } catch {
+        engine.glb.Unsupported { at } => -100 - at.to_i32(),
+    }
+}
+
+/// Starts the mixer with the sounds that never stop. `rate` is samples a second.
+@export("engine_mixer_open")
+pub fn mixer_open(mut m: engine.sound.Mixer, rate: f32) {
+    m = engine.sound.start(rate)
+    m.voices[0] = engine.sound.Voice { at: 0.0, id: WIND, left: 0.16, right: 0.16, pitch: 1.0, live: 1 }
+}
+
+/// Writes the next stretch of stereo sound. Runs on the audio thread, which owns `m`.
+@export("engine_mix")
+pub fn mix(mut m: engine.sound.Mixer, sounds: [engine.sound.Sound], bank: [f32], cues: [engine.sound.Cue], mut out: [f32]) {
+    engine.sound.mix(mut m, sounds, bank, cues, mut out)
+}
+
+/// Hands over what the scene wants to play since the last call, and returns how many.
+@export("engine_cues")
+pub fn cues(mut s: State, mut out: [engine.sound.Cue]) -> u32 {
+    let n = if s.ear.count.to_u64() < out.len() { s.ear.count.to_u64() } else { out.len() }
+    for i in 0..n { out[i] = s.ear.cues[i] }
+    s.ear.count = 0
+    n.to_u32()
 }
 
 /// Reads a `.glb` file into triangles. Returns the vertex count, -1 for broken JSON, or
@@ -260,12 +333,33 @@ fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
     }
     let sin = s.orbit.yaw.sin()
     let cos = s.orbit.yaw.cos()
+    let before = s.walker.walk
     engine.walker.step(mut s.walker, x * cos + y * sin, y * cos - x * sin, dt, engine.rig.seconds(rig.idle), engine.rig.seconds(rig.walk))
     engine.walker.avoid_block(mut s.walker, house_block())
     engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: 2.9, z: 3.4, radius: 0.55 })
     engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: -2.9, z: 2.8, radius: 0.38 })
     for t in TREES { engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: t[0], z: t[1], radius: t[3] * 0.25 }) }
     engine.walker.stay_within(mut s.walker, HALF)
+    let pace = engine.walker.pace(s.walker)
+    if pace > 0.15 && engine.walker.landed(before, s.walker.walk, engine.rig.seconds(rig.walk)) {
+        let which = STEP + (chance(mut s.ear) * 3.0).to_u32()
+        let loud = (0.30 + 0.12 * chance(mut s.ear)) * (0.5 + 0.5 * pace)
+        hear(mut s.ear, which, loud, loud, 0.92 + 0.16 * chance(mut s.ear))
+    }
+}
+
+/// Every few seconds a bird sings in one of the trees, quieter from afar and from its own side.
+fn birds(mut s: State, dt: f32) {
+    s.ear.quiet = s.ear.quiet - dt
+    if s.ear.quiet > 0.0 { return }
+    s.ear.quiet = 3.0 + 6.0 * chance(mut s.ear)
+    let t = TREES[(chance(mut s.ear) * TREES.len().to_f32()).to_u64()]
+    let x = t[0] - s.walker.x
+    let z = t[1] - s.walker.z
+    let far = (x * x + z * z).sqrt() + 0.01
+    let side = (x * s.orbit.yaw.cos() - z * s.orbit.yaw.sin()) / far
+    let loud = 0.42 / (1.0 + far / 5.0)
+    hear(mut s.ear, BIRD + (chance(mut s.ear) * 2.0).to_u32(), loud * (1.0 - 0.6 * side), loud * (1.0 + 0.6 * side), 0.9 + 0.2 * chance(mut s.ear))
 }
 
 /// Where the camera is, no farther than the first tree or house in the way.
@@ -288,6 +382,7 @@ pub fn frame(
     s.time = s.time + dt
     if s.time > 20.0 * TURN { s.time = s.time - 20.0 * TURN }
     walk(mut s, dt, rig)
+    birds(mut s, dt)
     let w = s.walker
     let _ = engine.rig.pose(rig, baked, w.idle, w.walk, engine.walker.pace(w), mut joints)
 
@@ -365,4 +460,26 @@ test "walking up the screen goes away from the camera" {
     for _ in 0..30 { walk(mut s, 1.0 / 60.0, rig) }
     let way = engine.orbit.away(s.orbit)
     assert (s.walker.x - before.x) * way.x + (s.walker.z - before.z) * way.z < -0.5
+}
+
+test "walking is heard, standing is not, and birds sing on their own side" {
+    let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 91 }, walk: engine.rig.Clip { start: 0, frames: 25 } }
+    let s = start(0)
+    let out = [engine.sound.cue(0, 0.0, 0.0, 1.0); 8]
+    for _ in 0..60 { walk(mut s, 1.0 / 60.0, rig) }
+    assert cues(mut s, mut out) == 0
+    s.key_y = 1.0
+    for _ in 0..60 { walk(mut s, 1.0 / 60.0, rig) }
+    let steps = cues(mut s, mut out)
+    assert steps >= 2 && steps <= 4
+    let sung = 0i32
+    for _ in 0..1000 {
+        birds(mut s, 0.1)
+        if cues(mut s, mut out) == 1 {
+            sung += 1
+            assert out[0].id == BIRD || out[0].id == BIRD + 1
+            assert out[0].left > 0.0 && out[0].right > 0.0 && out[0].left < 0.7 && out[0].right < 0.7
+        }
+    }
+    assert sung > 10 && sung < 35
 }

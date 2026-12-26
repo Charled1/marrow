@@ -11,12 +11,12 @@ JAR="$SDK/platforms/android-36/android.jar"
 OUT=build/android
 GLUE="$NDK/sources/android/native_app_glue"
 rm -rf "$OUT/apk"; mkdir -p "$OUT/apk/lib/arm64-v8a" "$OUT/apk/assets"
-cp models/*.glb "$OUT/apk/assets/"
+cp models/*.glb sounds/*.wav "$OUT/apk/assets/"
 
 (cd core && blood build engine.root --emit cdylib --emit-header "../$OUT/engine.h" --target android-arm64 -o "../$OUT/apk/lib/arm64-v8a/libengine.so")
 "$LLVM/clang" --target=aarch64-linux-android28 -std=c17 -O2 -Wall -Wextra -Wno-unused-parameter -fPIC -shared \
-    -I "$OUT" -I render -I "$GLUE" android/host.c render/render.c "$GLUE/android_native_app_glue.c" \
-    -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -llog -lEGL -lGLESv3 -u ANativeActivity_onCreate \
+    -I "$OUT" -I render -I sound -I "$GLUE" android/host.c render/render.c sound/sound.c "$GLUE/android_native_app_glue.c" \
+    -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -laaudio -llog -lEGL -lGLESv3 -u ANativeActivity_onCreate \
     -Wl,-z,max-page-size=16384 -Wl,-soname,libhost.so -o "$OUT/apk/lib/arm64-v8a/libhost.so"
 "$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml -o "$OUT/raw.apk"
 (cd "$OUT/apk" && "$(command -v jar)" -u -0 -f ../raw.apk lib assets)

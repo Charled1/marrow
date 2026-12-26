@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Windows host: owns the window, the mouse and OpenGL. All scene logic lives in the Blood core.
 // `host.exe --shot out.bmp [drag_x drag_y zoom walk_x walk_y frames]` turns the camera,
-// walks for `frames` sixtieths of a second, saves the picture and exits.
+// walks for `frames` sixtieths of a second, saves the picture
+// and `out.wav` beside it, then exits.
 #include <windows.h>
 #include <windowsx.h>
 #include <GL/gl.h>
@@ -9,7 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "render.h"
+#include <mmsystem.h>
+#include "sound.h"
 
 static State scene;
 static int width = 900, height = 600, running = 1, posing;
@@ -75,6 +77,48 @@ static int save(const char *path) {
     return ok;
 }
 
+// The speaker: four short buffers, refilled by one thread as they run out.
+#define BUFFERS 4
+#define FRAMES 480
+static HWAVEOUT speaker;
+static volatile LONG playing;
+
+static DWORD WINAPI play(void *ready) {
+    static float samples[BUFFERS][FRAMES * 2];
+    WAVEHDR head[BUFFERS] = {0};
+    for (int i = 0; i < BUFFERS; i++) {
+        head[i].lpData = (char *)samples[i];
+        head[i].dwBufferLength = sizeof samples[i];
+        waveOutPrepareHeader(speaker, &head[i], sizeof head[i]);
+        head[i].dwFlags |= WHDR_DONE;
+    }
+    while (playing) {
+        for (int i = 0; i < BUFFERS; i++) {
+            if (!(head[i].dwFlags & WHDR_DONE)) continue;
+            sound_fill(samples[i], FRAMES);
+            waveOutWrite(speaker, &head[i], sizeof head[i]);
+        }
+        WaitForSingleObject(ready, 100);
+    }
+    waveOutReset(speaker);
+    for (int i = 0; i < BUFFERS; i++) waveOutUnprepareHeader(speaker, &head[i], sizeof head[i]);
+    return 0;
+}
+
+static int save_wav(const char *path, const float *samples, int count) {
+    int16_t *whole = malloc((size_t)count * 2);
+    if (!whole) return 0;
+    for (int i = 0; i < count; i++) whole[i] = (int16_t)(samples[i] * 32767);
+    uint32_t size = (uint32_t)count * 2;
+    struct { uint32_t riff, all, kind[2], length; uint16_t pcm, sides; uint32_t rate, bytes; uint16_t block, bits; uint32_t data, size; }
+        head = {0x46464952 /* RIFF */, 36 + size, {0x45564157, 0x20746D66} /* WAVEfmt */, 16, 1, 2, 48000, 48000 * 4, 4, 16, 0x61746164 /* data */, size};
+    FILE *f = fopen(path, "wb");
+    int ok = f && fwrite(&head, sizeof head, 1, f) && fwrite(whole, size, 1, f);
+    if (f) fclose(f);
+    free(whole);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     const char *shot = argc >= 3 && !strcmp(argv[1], "--shot") ? argv[2] : NULL;
     WNDCLASSA kind = {.style = CS_OWNDC, .lpfnWndProc = on_message, .hInstance = GetModuleHandleA(NULL),
@@ -102,6 +146,15 @@ int main(int argc, char **argv) {
     }
     int frames = shot && argc == 9 ? atoi(argv[8]) : 60, result = 0;
     if (render_trapped("start", error, sizeof error) || !render_open(read_asset, NULL, error, sizeof error)) running = 0, result = 1;
+    if (running && !sound_open(read_asset, NULL, 48000, error, sizeof error)) running = 0, result = 1;
+    HANDLE ready = CreateEventA(NULL, FALSE, FALSE, NULL), player = NULL;
+    WAVEFORMATEX wave = {3 /* WAVE_FORMAT_IEEE_FLOAT */, 2, 48000, 48000 * 8, 8, 32, 0};
+    // The game goes on without sound when there is no speaker.
+    if (running && !shot && waveOutOpen(&speaker, WAVE_MAPPER, &wave, (DWORD_PTR)ready, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR) {
+        playing = 1;
+        player = CreateThread(NULL, 0, play, ready, 0, NULL);
+    }
+    float *heard = shot ? calloc((size_t)frames * 1600, sizeof *heard) : NULL;
     LARGE_INTEGER rate, last, time;
     QueryPerformanceFrequency(&rate);
     QueryPerformanceCounter(&last);
@@ -114,15 +167,22 @@ int main(int argc, char **argv) {
         QueryPerformanceCounter(&time);
         float dt = shot ? 1.0f / 60.0f : (float)(time.QuadPart - last.QuadPart) / (float)rate.QuadPart;
         last = time;
-        if (!render_frame(&scene, dt, width, height, error, sizeof error)) { result = 1; break; }
+        if (!render_frame(&scene, dt, width, height, error, sizeof error) || !sound_frame(&scene, error, sizeof error)) { result = 1; break; }
+        if (sound_trap()) { snprintf(error, sizeof error, "trap %d in the sound", sound_trap()); result = 1; break; }
+        if (heard) sound_fill(heard + (frame - 1) * 1600, 800);
         if (shot && frame == frames) {
             GLenum gl_error = glGetError();
             printf("%s, gl error 0x%x\n", glGetString(GL_RENDERER), gl_error);
-            result = gl_error || !save(shot);
+            char wav[MAX_PATH];
+            snprintf(wav, sizeof wav, "%.*s.wav", (int)strcspn(shot, "."), shot);
+            result = gl_error || !save(shot) || (heard && !save_wav(wav, heard, frames * 1600));
             running = 0;
         }
         SwapBuffers(device);
     }
+    playing = 0;
+    if (player) { WaitForSingleObject(player, 2000); waveOutClose(speaker); }
+    free(heard);
     if (error[0]) fprintf(stderr, "failed: %s\n", error);
     wglMakeCurrent(NULL, NULL);
     wglDeleteContext(gl);

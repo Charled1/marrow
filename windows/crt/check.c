@@ -18,6 +18,38 @@ static DWORD WINAPI work(void *unused) {
     }
     return 0;
 }
+// Damaged sounds, then playing whatever was accepted.
+static int damage_sound(const char *path) {
+    static float out[1 << 17], played[1600];
+    static unsigned char file[1 << 18], copy[1 << 18];
+    FILE *f = fopen(path, "rb");
+    if (!f) { printf("cannot open %s\n", path); return 1; }
+    size_t size = fread(file, 1, sizeof file, f);
+    fclose(f);
+    engine_sound_Sound sound;
+    engine_sound_Mixer mixer;
+    int count = engine_sound_read(0, file, size, &sound, out, 1 << 17), traps = 0, refused = 0;
+    int broken = count <= 0 || blood_last_trap_code() || engine_sound_read(0, file, size, &sound, out, (size_t)count - 1) >= 0;
+    srand(1);
+    for (int round = 0; round < 3000; round++) {
+        size_t length = round % 4 ? size : (size_t)((unsigned)(rand() * 32768 + rand()) % size);
+        memcpy(copy, file, size);
+        for (int k = 0; k < 1 + round % 5; k++) copy[(unsigned)(rand() * 32768 + rand()) % (k ? size : 48)] = (unsigned char)rand();
+        int got = engine_sound_read(0, copy, length, &sound, out, 1 << 17), trap = blood_last_trap_code();
+        refused += got < 0;
+        if (!trap && got > 0) {
+            engine_sound_Cue cue = {0, 1, 1, 1};
+            engine_mixer_open(&mixer, 48000);
+            engine_mix(&mixer, &sound, 1, out, (size_t)got, &cue, 1, played, 1600);
+            trap = blood_last_trap_code();
+            for (int i = 0; i < 1600; i++) broken |= !(fabsf(played[i]) <= 1);
+        }
+        if (trap && !traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
+    }
+    printf("%s: %d samples, damaged copies refused %d of 3000, traps %d\n", path, count, refused, traps);
+    return broken || traps;
+}
+
 #define ROOM 65536
 static int damage(const char *path) {
     static engine_root_Vertex out[ROOM];
@@ -81,6 +113,6 @@ int main(int argc, char **argv) {
     }
     printf("thread check: %ld bad of 160000\n", bad);
     int result = bad != 0;
-    for (int i = 1; i < argc; i++) result |= damage(argv[i]);
+    for (int i = 1; i < argc; i++) result |= strstr(argv[i], ".wav") ? damage_sound(argv[i]) : damage(argv[i]);
     return result;
 }

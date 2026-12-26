@@ -48,6 +48,18 @@ pub fn step(mut w: Walker, wish_x: f32, wish_z: f32, dt: f32, idle_length: f32, 
     if w.walk >= walk_length { w.walk = 0.0 }
 }
 
+/// Whether a foot came down while the walk clip went from `before` to `now`. The left heel lands a
+/// little after a quarter of the clip and the right one half a clip later.
+pub fn landed(before: f32, now: f32, length: f32) -> bool {
+    if length <= 0.0 || before == now { return false }
+    let a = footfall(before, length)
+    let b = footfall(now, length)
+    // Starting the clip over is not a step by itself.
+    a != b && !(now < before && b + 2 == a)
+}
+
+fn footfall(t: f32, length: f32) -> i32 { ((t / length - 0.29) * 2.0).floor().to_i32() }
+
 pub fn avoid_post(mut w: Walker, p: Post) {
     let x = w.x - p.x
     let z = w.z - p.z
@@ -111,4 +123,19 @@ test "it slides along a tree and a turned house instead of entering them" {
     avoid_block(mut w, house)
     assert (w.x - before.x).abs() < 0.001 && (w.z - before.z).abs() < 0.001
     assert (before.x - 0.1).abs() + (before.z + 1.2).abs() > 1.0
+}
+
+test "each round of the walk puts two feet down" {
+    let w = start()
+    let steps = 0i32
+    let rounds = 0i32
+    for _ in 0..600 {
+        let before = w.walk
+        step(mut w, 0.7, 0.0, 1.0 / 60.0, 3.0, 0.8)
+        if landed(before, w.walk, 0.8) { steps += 1 }
+        if w.walk < before { rounds += 1 }
+    }
+    assert rounds > 5
+    assert steps >= rounds * 2 && steps <= rounds * 2 + 2
+    assert !landed(0.3, 0.3, 0.8)
 }

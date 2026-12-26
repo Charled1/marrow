@@ -9,7 +9,7 @@ LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/windows-x86_64/bin)"
 : "${MINGW_LIB:=$(gcc -print-file-name=libkernel32.a | xargs dirname)}"
 OUT=build/windows; LINK=$OUT/link
 mkdir -p "$LINK/bin" "$LINK/lib" "$OUT/models"
-cp models/*.glb "$OUT/models/"
+cp models/*.glb sounds/*.wav "$OUT/models/"
 [ -e "$LINK/bin/lld-link.exe" ] || { cp "$LLVM"/clang.exe "$LLVM"/*.dll "$LINK/bin/"; cp "$LLVM/ld.lld.exe" "$LINK/bin/lld-link.exe"; }
 for pair in kernel32 ucrt vcruntime:vcruntime140 bcrypt ws2_32 synchronization; do
     cp "$MINGW_LIB/lib${pair#*:}.a" "$LINK/lib/${pair%%:*}.lib"
@@ -29,9 +29,9 @@ import_from legacy_stdio_definitions api-ms-win-crt-private-l1-1-0.dll "_setjmp 
 export LIB="$(cygpath -w "$PWD/$LINK/lib")" BLOOD_CC="$(cygpath -m "$PWD/$LINK/bin/clang.exe")"
 
 (cd core && blood build engine.root --emit cdylib --emit-header "../$OUT/engine.h" -o "../$OUT/engine.dll")
-gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I render windows/host.c render/render.c "$OUT/engine.lib" -lopengl32 -lgdi32 -o "$OUT/host.exe"
+gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I render -I sound windows/host.c render/render.c sound/sound.c "$OUT/engine.lib" -lopengl32 -lgdi32 -lwinmm -o "$OUT/host.exe"
 gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" windows/crt/check.c "$OUT/engine.lib" -o "$OUT/check.exe"
-"$OUT/check.exe" models/*.glb
+"$OUT/check.exe" models/*.glb sounds/*.wav
 if [ "${1:-}" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot.bmp"
     "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50
