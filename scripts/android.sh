@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
+# Usage: scripts/android.sh [example] [--install]. The example is a folder in examples/, farm by default.
 # Builds build/android/engine.apk. Pass --install to put it on the connected phone and start it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/env.sh
+EXAMPLE=farm; FLAG=
+for a in "$@"; do case "$a" in --*) FLAG=$a;; *) EXAMPLE=$a;; esac; done
+[ -f "examples/$EXAMPLE/scene.blood" ] || { echo "no examples/$EXAMPLE"; exit 1; }
+shopt -s nullglob
+FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav)
 SDK="$(cygpath -m "$ANDROID_HOME" 2>/dev/null || echo "$ANDROID_HOME")"
 LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin)"
 TOOLS="$SDK/build-tools/36.0.0"
@@ -11,14 +17,14 @@ JAR="$SDK/platforms/android-36/android.jar"
 OUT=build/android
 GLUE="$NDK/sources/android/native_app_glue"
 rm -rf "$OUT/apk"; mkdir -p "$OUT/apk/lib/arm64-v8a" "$OUT/apk/assets"
-cp models/*.glb sounds/*.wav "$OUT/apk/assets/"
+[ ${#FILES[@]} = 0 ] || cp "${FILES[@]}" "$OUT/apk/assets/"
 
-(cd core && blood build engine.root --emit cdylib --emit-header "../$OUT/engine.h" --target android-arm64 -o "../$OUT/apk/lib/arm64-v8a/libengine.so")
+blood build "$EXAMPLE.exports" --emit cdylib --emit-header "$OUT/engine.h" --target android-arm64 -o "$OUT/apk/lib/arm64-v8a/libengine.so"
 "$LLVM/clang" --target=aarch64-linux-android28 -std=c17 -O2 -Wall -Wextra -Wno-unused-parameter -fPIC -shared \
-    -I "$OUT" -I render -I sound -I "$GLUE" android/host.c render/render.c sound/sound.c "$GLUE/android_native_app_glue.c" \
+    -I "$OUT" -I platform/render -I platform/sound -I "$GLUE" platform/android/host.c platform/render/render.c platform/sound/sound.c "$GLUE/android_native_app_glue.c" \
     -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -laaudio -llog -lEGL -lGLESv3 -u ANativeActivity_onCreate \
     -Wl,-z,max-page-size=16384 -Wl,-soname,libhost.so -o "$OUT/apk/lib/arm64-v8a/libhost.so"
-"$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml -o "$OUT/raw.apk"
+"$TOOLS/aapt2" link -I "$JAR" --manifest platform/android/AndroidManifest.xml -o "$OUT/raw.apk"
 (cd "$OUT/apk" && "$(command -v jar)" -u -0 -f ../raw.apk lib assets)
 "$TOOLS/zipalign" -f -P 16 4 "$OUT/raw.apk" "$OUT/engine.apk"
 KEY="$HOME/.android/debug.keystore"
@@ -30,7 +36,7 @@ fi
 java -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android "$OUT/engine.apk"
 "$TOOLS/zipalign" -c -P 16 4 "$OUT/engine.apk"
 ls -l "$OUT/engine.apk"
-if [ "${1:-}" = "--install" ]; then
+if [ "$FLAG" = "--install" ]; then
     adb install -r "$OUT/engine.apk"
     adb shell am start -W -n org.bloodengine.demo/android.app.NativeActivity
 fi

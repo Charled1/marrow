@@ -10,12 +10,14 @@
 static LONG bad;
 static DWORD WINAPI work(void *unused) {
     (void)unused;
-    engine_root_State s;
+    void *s = malloc((size_t)engine_state_size());
+    if (!s) { InterlockedIncrement(&bad); return 0; }
     for (int i = 0; i < 200; i++) {
         if (blood_last_trap_code()) InterlockedIncrement(&bad);
-        engine_open(&s, 0);
-        if (blood_last_trap_code() || s.taps) InterlockedIncrement(&bad);
+        engine_open(s, 0);
+        if (blood_last_trap_code()) InterlockedIncrement(&bad);
     }
+    free(s);
     return 0;
 }
 // Damaged sounds, then playing whatever was accepted.
@@ -52,7 +54,7 @@ static int damage_sound(const char *path) {
 
 #define ROOM 65536
 static int damage(const char *path) {
-    static engine_root_Vertex out[ROOM];
+    static engine_draw_Vertex out[ROOM];
     static unsigned char file[1 << 20], copy[1 << 20];
     FILE *f = fopen(path, "rb");
     if (!f) { printf("cannot open %s\n", path); return 1; }
@@ -74,7 +76,7 @@ static int damage(const char *path) {
     }
     // Every picture must open. The small models also have them damaged below.
     static unsigned char raw[1 << 21], pixels[1 << 21];
-    engine_root_Size area = {0};
+    engine_draw_Size area = {0};
     uint32_t pictures = 0;
     while (engine_picture_size(file, size, pictures, &area) > 0 && engine_picture(file, size, pictures, raw, sizeof raw, pixels, sizeof pixels) == 1) pictures++;
     broken |= engine_picture_size(file, size, pictures, &area) != 0 || blood_last_trap_code();

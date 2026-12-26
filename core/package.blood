@@ -1,7 +1,2 @@
 // SPDX-License-Identifier: MPL-2.0
-Package {
-    name: "engine"
-    entry: "engine.root"
-    caps: []
-    ffi: Ffi { symbols: ["engine_*"] }
-}
+Package { name: "engine", caps: [] }

@@ -3,10 +3,11 @@
 #pragma once
 #include "engine.h"
 
-typedef engine_root_State State;
-typedef engine_root_Vertex Vertex;
-typedef engine_root_Draw Draw;
-typedef engine_root_View View;
+// The scene's memory, `engine_state_size()` bytes. Only the core knows what is inside.
+typedef void State;
+typedef engine_draw_Vertex Vertex;
+typedef engine_draw_Draw Draw;
+typedef engine_draw_View View;
 
 // Reads a whole model file into memory the renderer frees. Returns NULL when it is missing.
 typedef unsigned char *(*ReadAsset)(void *host, const char *name, size_t *size);

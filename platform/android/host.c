@@ -19,7 +19,7 @@ typedef struct {
     EGLSurface surface;
     EGLContext context;
     EGLConfig config;
-    State scene;
+    State *scene;
     int loaded, ready, opens, frames;
     char error[512];
     double last, report;
@@ -95,7 +95,7 @@ static void close_window(Host *h) {
     eglMakeCurrent(h->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(h->display, h->surface);
     h->surface = EGL_NO_SURFACE;
-    engine_release(&h->scene);
+    engine_release(h->scene);
     check(h, "engine_release");
 }
 
@@ -138,7 +138,7 @@ static void open_window(Host *h) {
     open_speaker(h);
     h->last = h->report = now();
     h->frames = 0;
-    LOG("window %d open, taps %u, %s", ++h->opens, h->scene.taps, glGetString(GL_RENDERER));
+    LOG("window %d open, %s", ++h->opens, glGetString(GL_RENDERER));
 }
 
 static void draw(Host *h) {
@@ -150,7 +150,7 @@ static void draw(Host *h) {
     float dt = (float)(time - h->last);
     h->last = time;
     if (atomic_load(&h->speaker_lost)) { close_speaker(h); open_speaker(h); }
-    if (!render_frame(&h->scene, dt, width, height, h->error, sizeof h->error) || !sound_frame(&h->scene, h->error, sizeof h->error)) {
+    if (!render_frame(h->scene, dt, width, height, h->error, sizeof h->error) || !sound_frame(h->scene, h->error, sizeof h->error)) {
         LOG("failed: %s", h->error);
         h->ready = 0;
         return;
@@ -169,9 +169,10 @@ static void on_command(struct android_app *app, int32_t command) {
     Host *h = app->userData;
     if (command == APP_CMD_INIT_WINDOW && app->window) open_window(h);
     if (command == APP_CMD_TERM_WINDOW) close_window(h);
-    if (command == APP_CMD_SAVE_STATE && (app->savedState = malloc(sizeof(State)))) {
-        memcpy(app->savedState, &h->scene, sizeof(State));
-        app->savedStateSize = sizeof(State);
+    size_t size = (size_t)engine_state_size();
+    if (command == APP_CMD_SAVE_STATE && (app->savedState = malloc(size))) {
+        memcpy(app->savedState, h->scene, size);
+        app->savedStateSize = size;
     }
 }
 
@@ -182,14 +183,14 @@ static int32_t on_input(struct android_app *app, AInputEvent *event) {
     float height = (float)ANativeWindow_getHeight(h->app->window);
     int action = AMotionEvent_getAction(event), kind = action & AMOTION_EVENT_ACTION_MASK;
     size_t changed = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-    if (kind == AMOTION_EVENT_ACTION_CANCEL) engine_release(&h->scene);
+    if (kind == AMOTION_EVENT_ACTION_CANCEL) engine_release(h->scene);
     for (size_t i = 0; i < AMotionEvent_getPointerCount(event); i++) {
         int phase = kind == AMOTION_EVENT_ACTION_MOVE ? 1
             : i != changed ? -1
             : kind == AMOTION_EVENT_ACTION_DOWN || kind == AMOTION_EVENT_ACTION_POINTER_DOWN ? 0
             : kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_POINTER_UP ? 2 : -1;
         if (phase < 0) continue;
-        engine_pointer(&h->scene, (uint32_t)AMotionEvent_getPointerId(event, i), (uint32_t)phase,
+        engine_pointer(h->scene, (uint32_t)AMotionEvent_getPointerId(event, i), (uint32_t)phase,
                       AMotionEvent_getX(event, i) / height, AMotionEvent_getY(event, i) / height);
     }
     check(h, "touch");
@@ -198,12 +199,14 @@ static int32_t on_input(struct android_app *app, AInputEvent *event) {
 
 void android_main(struct android_app *app) {
     Host h = {.app = app, .display = EGL_NO_DISPLAY, .surface = EGL_NO_SURFACE, .context = EGL_NO_CONTEXT};
+    size_t size = (size_t)engine_state_size();
+    if (!(h.scene = malloc(size))) return;
     app->userData = &h;
     app->onAppCmd = on_command;
     app->onInputEvent = on_input;
-    if (app->savedState && app->savedStateSize == sizeof(State)) memcpy(&h.scene, app->savedState, sizeof(State));
-    else engine_open(&h.scene, 1);
-    engine_release(&h.scene);
+    if (app->savedState && app->savedStateSize == size) memcpy(h.scene, app->savedState, size);
+    else engine_open(h.scene, 1);
+    engine_release(h.scene);
     check(&h, "start");
     while (!app->destroyRequested) {
         struct android_poll_source *source = NULL;
@@ -212,4 +215,5 @@ void android_main(struct android_app *app) {
         if (h.ready) draw(&h);
     }
     close_gpu(&h);
+    free(h.scene);
 }

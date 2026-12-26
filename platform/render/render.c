@@ -136,7 +136,7 @@ static GLuint make_picture(const unsigned char *pixels, int width, int height) {
 
 static int load_pictures(const unsigned char *file, size_t bytes, const char *name, char *error, int size) {
     for (uint32_t id = 0; id < MAX_PICTURES; id++) {
-        engine_root_Size area = {0};
+        engine_draw_Size area = {0};
         int32_t working = engine_picture_size(file, bytes, id, &area), done = working;
         if (render_trapped(name, error, size)) return 0;
         if (!working) return 1;

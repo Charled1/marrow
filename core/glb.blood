@@ -159,7 +159,7 @@ fn bones(bin: [u8], a: Accessor, i: u64) -> engine.space.V4 fails { Unsupported 
     engine.space.v4(x.to_f32(), y.to_f32(), z.to_f32(), w.to_f32())
 }
 
-fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, bin: [u8], mut out: [engine.root.Vertex], at: u64) -> u64
+fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, bin: [u8], mut out: [engine.draw.Vertex], at: u64) -> u64
     fails { std.json.Bad, Unsupported } {
     let n = at
     let list = doc.field("meshes")?.index(id)?.field("primitives")?
@@ -194,7 +194,7 @@ fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool,
             let w = engine.space.apply(m, engine.space.v4(v.x, v.y, v.z, 1.0))
             let f = vector(bin, facing, i)
             let g = engine.space.apply(normals, engine.space.v4(f.x, f.y, f.z, 0.0))
-            out[n] = engine.root.Vertex {
+            out[n] = engine.draw.Vertex {
                 at: engine.space.v3(w.x, w.y, w.z),
                 normal: engine.space.unit(engine.space.v3(g.x, g.y, g.z)),
                 color: tint,
@@ -209,7 +209,7 @@ fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool,
     n
 }
 
-fn draw_node(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, bin: [u8], mut out: [engine.root.Vertex], at: u64, depth: u32) -> u64
+fn draw_node(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, bin: [u8], mut out: [engine.draw.Vertex], at: u64, depth: u32) -> u64
     fails { std.json.Bad, Unsupported } {
     need(depth < DEPTH, 30)?
     let node = doc.field("nodes")?.index(id)?
@@ -229,7 +229,7 @@ fn draw_node(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, bin: [u8]
 }
 
 /// Writes the default scene as separate triangles and returns the vertex count.
-pub fn read(file: [u8], mut out: [engine.root.Vertex]) -> u64 fails { std.json.Bad, Unsupported } {
+pub fn read(file: [u8], mut out: [engine.draw.Vertex]) -> u64 fails { std.json.Bad, Unsupported } {
     let (json, json_end, data, data_end) = chunks(file)?
     let doc = std.json.Cursor.new(file[json..json_end])
     let bin = file[data..data_end]

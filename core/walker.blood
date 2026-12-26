@@ -48,6 +48,21 @@ pub fn step(mut w: Walker, wish_x: f32, wish_z: f32, dt: f32, idle_length: f32, 
     if w.walk >= walk_length { w.walk = 0.0 }
 }
 
+/// Between two steps of the game, for drawing. `t` runs from zero to one.
+pub fn between(a: Walker, b: Walker, t: f32) -> Walker {
+    let gap = b.facing - a.facing
+    if gap > PI { gap = gap - 2.0 * PI }
+    if gap < -PI { gap = gap + 2.0 * PI }
+    let w = b
+    w.x = a.x + (b.x - a.x) * t
+    w.z = a.z + (b.z - a.z) * t
+    w.facing = a.facing + gap * t
+    // A clip that just started over has nothing to mix with.
+    if b.idle > a.idle { w.idle = a.idle + (b.idle - a.idle) * t }
+    if b.walk > a.walk { w.walk = a.walk + (b.walk - a.walk) * t }
+    w
+}
+
 /// Whether a foot came down while the walk clip went from `before` to `now`. The left heel lands a
 /// little after a quarter of the clip and the right one half a clip later.
 pub fn landed(before: f32, now: f32, length: f32) -> bool {
@@ -138,4 +153,15 @@ test "each round of the walk puts two feet down" {
     assert rounds > 5
     assert steps >= rounds * 2 && steps <= rounds * 2 + 2
     assert !landed(0.3, 0.3, 0.8)
+}
+
+test "drawing between two steps turns the short way round" {
+    let a = start()
+    let b = start()
+    a.facing = 3.1
+    b.facing = -3.1
+    b.x = a.x + 1.0
+    let w = between(a, b, 0.5)
+    assert (w.x - a.x - 0.5).abs() < 0.001
+    assert w.facing > 3.1 && w.facing < 3.2
 }

@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The smallest whole game: a window, input, a fixed-step loop and a cube that moves. Copy this
+/// folder to start your own. `exports.blood` hands these functions to the host.
+namespace cube.scene;
+
+/// Everything the scene remembers. `before` is one step older, to draw smoothly between the two.
+@repr(C)
+pub struct State { orbit: engine.orbit.Orbit, clock: engine.clock.Clock, now: Cube, before: Cube, push_x: f32, push_z: f32 }
+
+@repr(C) @derive(Copy)
+pub struct Cube { x: f32, z: f32, turn: f32 }
+
+const SPEED: f32 = 3.0
+const FLOOR: f32 = 5.0
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+pub fn open(mut s: State, _: u32) {
+    let c = Cube { x: 0.0, z: 0.0, turn: 0.4 }
+    s = State { orbit: engine.orbit.start(), clock: engine.clock.start(), now: c, before: c, push_x: 0.0, push_z: 0.0 }
+}
+
+pub fn release(mut s: State) {
+    engine.orbit.release(mut s.orbit)
+    s.push_x = 0.0
+    s.push_z = 0.0
+}
+
+/// Dragging turns the camera and two fingers zoom. A tap gives the cube a quarter turn.
+pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    if engine.orbit.pointer(mut s.orbit, id, phase, x, y) { s.now.turn = s.now.turn + 1.5707964 }
+}
+
+pub fn keys(mut s: State, x: f32, y: f32) {
+    s.push_x = x
+    s.push_z = y
+}
+
+pub fn zoom(mut s: State, factor: f32) { engine.orbit.zoom(mut s.orbit, factor) }
+
+fn within(x: f32) -> f32 { if x > FLOOR { FLOOR } else if x < -FLOOR { -FLOOR } else { x } }
+
+/// One step of the game's rules.
+fn step(mut s: State) {
+    let pace = SPEED * engine.clock.STEP
+    s.now.x = within(s.now.x + s.push_x * pace)
+    s.now.z = within(s.now.z + s.push_z * pace)
+    s.now.turn = s.now.turn + 0.6 * engine.clock.STEP
+}
+
+/// Runs the steps that are due, then writes the camera and the list of things to draw.
+pub fn frame(
+    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw],
+) -> u32 {
+    if out.len() < 2 { return 0 }
+    for _ in 0..engine.clock.advance(mut s.clock, dt) {
+        s.before = s.now
+        step(mut s)
+    }
+    let t = engine.clock.part(s.clock)
+    let x = s.before.x + (s.now.x - s.before.x) * t
+    let z = s.before.z + (s.now.z - s.before.z) * t
+    let turn = s.before.turn + (s.now.turn - s.before.turn) * t
+
+    let target = v3(0.0, 0.5, 0.0)
+    let eye = engine.space.add(target, engine.space.scale(engine.orbit.away(s.orbit), s.orbit.distance))
+    view = engine.draw.view(eye, target, aspect, engine.space.unit(v3(0.6, 1.0, 0.45)), v3(0.0, 0.0, 0.0), 10.0)
+    // The floor is a big cube whose top is the ground.
+    out[0] = engine.draw.box(v3(0.0, -6.0, 0.0), 0.0, 12.0, v3(0.45, 0.62, 0.42))
+    out[1] = engine.draw.box(v3(x, 0.5, z), turn, 1.0, v3(0.95, 0.45, 0.25))
+    2
+}
+
+/// No files and no sound; `examples/farm` shows both.
+pub fn model_name(_: u32) -> str { "" }
+pub fn sound_name(_: u32) -> str { "" }
+pub fn loops(_: u32) -> bool { false }
+pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
+pub fn cues(mut _: State, mut _: [engine.sound.Cue]) -> u32 { 0 }

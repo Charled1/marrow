@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: MPL-2.0
+/// A farmer walks around a house among trees. `exports.blood` hands these functions to the host.
+namespace farm.scene;
+
+/// Everything the scene remembers. The host stores it, so it survives a lost window.
+@repr(C)
+pub struct State {
+    orbit: engine.orbit.Orbit, hands: engine.hands.Hands, clock: engine.clock.Clock,
+    walker: engine.walker.Walker, before: engine.walker.Walker,
+    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, touch: u32, ear: Ear,
+}
+
+/// What should be heard next. `luck` feeds the small differences between steps and birds.
+@repr(C)
+pub struct Ear { cues: [engine.sound.Cue; 8], count: u32, luck: u32, quiet: f32 }
+
+const TURN: f32 = 6.2831855
+const HALF: f32 = 12.0
+const SHADE_RADIUS: f32 = 13.0
+/// Model files follow the built-in meshes, in the order of `model_name`.
+const TREE: u32 = engine.draw.MODELS + 0
+const HOUSE: u32 = engine.draw.MODELS + 1
+const PLAYER: u32 = engine.draw.MODELS + 2
+const GROUND: u32 = engine.draw.MODELS + 3
+const CRATE: u32 = engine.draw.MODELS + 4
+/// Sounds, in the order of `sound_name`.
+const STEP: u32 = 0
+const WIND: u32 = 3
+const BIRD: u32 = 4
+const POP: u32 = 6
+const HOUSE_SIZE: f32 = 1.25
+const TREES: [[f32; 4]; 11] = [
+    [-4.6, -3.4, 0.2, 1.25], [-2.4, -5.0, 1.1, 1.0], [0.8, -5.4, 2.0, 1.35], [4.2, -4.6, 0.7, 1.1],
+    [5.6, -1.6, 2.6, 1.3], [5.2, 2.6, 0.1, 0.95], [-5.6, 0.4, 1.7, 1.05], [-5.0, 3.8, 0.9, 1.4],
+    [-8.0, -7.0, 0.4, 1.5], [8.4, 6.2, 1.4, 1.2], [7.6, -7.8, 2.2, 1.45],
+]
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+fn start(touch: u32) -> State {
+    State {
+        orbit: engine.orbit.start(), hands: engine.hands.start(), clock: engine.clock.start(),
+        walker: engine.walker.start(), before: engine.walker.start(),
+        time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0, touch,
+        ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
+    }
+}
+
+/// Model files, numbered from `engine.draw.MODELS`; an empty name ends the list.
+pub fn model_name(id: u32) -> str {
+    match id { 0 => "tree.glb", 1 => "house.glb", 2 => "player.glb", 3 => "ground.glb", 4 => "crate.glb", _ => "" }
+}
+
+/// Sound files; an empty name ends the list.
+pub fn sound_name(id: u32) -> str {
+    match id {
+        0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", _ => "",
+    }
+}
+
+/// The next chance number, from zero to just under one.
+fn chance(mut e: Ear) -> f32 {
+    e.luck = ((e.luck.to_u64() * 48271) % 2147483647).to_u32()
+    (e.luck % 4096).to_f32() / 4096.0
+}
+
+fn hear(mut e: Ear, id: u32, left: f32, right: f32, pitch: f32) {
+    if e.count >= 8 { return }
+    e.cues[e.count.to_u64()] = engine.sound.cue(id, left, right, pitch)
+    e.count += 1
+}
+
+fn accent(taps: u32) -> engine.space.V3 {
+    match taps % 3 {
+        0 => v3(0.95, 0.45, 0.25),
+        1 => v3(0.30, 0.60, 0.95),
+        _ => v3(0.95, 0.80, 0.30),
+    }
+}
+
+/// `touch` is 1 on a touch screen, which shows where the stick is.
+pub fn open(mut s: State, touch: u32) { s = start(touch) }
+
+/// Forgets held fingers and keys. Call it when the window is lost.
+pub fn release(mut s: State) {
+    engine.orbit.release(mut s.orbit)
+    s.hands = engine.hands.start()
+    s.key_x = 0.0
+    s.key_y = 0.0
+}
+
+/// A finger or mouse event. `phase`: 0 down, 1 move, 2 up. `x` and `y` are in screen heights.
+pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    let .Some(finger) = engine.hands.assign(mut s.hands, id, phase, x, y, s.aspect) else { return }
+    if engine.orbit.pointer(mut s.orbit, finger, phase, x, y) {
+        s.taps = (s.taps + 1) % 3
+        hear(mut s.ear, POP, 0.5, 0.5, 1.0)
+    }
+}
+
+/// Walking by keyboard: x to the right, y towards the player, each from -1 to 1.
+pub fn keys(mut s: State, x: f32, y: f32) {
+    s.key_x = x
+    s.key_y = y
+}
+
+/// Above one comes closer. For a mouse wheel.
+pub fn zoom(mut s: State, factor: f32) { engine.orbit.zoom(mut s.orbit, factor) }
+
+/// Starts the mixer with the sounds that never stop. `rate` is samples a second.
+pub fn mixer(rate: f32) -> engine.sound.Mixer {
+    let m = engine.sound.start(rate)
+    m.voices[0] = engine.sound.Voice { at: 0.0, id: WIND, left: 0.16, right: 0.16, pitch: 1.0, live: 1 }
+    m
+}
+
+/// Whether a sound plays without an end.
+pub fn loops(id: u32) -> bool { id == WIND }
+
+/// Hands over what the scene wants to play since the last call, and returns how many.
+pub fn cues(mut s: State, mut out: [engine.sound.Cue]) -> u32 {
+    let n = if s.ear.count.to_u64() < out.len() { s.ear.count.to_u64() } else { out.len() }
+    for i in 0..n { out[i] = s.ear.cues[i] }
+    s.ear.count = 0
+    n.to_u32()
+}
+
+fn house_block() -> engine.walker.Block {
+    engine.walker.Block { x: 0.0, z: -1.0, angle: 0.35, wide: 1.65 * HOUSE_SIZE, deep: 1.35 * HOUSE_SIZE }
+}
+
+/// Walks the character by stick and keys, relative to where the camera looks.
+fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
+    let (x, y) = engine.hands.lean(s.hands)
+    x = x + s.key_x
+    y = y + s.key_y
+    let n = (x * x + y * y).sqrt()
+    if n > 1.0 {
+        x = x / n
+        y = y / n
+    }
+    let sin = s.orbit.yaw.sin()
+    let cos = s.orbit.yaw.cos()
+    let before = s.walker.walk
+    engine.walker.step(mut s.walker, x * cos + y * sin, y * cos - x * sin, dt, engine.rig.seconds(rig.idle), engine.rig.seconds(rig.walk))
+    engine.walker.avoid_block(mut s.walker, house_block())
+    engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: 2.9, z: 3.4, radius: 0.55 })
+    engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: -2.9, z: 2.8, radius: 0.38 })
+    for t in TREES { engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: t[0], z: t[1], radius: t[3] * 0.25 }) }
+    engine.walker.stay_within(mut s.walker, HALF)
+    let pace = engine.walker.pace(s.walker)
+    if pace > 0.15 && engine.walker.landed(before, s.walker.walk, engine.rig.seconds(rig.walk)) {
+        let which = STEP + (chance(mut s.ear) * 3.0).to_u32()
+        let loud = (0.30 + 0.12 * chance(mut s.ear)) * (0.5 + 0.5 * pace)
+        hear(mut s.ear, which, loud, loud, 0.92 + 0.16 * chance(mut s.ear))
+    }
+}
+
+/// Every few seconds a bird sings in one of the trees, quieter from afar and from its own side.
+fn birds(mut s: State, dt: f32) {
+    s.ear.quiet = s.ear.quiet - dt
+    if s.ear.quiet > 0.0 { return }
+    s.ear.quiet = 3.0 + 6.0 * chance(mut s.ear)
+    let t = TREES[(chance(mut s.ear) * TREES.len().to_f32()).to_u64()]
+    let x = t[0] - s.walker.x
+    let z = t[1] - s.walker.z
+    let far = (x * x + z * z).sqrt() + 0.01
+    let side = (x * s.orbit.yaw.cos() - z * s.orbit.yaw.sin()) / far
+    let loud = 0.42 / (1.0 + far / 5.0)
+    hear(mut s.ear, BIRD + (chance(mut s.ear) * 2.0).to_u32(), loud * (1.0 - 0.6 * side), loud * (1.0 + 0.6 * side), 0.9 + 0.2 * chance(mut s.ear))
+}
+
+/// Where the camera is, no farther than the first tree or house in the way.
+fn camera(s: State, target: engine.space.V3) -> engine.space.V3 {
+    let way = engine.orbit.away(s.orbit)
+    let far = engine.orbit.before_ball(target, way, s.orbit.distance, v3(0.0, 1.6, -1.0), 2.5)
+    for t in TREES { far = engine.orbit.before_ball(target, way, far, v3(t[0], 1.55 * t[3], t[1]), t[3]) }
+    engine.space.add(target, engine.space.scale(way, far))
+}
+
+/// Moves the scene by `dt` seconds, then writes the camera, the character's joints and the draw
+/// list. `baked` holds the character's clips. Returns the length of the list.
+pub fn frame(
+    mut s: State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4],
+    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw],
+) -> u32 {
+    if out.len() < TREES.len() + 8 { return 0 }
+    s.aspect = aspect
+    for _ in 0..engine.clock.advance(mut s.clock, dt) {
+        s.before = s.walker
+        walk(mut s, engine.clock.STEP, rig)
+        birds(mut s, engine.clock.STEP)
+        s.time = s.time + engine.clock.STEP
+        if s.time > 20.0 * TURN { s.time = s.time - 20.0 * TURN }
+    }
+    let w = engine.walker.between(s.before, s.walker, engine.clock.part(s.clock))
+    let _ = engine.rig.pose(rig, baked, w.idle, w.walk, engine.walker.pace(w), mut joints)
+
+    let target = v3(w.x, 1.15, w.z)
+    let eye = camera(s, target)
+    let light = engine.space.unit(v3(0.6, 1.0, 0.45))
+    view = engine.draw.view(eye, target, aspect, light, v3(w.x, 0.0, w.z), SHADE_RADIUS)
+
+    out[0] = engine.draw.thing(GROUND, v3(0.0, 0.0, 0.0), 0.0, 1.0)
+    out[1] = engine.draw.thing(HOUSE, v3(0.0, 0.0, -1.0), 0.35, HOUSE_SIZE)
+    let time = s.time + s.clock.spare
+    // Tapping changes the colour of the floating cube.
+    out[2] = engine.draw.box(v3(2.9, 1.9 + time.sin() * 0.15, 3.4), time * 0.8, 0.7, accent(s.taps))
+    out[3] = engine.draw.thing(CRATE, v3(2.9, 0.0, 3.4), 0.3, 0.9)
+    out[4] = engine.draw.thing(CRATE, v3(-2.9, 0.0, 2.8), 0.7, 0.6)
+    out[5] = engine.draw.thing(PLAYER, v3(w.x, 0.0, w.z), w.facing, 1.0)
+    out[5].skinned = 1
+    let n = 6u64
+    for t in TREES {
+        out[n] = engine.draw.thing(TREE, v3(t[0], 0.0, t[1]), t[2], t[3])
+        n += 1
+    }
+    // See-through marks come last, over everything solid.
+    if engine.hands.steering(s.hands) {
+        let (x, y) = engine.hands.lean(s.hands)
+        let reach = engine.hands.REACH
+        out[n] = engine.draw.dot(s.hands.x, s.hands.y, reach, 0.22, aspect)
+        out[n + 1] = engine.draw.dot(s.hands.x + x * reach, s.hands.y + y * reach, reach * 0.45, 0.55, aspect)
+        n += 2
+    } else if s.touch == 1 {
+        // Where a thumb is expected.
+        let x = if aspect < 1.0 { aspect * 0.27 } else { 0.24f32 }
+        out[n] = engine.draw.dot(x, 0.84, engine.hands.REACH, 0.12, aspect)
+        out[n + 1] = engine.draw.dot(x, 0.84, engine.hands.REACH * 0.45, 0.25, aspect)
+        n += 2
+    }
+    n.to_u32()
+}
+
+test "a tap changes the colour" {
+    let s = start(0)
+    let before = accent(s.taps)
+    if engine.orbit.pointer(mut s.orbit, 0, 0, 0.1, 0.1) { s.taps += 1 }
+    if engine.orbit.pointer(mut s.orbit, 0, 2, 0.1, 0.1) { s.taps += 1 }
+    assert s.taps == 1
+    assert accent(s.taps).x != before.x
+}
+
+test "walking up the screen goes away from the camera" {
+    let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 0 }, walk: engine.rig.Clip { start: 0, frames: 0 } }
+    let s = start(0)
+    s.walker.x = 6.0
+    s.walker.z = 8.0
+    let before = s.walker
+    s.key_y = -1.0
+    for _ in 0..30 { walk(mut s, 1.0 / 60.0, rig) }
+    let way = engine.orbit.away(s.orbit)
+    assert (s.walker.x - before.x) * way.x + (s.walker.z - before.z) * way.z < -0.5
+}
+
+test "walking is heard, standing is not, and birds sing on their own side" {
+    let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 91 }, walk: engine.rig.Clip { start: 0, frames: 25 } }
+    let s = start(0)
+    let out = [engine.sound.cue(0, 0.0, 0.0, 1.0); 8]
+    for _ in 0..60 { walk(mut s, 1.0 / 60.0, rig) }
+    assert cues(mut s, mut out) == 0
+    s.key_y = 1.0
+    for _ in 0..60 { walk(mut s, 1.0 / 60.0, rig) }
+    let steps = cues(mut s, mut out)
+    assert steps >= 2 && steps <= 4
+    let sung = 0i32
+    for _ in 0..1000 {
+        birds(mut s, 0.1)
+        if cues(mut s, mut out) == 1 {
+            sung += 1
+            assert out[0].id == BIRD || out[0].id == BIRD + 1
+            assert out[0].left > 0.0 && out[0].right > 0.0 && out[0].left < 0.7 && out[0].right < 0.7
+        }
+    }
+    assert sung > 10 && sung < 35
+}

@@ -2,7 +2,7 @@
 
 > Open-source 3D game engine written in the Blood programming language (blood-lang.org), for Android (arm64, OpenGL ES 3.0) and Windows (x64, OpenGL 3.3). Early stage. License: MPL-2.0; closed-source games may use it.
 
-A skinned character walks through a lit, textured 3D scene with real-time shadows exported from Blender (.glb), with a touch stick or keyboard and a follow camera. It has no text, sound, physics engine or editor yet. It is not related to the 1997 game Blood, the Build engine or Unity.
+A skinned character walks through a lit, textured 3D scene with real-time shadows exported from Blender (.glb), with a touch stick or keyboard, a follow camera, a fixed-step game loop and sound. It has no text, menus, saving, physics engine or editor yet. It is not related to the 1997 game Blood, the Build engine or Unity.
 
 ## Docs
 
@@ -12,12 +12,14 @@ A skinned character walks through a lit, textured 3D scene with real-time shadow
 
 ## Code
 
-- [core/root.blood](core/root.blood): scene and exported C ABI
-- [core/glb.blood](core/glb.blood): glTF binary reader in pure Blood
-- [core/png.blood](core/png.blood): PNG reader in pure Blood
+- [examples/cube/scene.blood](examples/cube/scene.blood): the smallest whole game; start here
+- [examples/farm/scene.blood](examples/farm/scene.blood): the walking farmer
+- [examples/cube/exports.blood](examples/cube/exports.blood): the C interface, the same in every game
+- [core/draw.blood](core/draw.blood): what a scene hands to the renderer
+- [core/clock.blood](core/clock.blood): fixed-step loop
+- [core/files.blood](core/files.blood), [core/glb.blood](core/glb.blood), [core/png.blood](core/png.blood): model and picture readers in pure Blood
+- [core/sound.blood](core/sound.blood): wav reader and mixer in pure Blood
 - [core/rig.blood](core/rig.blood): skeletal animation
 - [core/walker.blood](core/walker.blood): walking and collision
-- [core/hands.blood](core/hands.blood): touch stick
-- [core/orbit.blood](core/orbit.blood): camera and gestures
-- [core/space.blood](core/space.blood): vectors and matrices
-- [render/render.c](render/render.c): OpenGL renderer
+- [core/orbit.blood](core/orbit.blood), [core/hands.blood](core/hands.blood): camera, gestures and touch stick
+- [platform/render/render.c](platform/render/render.c): OpenGL renderer
