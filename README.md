@@ -1,5 +1,7 @@
 # blood-engine
 
+[![test](https://github.com/Charled1/blood-engine/actions/workflows/test.yml/badge.svg)](https://github.com/Charled1/blood-engine/actions/workflows/test.yml)
+
 **An open-source 3D game engine written in the [Blood programming language](https://blood-lang.org), for Android and Windows.**
 
 ![A house and trees drawn by blood-engine on Windows](docs/scene.png)
@@ -56,6 +58,8 @@ That keeps the engine testable without a screen and makes a new platform a matte
 Compressed meshes, outside buffers and shapes other than triangles are refused with a numbered error, never guessed at.
 
 ## Tests
+
+GitHub runs the core tests, both builds and the damaged-file check on every pull request. By hand:
 
 ```sh
 cd core && blood check . && blood lint . && blood test --engine vm .

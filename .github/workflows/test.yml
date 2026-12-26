@@ -1,0 +1,50 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  NDK_VERSION: 28.2.13676358
+defaults:
+  run:
+    shell: bash
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
+      - run: |
+          export PATH="$RUNNER_TEMP/blood/bin:$PATH"
+          cd core
+          blood check .
+          blood lint .
+          blood test --engine vm .
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
+      - run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: build/android/engine.apk
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/install-blood.sh "$(cygpath -u "$RUNNER_TEMP")/blood"
+      - run: (yes || true) | "$(cygpath -u "$ANDROID_HOME")/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
+      # Builds, then runs the thread and damaged-model checks. The runner has no OpenGL 3.3, so no picture.
+      - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh

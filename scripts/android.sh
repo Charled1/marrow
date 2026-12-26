@@ -22,6 +22,11 @@ cp models/*.glb "$OUT/apk/assets/"
 (cd "$OUT/apk" && "$(command -v jar)" -u -0 -f ../raw.apk lib assets)
 "$TOOLS/zipalign" -f -P 16 4 "$OUT/raw.apk" "$OUT/engine.apk"
 KEY="$HOME/.android/debug.keystore"
+if [ ! -e "$KEY" ]; then
+    mkdir -p "$HOME/.android"
+    keytool -genkeypair -keystore "$KEY" -storepass android -keypass android -alias androiddebugkey \
+        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+fi
 java -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android "$OUT/engine.apk"
 "$TOOLS/zipalign" -c -P 16 4 "$OUT/engine.apk"
 ls -l "$OUT/engine.apk"
