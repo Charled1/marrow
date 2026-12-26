@@ -9,12 +9,17 @@
 #define MAX_VERTICES 65536
 #define MAX_DRAWS 1024
 #define MAX_POSES 8192
+#define MAX_PICTURES 16 // the same as PICTURES in core/glb.blood
+#define MAX_PARTS 32
 #define MAX_JOINTS 32 // the same as JOINTS in core/rig.blood
 
-static struct { GLuint array; GLsizei count; } meshes[MAX_MESHES];
+// A part is a run of vertices that share a picture.
+typedef struct { GLint first; GLsizei count; GLuint picture; } Part;
+static struct { GLuint array; GLsizei count; int parts; Part part[MAX_PARTS]; } meshes[MAX_MESHES];
+static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being loaded
 static uint32_t mesh_count;
 // `paint` draws the picture; `cast` only fills the shadow map with depth.
-typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, alpha, lit, skinned, joints, shade, shadow; } Program;
+typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, alpha, lit, skinned, joints, shade, shadow, picture; } Program;
 static Program paint, cast;
 static GLuint shadow_map, shadow_target;
 static GLsizei shadow_size;
@@ -25,9 +30,9 @@ static const float SKY[3] = {0.62f, 0.76f, 0.88f};
 
 static const char *VERTEX = SHADER_HEADER
     "layout(location=0) in vec3 at; layout(location=1) in vec3 normal; layout(location=2) in vec3 color;\n"
-    "layout(location=3) in vec4 bones; layout(location=4) in vec4 weights;\n"
+    "layout(location=3) in vec4 bones; layout(location=4) in vec4 weights; layout(location=5) in vec2 uv;\n"
     "uniform mat4 clip, model, shade, joints[32]; uniform vec3 tint; uniform float skinned;\n"
-    "out vec3 v_at, v_normal, v_color, v_shade;\n"
+    "out vec3 v_at, v_normal, v_color, v_shade; out vec2 v_uv;\n"
     "void main() {\n"
     "  mat4 place = model;\n"
     "  if (skinned > 0.5) {\n"
@@ -35,13 +40,13 @@ static const char *VERTEX = SHADER_HEADER
     "    place = model * (joints[b.x] * weights.x + joints[b.y] * weights.y + joints[b.z] * weights.z + joints[b.w] * weights.w);\n"
     "  }\n"
     "  vec4 world = place * vec4(at, 1.0);\n"
-    "  v_at = world.xyz; v_normal = mat3(place) * normal; v_color = color * tint;\n"
+    "  v_at = world.xyz; v_normal = mat3(place) * normal; v_color = color * tint; v_uv = uv;\n"
     "  // Looking up the shadow a little outside the surface keeps it from shading itself.\n"
     "  v_shade = (shade * (world + vec4(normalize(v_normal) * 0.03, 0.0))).xyz * 0.5 + 0.5;\n"
     "  gl_Position = clip * world;\n"
     "}\n";
 static const char *FRAGMENT = SHADER_HEADER
-    "in vec3 v_at, v_normal, v_color, v_shade; uniform sampler2DShadow shadow; uniform vec3 eye, sun, sky; uniform float alpha, lit; out vec4 result;\n"
+    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; uniform float alpha, lit; out vec4 result;\n"
     "float sunlight() {\n"
     "  vec2 edge = abs(v_shade.xy - 0.5) * 2.0;\n"
     "  float inside = 1.0 - smoothstep(0.85, 0.98, max(edge.x, edge.y));\n"
@@ -53,10 +58,11 @@ static const char *FRAGMENT = SHADER_HEADER
     "}\n"
     "void main() {\n"
     "  if (lit < 0.5) { result = vec4(v_color, alpha); return; }\n"
+    "  vec3 color = v_color * texture(picture, v_uv).rgb;\n"
     "  vec3 n = normalize(v_normal);\n"
     "  float light = max(dot(n, sun), 0.0) * sunlight() * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5);\n"
     "  float haze = smoothstep(18.0, 42.0, distance(eye, v_at));\n"
-    "  result = vec4(mix(v_color * light, sky, haze), alpha);\n"
+    "  result = vec4(mix(color * light, sky, haze), alpha);\n"
     "}\n";
 
 static const char *DEPTH_ONLY = SHADER_HEADER "void main() {}\n";
@@ -87,7 +93,7 @@ static int build(Program *p, const char *fragment, char *error, int size) {
     glGetProgramiv(p->id, GL_LINK_STATUS, &ok);
     if (!ok) { glGetProgramInfoLog(p->id, size, NULL, error); return 0; }
 #define FIND(name) p->name = glGetUniformLocation(p->id, #name)
-    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(alpha); FIND(lit); FIND(skinned); FIND(shade); FIND(shadow);
+    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(alpha); FIND(lit); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture);
 #undef FIND
     p->joints = glGetUniformLocation(p->id, "joints[0]");
     return 1;
@@ -115,6 +121,51 @@ static int make_shadow_map(char *error, int size) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (!ok) snprintf(error, size, "this GPU cannot draw a %d shadow map", (int)shadow_size);
     return ok;
+}
+
+static GLuint make_picture(const unsigned char *pixels, int width, int height) {
+    GLuint id;
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    return id;
+}
+
+static int load_pictures(const unsigned char *file, size_t bytes, const char *name, char *error, int size) {
+    for (uint32_t id = 0; id < MAX_PICTURES; id++) {
+        engine_root_Size area = {0};
+        int32_t working = engine_picture_size(file, bytes, id, &area), done = working;
+        if (render_trapped(name, error, size)) return 0;
+        if (!working) return 1;
+        if (working > 0) {
+            size_t room = (size_t)area.width * area.height * 4;
+            unsigned char *raw = malloc((size_t)working), *pixels = malloc(room);
+            done = raw && pixels ? engine_picture(file, bytes, id, raw, (size_t)working, pixels, room) : -2;
+            int trapped = render_trapped(name, error, size);
+            if (!trapped && done > 0) pictures[id] = make_picture(pixels, (int)area.width, (int)area.height);
+            free(raw);
+            free(pixels);
+            if (trapped) return 0;
+        }
+        if (done <= 0) { snprintf(error, size, "cannot use picture %u in %s (%d)", (unsigned)id, name, (int)done); return 0; }
+    }
+    return 1;
+}
+
+static int make_parts(int mesh, const Vertex *vertices, int count, char *error, int size) {
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        if (i && vertices[i].image == vertices[i - 1].image) continue;
+        if (n == MAX_PARTS) { snprintf(error, size, "a mesh changes its picture more than %d times", MAX_PARTS); return 0; }
+        if (n) meshes[mesh].part[n - 1].count = i - meshes[mesh].part[n - 1].first;
+        uint32_t image = vertices[i].image;
+        meshes[mesh].part[n++] = (Part){i, count - i, image ? pictures[image - 1] : white};
+    }
+    meshes[mesh].parts = n;
+    return 1;
 }
 
 // Fills `vertices` with built-in mesh `id`, or with a model file once those run out.
@@ -147,6 +198,7 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
         trapped |= poses <= 0;
         baked_count = (size_t)(poses > 0 ? poses : 0);
     }
+    if (!trapped && count > 0) trapped = !load_pictures(file, bytes, name, error, size);
     free(file);
     if (trapped) return -1;
     if (count <= 0) { snprintf(error, size, "cannot use model %s (%d)", name, (int)count); return -1; }
@@ -159,11 +211,14 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
 
     Vertex *vertices = malloc(MAX_VERTICES * sizeof *vertices);
     if (!vertices) { snprintf(error, size, "out of memory"); return 0; }
+    const unsigned char blank[4] = {255, 255, 255, 255};
+    white = make_picture(blank, 1, 1);
     int ok = 1;
     for (mesh_count = 0; mesh_count < MAX_MESHES; mesh_count++) {
         int count = fetch(mesh_count, vertices, read, host, error, size);
         if (count < 0) ok = 0;
-        if (count <= 0) break;
+        if (count > 0 && !make_parts((int)mesh_count, vertices, count, error, size)) ok = 0;
+        if (count <= 0 || !ok) break;
         GLuint buffer;
         glGenVertexArrays(1, &meshes[mesh_count].array);
         glBindVertexArray(meshes[mesh_count].array);
@@ -171,10 +226,11 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
         glBindBuffer(GL_ARRAY_BUFFER, buffer);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * sizeof *vertices), vertices, GL_STATIC_DRAW);
         const size_t offsets[] = {offsetof(Vertex, at), offsetof(Vertex, normal), offsetof(Vertex, color),
-                                  offsetof(Vertex, bones), offsetof(Vertex, weights)};
-        for (GLuint i = 0; i < 5; i++) {
+                                  offsetof(Vertex, bones), offsetof(Vertex, weights), offsetof(Vertex, uv)};
+        const GLint lanes[] = {3, 3, 3, 4, 4, 2};
+        for (GLuint i = 0; i < 6; i++) {
             glEnableVertexAttribArray(i);
-            glVertexAttribPointer(i, i < 3 ? 3 : 4, GL_FLOAT, GL_FALSE, sizeof *vertices, (void *)offsets[i]);
+            glVertexAttribPointer(i, lanes[i], GL_FLOAT, GL_FALSE, sizeof *vertices, (void *)offsets[i]);
         }
         meshes[mesh_count].count = count;
     }
@@ -190,7 +246,13 @@ static void draw_mesh(const Program *p, const Draw *draw) {
     glUniformMatrix4fv(p->model, 1, GL_FALSE, &draw->model.a.x);
     glUniform3fv(p->tint, 1, &draw->tint.x);
     glBindVertexArray(meshes[draw->mesh].array);
-    glDrawArrays(GL_TRIANGLES, 0, meshes[draw->mesh].count);
+    // Only the picture needs its parts one by one.
+    if (p == &cast) { glDrawArrays(GL_TRIANGLES, 0, meshes[draw->mesh].count); return; }
+    for (int i = 0; i < meshes[draw->mesh].parts; i++) {
+        const Part *part = &meshes[draw->mesh].part[i];
+        glBindTexture(GL_TEXTURE_2D, part->picture);
+        glDrawArrays(GL_TRIANGLES, part->first, part->count);
+    }
 }
 
 static void use(const Program *p, const engine_space_Mat4 *clip, const engine_space_Mat4 *joints) {
@@ -230,7 +292,11 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     use(&paint, &view.clip, joints);
     glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &view.shade.a.x);
-    glUniform1i(paint.shadow, 0);
+    glUniform1i(paint.picture, 0);
+    glUniform1i(paint.shadow, 1);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, shadow_map);
+    glActiveTexture(GL_TEXTURE0);
     glUniform3fv(paint.eye, 1, &view.eye.x);
     glUniform3fv(paint.sun, 1, &view.light.x);
     glUniform3fv(paint.sky, 1, SKY);

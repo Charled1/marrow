@@ -40,6 +40,12 @@ static int damage(const char *path) {
         float n = out[i].normal.x * out[i].normal.x + out[i].normal.y * out[i].normal.y + out[i].normal.z * out[i].normal.z;
         broken |= !(fabsf(n - 1) < 0.001f);
     }
+    // Every picture must open. The small models also have them damaged below.
+    static unsigned char raw[1 << 21], pixels[1 << 21];
+    engine_root_Size area = {0};
+    uint32_t pictures = 0;
+    while (engine_picture_size(file, size, pictures, &area) > 0 && engine_picture(file, size, pictures, raw, sizeof raw, pixels, sizeof pixels) == 1) pictures++;
+    broken |= engine_picture_size(file, size, pictures, &area) != 0 || blood_last_trap_code();
     srand(1);
     // Reading a skeleton takes longer, so it gets fewer rounds.
     int rounds = bones ? 1500 : 20000;
@@ -53,11 +59,16 @@ static int damage(const char *path) {
             engine_rig(copy, length, &rig, poses, 8192);
             trap = blood_last_trap_code();
         }
+        // Unpacking a picture is slow, so only some rounds do it.
+        for (uint32_t id = 0; !trap && id < pictures && round % 50 == 0; id++) {
+            engine_picture(copy, length, id, raw, sizeof raw, pixels, sizeof pixels);
+            trap = blood_last_trap_code();
+        }
         if (trap) {
             if (!traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
         }
     }
-    printf("%s: %d vertices, height %.2f to %.2f, damaged copies refused %d of %d, traps %d\n", path, count, low, high, refused, rounds, traps);
+    printf("%s: %d vertices, %u pictures, height %.2f to %.2f, damaged copies refused %d of %d, traps %d\n", path, count, pictures, low, high, refused, rounds, traps);
     return broken || traps;
 }
 

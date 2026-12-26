@@ -31,7 +31,7 @@ export LIB="$(cygpath -w "$PWD/$LINK/lib")" BLOOD_CC="$(cygpath -m "$PWD/$LINK/b
 (cd core && blood build engine.root --emit cdylib --emit-header "../$OUT/engine.h" -o "../$OUT/engine.dll")
 gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I render windows/host.c render/render.c "$OUT/engine.lib" -lopengl32 -lgdi32 -o "$OUT/host.exe"
 gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" windows/crt/check.c "$OUT/engine.lib" -o "$OUT/check.exe"
-"$OUT/check.exe" models/tree.glb models/house.glb models/player.glb
+"$OUT/check.exe" models/*.glb
 if [ "${1:-}" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot.bmp"
     "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50

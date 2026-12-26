@@ -3,6 +3,9 @@
 namespace engine.space;
 
 @repr(C) @derive(Copy)
+pub struct V2 { x: f32, y: f32 }
+
+@repr(C) @derive(Copy)
 pub struct V3 { x: f32, y: f32, z: f32 }
 
 @repr(C) @derive(Copy)

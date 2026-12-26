@@ -2,7 +2,7 @@
 
 > Open-source 3D game engine written in the Blood programming language (blood-lang.org), for Android (arm64, OpenGL ES 3.0) and Windows (x64, OpenGL 3.3). Early stage. License: MPL-2.0; closed-source games may use it.
 
-A skinned character walks through a lit 3D scene with real-time shadows exported from Blender (.glb), with a touch stick or keyboard and a follow camera. It has no textures, sound, physics engine or editor yet. It is not related to the 1997 game Blood, the Build engine or Unity.
+A skinned character walks through a lit, textured 3D scene with real-time shadows exported from Blender (.glb), with a touch stick or keyboard and a follow camera. It has no text, sound, physics engine or editor yet. It is not related to the 1997 game Blood, the Build engine or Unity.
 
 ## Docs
 
@@ -14,6 +14,7 @@ A skinned character walks through a lit 3D scene with real-time shadows exported
 
 - [core/root.blood](core/root.blood): scene and exported C ABI
 - [core/glb.blood](core/glb.blood): glTF binary reader in pure Blood
+- [core/png.blood](core/png.blood): PNG reader in pure Blood
 - [core/rig.blood](core/rig.blood): skeletal animation
 - [core/walker.blood](core/walker.blood): walking and collision
 - [core/hands.blood](core/hands.blood): touch stick

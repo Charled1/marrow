@@ -10,8 +10,15 @@ pub struct State {
     time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, touch: u32,
 }
 
+/// `image` is one more than the number of the picture in the model's file, or zero for plain colour.
+@repr(C)
+pub struct Vertex {
+    at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3, bones: engine.space.V4, weights: engine.space.V4,
+    uv: engine.space.V2, image: u32,
+}
+
 @repr(C) @derive(Copy)
-pub struct Vertex { at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3, bones: engine.space.V4, weights: engine.space.V4 }
+pub struct Size { width: u32, height: u32 }
 
 /// How the renderer treats a mesh: lit, solid and throwing a shadow, or a see-through mark on the
 /// screen, where the matrix goes straight to clip space.
@@ -32,15 +39,15 @@ const HALF: f32 = 12.0
 const SHADE_RADIUS: f32 = 13.0
 /// Width of the shadow map in texels. The renderer asks for it.
 const SHADE_SIZE: u32 = 2048
-const GROUND: u32 = 0
-const CUBE: u32 = 1
-const DISC: u32 = 2
+const CUBE: u32 = 0
+const DISC: u32 = 1
 /// Model files follow the built-in meshes, in the order of `asset_name`.
-const TREE: u32 = 3
-const HOUSE: u32 = 4
-const PLAYER: u32 = 5
+const TREE: u32 = 2
+const HOUSE: u32 = 3
+const PLAYER: u32 = 4
+const GROUND: u32 = 5
+const CRATE: u32 = 6
 const HOUSE_SIZE: f32 = 1.25
-const TILES: i32 = 12
 const TREES: [[f32; 4]; 11] = [
     [-4.6, -3.4, 0.2, 1.25], [-2.4, -5.0, 1.1, 1.0], [0.8, -5.4, 2.0, 1.35], [4.2, -4.6, 0.7, 1.1],
     [5.6, -1.6, 2.6, 1.3], [5.2, 2.6, 0.1, 0.95], [-5.6, 0.4, 1.7, 1.05], [-5.0, 3.8, 0.9, 1.4],
@@ -49,23 +56,25 @@ const TREES: [[f32; 4]; 11] = [
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
+fn corner(at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3) -> Vertex {
+    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
+    Vertex { at, normal, color, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0 }
+}
+
 /// Writes a square as two triangles, counter-clockwise seen from the side `normal` points to.
 /// `u` cross `v` must point along `normal`; both run from the centre to an edge.
 fn square(mut out: [Vertex], at: u64, centre: engine.space.V3, u: engine.space.V3, v: engine.space.V3, color: engine.space.V3) -> u64 {
     let normal = engine.space.unit(engine.space.cross(u, v))
-    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
     let low = engine.space.sub(centre, v)
     let high = engine.space.add(centre, v)
-    let a = Vertex { at: engine.space.sub(low, u), normal, color, bones: none, weights: none }
-    let b = Vertex { at: engine.space.add(low, u), normal, color, bones: none, weights: none }
-    let c = Vertex { at: engine.space.add(high, u), normal, color, bones: none, weights: none }
-    let d = Vertex { at: engine.space.sub(high, u), normal, color, bones: none, weights: none }
-    out[at] = a
-    out[at + 1] = b
-    out[at + 2] = c
-    out[at + 3] = a
-    out[at + 4] = c
-    out[at + 5] = d
+    let a = engine.space.sub(low, u)
+    let c = engine.space.add(high, u)
+    out[at] = corner(a, normal, color)
+    out[at + 1] = corner(engine.space.add(low, u), normal, color)
+    out[at + 2] = corner(c, normal, color)
+    out[at + 3] = corner(a, normal, color)
+    out[at + 4] = corner(c, normal, color)
+    out[at + 5] = corner(engine.space.sub(high, u), normal, color)
     at + 6
 }
 
@@ -83,32 +92,18 @@ fn cube(mut out: [Vertex]) -> u64 {
     square(mut out, n, engine.space.scale(z, -1.0), y, x, white)
 }
 
-fn ground(mut out: [Vertex]) -> u64 {
-    let n = 0u64
-    for i in 0..TILES {
-        for j in 0..TILES {
-            let color = if (i + j) % 2 == 0 { v3(0.36, 0.55, 0.30) } else { v3(0.42, 0.62, 0.34) }
-            let x = (i * 2 - TILES + 1).to_f32()
-            let z = (j * 2 - TILES + 1).to_f32()
-            n = square(mut out, n, v3(x, 0.0, z), v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0), color)
-        }
-    }
-    n
-}
-
 const SIDES: u64 = 40
 
 /// A flat circle of radius one, facing +Z.
 fn disc(mut out: [Vertex]) -> u64 {
     let normal = v3(0.0, 0.0, 1.0)
     let color = v3(1.0, 1.0, 1.0)
-    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
     for i in 0..SIDES {
         let a = TURN * i.to_f32() / SIDES.to_f32()
         let b = TURN * (i + 1).to_f32() / SIDES.to_f32()
-        out[i * 3] = Vertex { at: v3(0.0, 0.0, 0.0), normal, color, bones: none, weights: none }
-        out[i * 3 + 1] = Vertex { at: v3(a.cos(), a.sin(), 0.0), normal, color, bones: none, weights: none }
-        out[i * 3 + 2] = Vertex { at: v3(b.cos(), b.sin(), 0.0), normal, color, bones: none, weights: none }
+        out[i * 3] = corner(v3(0.0, 0.0, 0.0), normal, color)
+        out[i * 3 + 1] = corner(v3(a.cos(), a.sin(), 0.0), normal, color)
+        out[i * 3 + 2] = corner(v3(b.cos(), b.sin(), 0.0), normal, color)
     }
     SIDES * 3
 }
@@ -121,7 +116,7 @@ fn start(touch: u32) -> State {
 }
 
 fn asset_name(id: u32) -> str {
-    match id { 0 => "tree.glb", 1 => "house.glb", 2 => "player.glb", _ => "" }
+    match id { 0 => "tree.glb", 1 => "house.glb", 2 => "player.glb", 3 => "ground.glb", 4 => "crate.glb", _ => "" }
 }
 
 fn accent(taps: u32) -> engine.space.V3 {
@@ -166,8 +161,6 @@ pub fn zoom(mut s: State, factor: f32) { engine.orbit.zoom(mut s.orbit, factor) 
 /// Writes mesh `id` and returns its vertex count, or zero past the last mesh or if `out` is short.
 @export("engine_mesh")
 pub fn mesh(id: u32, mut out: [Vertex]) -> u32 {
-    let tiles = (TILES * TILES * 6).to_u64()
-    if id == GROUND && out.len() >= tiles { return ground(mut out).to_u32() }
     if id == DISC && out.len() >= SIDES * 3 { return disc(mut out).to_u32() }
     if id == CUBE && out.len() >= 36 { return cube(mut out).to_u32() }
     0
@@ -187,6 +180,35 @@ pub fn asset(id: u32, mut out: [u8]) -> u32 {
 @export("engine_model")
 pub fn model(file: [u8], mut out: [Vertex]) -> i32 {
     try { engine.glb.read(file, mut out)?.to_i32() } catch {
+        std.json.Bad { .. } => -1,
+        engine.glb.Unsupported { at } => -100 - at.to_i32(),
+    }
+}
+
+/// Writes the size of picture `id` of a `.glb` file. Returns the bytes `engine_picture` needs in
+/// `raw`, zero past the last picture, or the same errors as `engine_model`.
+@export("engine_picture_size")
+pub fn picture_size(file: [u8], id: u32, mut size: Size) -> i32 {
+    try {
+        let .Some((from, to)) = engine.glb.picture(file, id.to_u64())? else { return 0 }
+        let image = engine.png.head(file[from..to])?
+        size = Size { width: image.width, height: image.height }
+        engine.png.working(image).to_i32()
+    } catch {
+        std.json.Bad { .. } => -1,
+        engine.glb.Unsupported { at } => -100 - at.to_i32(),
+    }
+}
+
+/// Writes picture `id` as red, green, blue and alpha bytes, top row first. Returns 1, or like
+/// `engine_picture_size`.
+@export("engine_picture")
+pub fn picture(file: [u8], id: u32, mut raw: [u8], mut out: [u8]) -> i32 {
+    try {
+        let .Some((from, to)) = engine.glb.picture(file, id.to_u64())? else { return 0 }
+        engine.png.decode(file[from..to], engine.png.head(file[from..to])?, mut raw, mut out)?
+        1
+    } catch {
         std.json.Bad { .. } => -1,
         engine.glb.Unsupported { at } => -100 - at.to_i32(),
     }
@@ -283,8 +305,8 @@ pub fn frame(
     out[1] = thing(HOUSE, v3(0.0, 0.0, -1.0), 0.35, HOUSE_SIZE)
     // Tapping changes the colour of the floating cube.
     out[2] = box(v3(2.9, 1.9 + s.time.sin() * 0.15, 3.4), s.time * 0.8, 0.7, accent(s.taps))
-    out[3] = box(v3(2.9, 0.45, 3.4), 0.3, 0.9, v3(0.62, 0.45, 0.30))
-    out[4] = box(v3(-2.9, 0.3, 2.8), 0.7, 0.6, v3(0.62, 0.45, 0.30))
+    out[3] = thing(CRATE, v3(2.9, 0.0, 3.4), 0.3, 0.9)
+    out[4] = thing(CRATE, v3(-2.9, 0.0, 2.8), 0.7, 0.6)
     out[5] = thing(PLAYER, v3(w.x, 0.0, w.z), w.facing, 1.0)
     out[5].skinned = 1
     let n = 6u64
@@ -309,7 +331,7 @@ pub fn frame(
     n.to_u32()
 }
 
-priv fn blank() -> Vertex { Vertex { at: v3(0.0, 0.0, 0.0), normal: v3(0.0, 0.0, 0.0), color: v3(0.0, 0.0, 0.0), bones: engine.space.v4(0.0, 0.0, 0.0, 0.0), weights: engine.space.v4(0.0, 0.0, 0.0, 0.0) } }
+priv fn blank() -> Vertex { corner(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0)) }
 
 test "every cube face points outwards and winds counter-clockwise" {
     let out: Vec<Vertex> = []
@@ -317,18 +339,11 @@ test "every cube face points outwards and winds counter-clockwise" {
     assert cube(mut out) == 36
     for t in 0..12 {
         let i = t * 3
-        let a = out[i]
-        let turn = engine.space.cross(engine.space.sub(out[i + 1].at, a.at), engine.space.sub(out[i + 2].at, a.at))
-        assert engine.space.dot(turn, a.normal) > 0.0
-        assert engine.space.dot(a.at, a.normal) > 0.0
+        let at = out[i].at
+        let turn = engine.space.cross(engine.space.sub(out[i + 1].at, at), engine.space.sub(out[i + 2].at, at))
+        assert engine.space.dot(turn, out[i].normal) > 0.0
+        assert engine.space.dot(at, out[i].normal) > 0.0
     }
-}
-
-test "the ground faces up" {
-    let out: Vec<Vertex> = []
-    for _ in 0..(TILES * TILES * 6) { out.push(blank()) }
-    assert ground(mut out) == out.len()
-    for v in out { assert v.normal.y > 0.9 }
 }
 
 test "a tap changes the colour" {
