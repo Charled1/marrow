@@ -17,7 +17,7 @@
 #include "sound.h"
 
 static State *scene;
-static int width = 900, height = 600, running = 1, posing;
+static int width = 900, height = 600, running = 1, posing, pressed;
 static char error[512];
 
 // A finger number of its own tells the core that this is the mouse.
@@ -39,10 +39,11 @@ static uint32_t language(void) {
 
 static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
-    case WM_LBUTTONDOWN: SetCapture(window); pointer(0, l); return 0;
+    case WM_LBUTTONDOWN: SetCapture(window); pressed = 1; pointer(0, l); return 0;
     case WM_MOUSEMOVE: pointer(1, l); return 0;
-    case WM_LBUTTONUP: pointer(2, l); ReleaseCapture(); return 0;
-    case WM_CAPTURECHANGED: engine_release(scene); return 0;
+    case WM_LBUTTONUP: pointer(2, l); pressed = 0; ReleaseCapture(); return 0;
+    // Also comes after every click, which is no reason to let go of the keys or to pause.
+    case WM_CAPTURECHANGED: if (pressed) engine_release(scene); pressed = 0; return 0;
     case WM_MOUSEWHEEL: engine_zoom(scene, powf(1.12f, (float)GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA)); return 0;
     case WM_KEYDOWN:
         if (w == VK_ESCAPE && !(l & 1 << 30)) engine_back(scene);
