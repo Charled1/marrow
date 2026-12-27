@@ -123,6 +123,17 @@ draw it as [`examples/tower/scene.blood`](examples/tower/scene.blood) does.
 
 ## Bring your game over
 
+**Anything can be Marrow.**
+
+![Wireframes of a donut, a car, a duck, a rocket, a robot, a whole island and a level from a Unity game turn into coloured Marrow scenes as a red line passes over them](docs/mcp.gif)
+
+<details>
+<summary>Türkçe: Her şey Marrow olabilir.</summary>
+
+![Aynı sahneler, Türkçe yazılarla: donut, araba, ördek, roket, robot, koca bir ada ve bir Unity oyununun bölümü, kırmızı çizgi geçince Marrow sahnesine dönüşüyor](docs/mcp-tr.gif)
+
+</details>
+
 The engine has its own [MCP](https://modelcontextprotocol.io) server, also written in Blood, so an AI assistant can move work
 from Unity, Godot, Unreal or Blender with you:
 
