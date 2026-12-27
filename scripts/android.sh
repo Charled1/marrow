@@ -23,9 +23,12 @@ rm -rf "$OUT/apk"; mkdir -p "$OUT/apk/lib/arm64-v8a" "$OUT/apk/assets"
 blood build "$EXAMPLE.exports" --emit cdylib --emit-header "$OUT/engine.h" --target android-arm64 -o "$OUT/apk/lib/arm64-v8a/libengine.so"
 "$LLVM/clang" --target=aarch64-linux-android28 -std=c17 -O2 -Wall -Wextra -Wno-unused-parameter -fPIC -shared \
     -I "$OUT" -I platform/render -I platform/sound -I platform/save -I "$GLUE" platform/android/host.c platform/render/render.c platform/sound/sound.c platform/save/save.c "$GLUE/android_native_app_glue.c" \
-    -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -laaudio -llog -lEGL -lGLESv3 -u ANativeActivity_onCreate \
+    -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -laaudio -llog -lEGL -lGLESv3 -lm -u ANativeActivity_onCreate \
     -Wl,-z,max-page-size=16384 -Wl,-soname,libhost.so -o "$OUT/apk/lib/arm64-v8a/libhost.so"
-"$TOOLS/aapt2" link -I "$JAR" --manifest platform/android/AndroidManifest.xml -o "$OUT/raw.apk"
+# Every game is an app of its own, with its own saves.
+APP="io.github.charled1.marrow.$EXAMPLE"
+sed -e "s/package=\"[^\"]*\"/package=\"$APP\"/" -e "s/android:label=\"[^\"]*\"/android:label=\"$EXAMPLE\"/" platform/android/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
+"$TOOLS/aapt2" link -I "$JAR" --manifest "$OUT/AndroidManifest.xml" -o "$OUT/raw.apk"
 (cd "$OUT/apk" && "$(command -v jar)" -u -0 -f ../raw.apk lib assets)
 "$TOOLS/zipalign" -f -P 16 4 "$OUT/raw.apk" "$OUT/engine.apk"
 KEY="$HOME/.android/debug.keystore"
@@ -39,5 +42,5 @@ java -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android --k
 ls -l "$OUT/engine.apk"
 if [ "$FLAG" = "--install" ]; then
     adb install -r "$OUT/engine.apk"
-    adb shell am start -W -n io.github.charled1.marrow/android.app.NativeActivity
+    adb shell am start -W -n "$APP/android.app.NativeActivity"
 fi

@@ -3,9 +3,9 @@
 /// `platform/` calls these, and `scene.blood` answers. The compiler wants exports in the game's own package.
 namespace cube.exports;
 
+/// Returns the whole length even when the name does not fit, so the host can say so.
 fn write_name(name: str, mut out: [u8]) -> u32 {
-    if name.len() > out.len() { return 0 }
-    for i in 0..name.len() { out[i] = name.byte(i) }
+    if name.len() <= out.len() { for i in 0..name.len() { out[i] = name.byte(i) } }
     name.len().to_u32()
 }
 
@@ -38,7 +38,8 @@ pub fn back(mut s: cube.scene.State) -> u32 { if cube.scene.back(mut s) { 1 } el
 @export("engine_name")
 pub fn name(mut out: [u8]) -> u32 { write_name(cube.scene.NAME, mut out) }
 
-/// Writes what should outlive the game and returns the size, or zero for nothing.
+/// Writes what should outlive the game and returns the size, zero for nothing, or
+/// `engine.save.TOO_BIG`.
 @export("engine_save")
 pub fn save(s: cube.scene.State, mut out: [u8]) -> u32 { cube.scene.save(s, mut out) }
 

@@ -70,6 +70,8 @@ static void close_speaker(Host *h) {
 
 // The game goes on without sound when there is no speaker.
 static void open_speaker(Host *h) {
+    // Kept apart from `h->error`: a scene without sound is still worth saving.
+    char reason[512] = "";
     AAudioStreamBuilder *b = NULL;
     atomic_store(&h->speaker_lost, 0);
     if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
@@ -84,7 +86,7 @@ static void open_speaker(Host *h) {
     if (result != AAUDIO_OK) { h->speaker = NULL; LOG("no sound: %s", AAudio_convertResultToText(result)); return; }
     int32_t rate = AAudioStream_getSampleRate(h->speaker), burst = AAudioStream_getFramesPerBurst(h->speaker);
     AAudioStream_setBufferSizeInFrames(h->speaker, burst * 2);
-    if (!sound_open(read_asset, h, (float)rate, h->error, sizeof h->error)) { LOG("failed: %s", h->error); close_speaker(h); return; }
+    if (!sound_open(read_asset, h, (float)rate, reason, sizeof reason)) { LOG("failed: %s", reason); close_speaker(h); return; }
     result = AAudioStream_requestStart(h->speaker);
     LOG("sound open, %d samples a second, %d at a time, %s", (int)rate, (int)burst, AAudio_convertResultToText(result));
 }
@@ -125,14 +127,17 @@ static void open_window(Host *h) {
         h->context = eglCreateContext(h->display, h->config, EGL_NO_CONTEXT, version);
     }
     h->surface = eglCreateWindowSurface(h->display, h->config, h->app->window, NULL);
-    if (!eglMakeCurrent(h->display, h->surface, h->surface, h->context)) {
-        LOG("eglMakeCurrent failed: 0x%x", eglGetError());
-        close_window(h);
+    if (h->surface == EGL_NO_SURFACE || !eglMakeCurrent(h->display, h->surface, h->surface, h->context)) {
+        // The system may take the context away while the app sleeps. Start over once with a fresh one.
+        int again = h->loaded;
+        LOG("no window: 0x%x", eglGetError());
+        close_gpu(h);
+        if (again) open_window(h);
         return;
     }
     if (!h->loaded && !render_open(read_asset, h, h->error, sizeof h->error)) {
         LOG("failed: %s", h->error);
-        close_window(h);
+        close_gpu(h);
         return;
     }
     h->loaded = 1;
@@ -157,7 +162,12 @@ static void draw(Host *h) {
         h->ready = 0;
         return;
     }
-    if (!eglSwapBuffers(h->display, h->surface)) LOG("swap failed: 0x%x", eglGetError());
+    if (!eglSwapBuffers(h->display, h->surface)) {
+        EGLint reason = eglGetError();
+        LOG("swap failed: 0x%x", reason);
+        // Everything on the GPU is gone, but the scene is not.
+        if (reason == EGL_CONTEXT_LOST) { close_gpu(h); open_window(h); return; }
+    }
     // A full disk must not stop the game.
     if (!save_frame(h->scene, h->error, sizeof h->error)) { LOG("failed: %s", h->error); h->error[0] = 0; }
     h->frames++;

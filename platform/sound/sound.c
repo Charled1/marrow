@@ -25,11 +25,14 @@ int sound_open(ReadAsset read, void *host, float rate, char *error, int size) {
     atomic_store(&written, 0);
     atomic_store(&taken, 0);
     atomic_store(&trap, 0);
-    for (sound_count = 0; sound_count < MAX_SOUNDS; sound_count++) {
+    // One round more than there is room for, which must find nothing.
+    for (sound_count = 0; sound_count <= MAX_SOUNDS; sound_count++) {
         char name[64];
         uint32_t length = engine_sound_asset((uint32_t)sound_count, (uint8_t *)name, sizeof name - 1);
         if (render_trapped("engine_sound_asset", error, size)) return 0;
         if (!length) break;
+        if (length >= sizeof name) { snprintf(error, size, "the name of sound %u is longer than %d letters", (unsigned)sound_count, (int)sizeof name - 1); return 0; }
+        if (sound_count == MAX_SOUNDS) { snprintf(error, size, "the game has more than %d sounds", MAX_SOUNDS); return 0; }
         name[length] = 0;
         size_t bytes = 0;
         unsigned char *file = read(host, name, &bytes);
@@ -50,6 +53,7 @@ int sound_frame(State *scene, char *error, int size) {
     Cue cues[16];
     uint32_t count = engine_cues(scene, cues, 16);
     if (render_trapped("engine_cues", error, size)) return 0;
+    if (count > 16) count = 16;
     atomic_store_explicit(&volume, engine_volume(scene), memory_order_relaxed);
     if (render_trapped("engine_volume", error, size)) return 0;
     unsigned at = atomic_load_explicit(&written, memory_order_relaxed);

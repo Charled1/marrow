@@ -67,7 +67,7 @@ Forward stays `+z`. Sizes, speeds and times stay as they are. Check with one obj
 - Physics: no falling, pushing, joints or slopes. Walking is on flat ground.
 - More than one animated character, more than 32 bones, or clips other than `idle` and `walk`.
 - Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
-- Terrain tools, level of detail, hiding what is out of view. The camera sees 80 m, with haze
+- Terrain tools, level of detail. The camera sees 80 m, with haze
   from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.
 - One model holds 21,845 triangles, 16 pictures of up to 2048 x 2048, and always repeats them. `import_scene` splits larger
   meshes by itself. A game holds 255 models and 1,024 things on screen.

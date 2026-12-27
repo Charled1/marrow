@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "render.h"
 #include "gl.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,8 @@
 
 // A part is a run of vertices that share a picture.
 typedef struct { GLint first; GLsizei count; GLuint picture; } Part;
-static struct { GLuint array; GLsizei count; int parts; Part part[MAX_PARTS]; } meshes[MAX_MESHES];
+// `centre` and `radius` are a ball around the mesh, to skip what is out of view.
+static struct { GLuint array; GLsizei count; int parts; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
 static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being loaded
 static uint32_t mesh_count;
 // `paint` draws the picture; `cast` only fills the shadow map with depth.
@@ -209,6 +211,46 @@ static int make_parts(int mesh, const Vertex *vertices, int count, char *error, 
     return 1;
 }
 
+static void measure(int mesh, const Vertex *vertices, int count) {
+    float low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY}, most = 0;
+    for (int i = 0; i < count; i++)
+        for (int k = 0; k < 3; k++) {
+            float x = (&vertices[i].at.x)[k];
+            if (x < low[k]) low[k] = x;
+            if (x > high[k]) high[k] = x;
+        }
+    float *centre = meshes[mesh].centre;
+    for (int k = 0; k < 3; k++) centre[k] = (low[k] + high[k]) * 0.5f;
+    for (int i = 0; i < count; i++) {
+        float x = vertices[i].at.x - centre[0], y = vertices[i].at.y - centre[1], z = vertices[i].at.z - centre[2];
+        if (x * x + y * y + z * z > most) most = x * x + y * y + z * z;
+    }
+    meshes[mesh].radius = sqrtf(most);
+}
+
+// Whether any of the mesh may lie inside the view `clip`. Bones can carry a mesh anywhere, so those always may.
+static int in_view(const engine_space_Mat4 *clip, const Draw *draw) {
+    if (draw->skinned) return 1;
+    const float *m = &draw->model.a.x, *v = &clip->a.x, *c = meshes[draw->mesh].centre;
+    float at[3], size = 0;
+    for (int k = 0; k < 3; k++) at[k] = m[k] * c[0] + m[4 + k] * c[1] + m[8 + k] * c[2] + m[12 + k];
+    // The longest stretch, squared: exact for even sizes, and never too small for a skewed matrix.
+    for (int a = 0; a < 3; a++) {
+        float sum = 0;
+        for (int b = 0; b < 3; b++) sum += fabsf(m[a * 4] * m[b * 4] + m[a * 4 + 1] * m[b * 4 + 1] + m[a * 4 + 2] * m[b * 4 + 2]);
+        if (sum > size) size = sum;
+    }
+    float radius = meshes[draw->mesh].radius * sqrtf(size) * 1.001f;
+    // Each side of the view is the last row of the matrix plus or minus one of the others.
+    for (int side = 0; side < 6; side++) {
+        float p[4], sign = side & 1 ? -1.0f : 1.0f;
+        for (int k = 0; k < 4; k++) p[k] = v[k * 4 + 3] + sign * v[k * 4 + side / 2];
+        float gap = p[0] * at[0] + p[1] * at[1] + p[2] * at[2] + p[3];
+        if (gap < -radius * sqrtf(p[0] * p[0] + p[1] * p[1] + p[2] * p[2])) return 0;
+    }
+    return 1;
+}
+
 // Fills `vertices` with built-in mesh `id`, or with a model file once those run out.
 // Returns the vertex count, 0 when nothing is left, or -1 after writing the reason to `error`.
 static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char *error, int size) {
@@ -223,6 +265,8 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     uint32_t length = engine_asset(id - built_in, (uint8_t *)name, sizeof name - 1);
     if (render_trapped("engine_asset", error, size)) return -1;
     if (!length) return 0;
+    if (length >= sizeof name) { snprintf(error, size, "the name of model %u is longer than %d letters", (unsigned)(id - built_in), (int)sizeof name - 1); return -1; }
+    if (id == MAX_MESHES) { snprintf(error, size, "the game has more than %d models", MAX_MESHES - (int)built_in); return -1; }
     name[length] = 0;
     size_t bytes = 0;
     unsigned char *file = read(host, name, &bytes);
@@ -232,6 +276,11 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     // The model that has bones brings the animation along.
     int skinned = 0;
     for (int32_t i = 0; i < count && !skinned; i++) skinned = vertices[i].weights.x > 0;
+    if (!trapped && skinned && rig.joints) {
+        // There is one set of joints, so a second skeleton would bend the first model.
+        snprintf(error, size, "%s has bones, but another model already does; a game can have one", name);
+        trapped = 1;
+    }
     if (!trapped && skinned) {
         int32_t poses = engine_rig(file, bytes, &rig, baked, MAX_POSES);
         trapped = render_trapped(name, error, size);
@@ -267,6 +316,7 @@ static int open_flat(ReadAsset read, void *host, char *error, int size) {
     uint32_t length = engine_font_asset((uint8_t *)name, sizeof name - 1), wide = engine_font_size();
     if (render_trapped("engine_font_asset", error, size)) return 0;
     if (!length) return 1; // a game without text
+    if (length >= sizeof name) { snprintf(error, size, "the font's name is longer than %d letters", (int)sizeof name - 1); return 0; }
     name[length] = 0;
     size_t bytes = 0, room = (size_t)wide * wide;
     unsigned char *file = read(host, name, &bytes), *pixels = malloc(room);
@@ -300,7 +350,10 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     const unsigned char blank[4] = {255, 255, 255, 255};
     white = make_picture(blank, 1, 1);
     int ok = 1;
-    for (mesh_count = 0; mesh_count < MAX_MESHES; mesh_count++) {
+    rig = (engine_rig_Rig){0};
+    baked_count = 0;
+    // One round more than there is room for, which must find nothing.
+    for (mesh_count = 0; mesh_count <= MAX_MESHES; mesh_count++) {
         int count = fetch(mesh_count, vertices, read, host, error, size);
         if (count < 0) ok = 0;
         if (count > 0 && !make_parts((int)mesh_count, vertices, count, error, size)) ok = 0;
@@ -319,6 +372,7 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
             glVertexAttribPointer(i, lanes[i], GL_FLOAT, GL_FALSE, sizeof *vertices, (void *)offsets[i]);
         }
         meshes[mesh_count].count = count;
+        measure((int)mesh_count, vertices, count);
     }
     free(vertices);
     ok = ok && open_flat(read, host, error, size);
@@ -357,6 +411,8 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, &rig, baked, baked_count,
                                   glyphs, glyph_count, &view, joints, MAX_JOINTS, draws, MAX_DRAWS, quads, MAX_QUADS);
     if (render_trapped("engine_frame", error, size)) return 0;
+    if (count > MAX_DRAWS) count = MAX_DRAWS;
+    if (view.quads > MAX_QUADS) view.quads = MAX_QUADS;
 
     // First pass: what the sun sees. The slope offset hides the map's own steps.
     glDisable(GL_BLEND);
@@ -369,7 +425,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glPolygonOffset(1.5f, 2.0f);
     use(&cast, &view.shade, joints);
     for (uint32_t i = 0; i < count; i++)
-        if (draws[i].mesh < mesh_count) draw_mesh(&cast, &draws[i]);
+        if (draws[i].mesh < mesh_count && in_view(&view.shade, &draws[i])) draw_mesh(&cast, &draws[i]);
     glDisable(GL_POLYGON_OFFSET_FILL);
 
     // Second pass: the picture.
@@ -389,7 +445,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glUniform3fv(paint.sky, 1, SKY);
     glUniform1f(paint.haze_end, view.haze);
     for (uint32_t i = 0; i < count; i++)
-        if (draws[i].mesh < mesh_count) draw_mesh(&paint, &draws[i]);
+        if (draws[i].mesh < mesh_count && in_view(&view.clip, &draws[i])) draw_mesh(&paint, &draws[i]);
 
     // Third pass: the interface, in the order the scene wrote it.
     if (view.quads) {
