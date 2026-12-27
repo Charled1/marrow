@@ -21,10 +21,15 @@ pub const DISCARD: u32 = 15
 pub const STAY: u32 = 16
 pub const SHELF_BACK: u32 = 17
 pub const SHELF_ON: u32 = 18
+/// What the game that is edited is doing. The host tells.
+pub const IDLE: u32 = 0
+pub const BUILDING: u32 = 1
+pub const RUNNING: u32 = 2
 /// Surfaces that only stop the pointer.
 pub const CARD: u32 = 19
 pub const SHELF: u32 = 20
 pub const SHEET: u32 = 21
+pub const PLAY: u32 = 22
 /// Cells of the shelf: a mark first, then the models.
 pub const CELL: u32 = 100
 
@@ -70,6 +75,7 @@ pub fn place(p: Shape, part: u32) -> engine.ui.Rect {
         SAVE => engine.ui.rect(0.025 * k, 0.025 * k, 0.21 * k, 0.075 * k),
         UNDO => engine.ui.rect(0.250 * k, 0.025 * k, 0.150 * k, 0.075 * k),
         REDO => engine.ui.rect(0.405 * k, 0.025 * k, 0.150 * k, 0.075 * k),
+        PLAY => engine.ui.rect(0.570 * k, 0.025 * k, 0.200 * k, 0.075 * k),
         VIEW => engine.ui.rect(a - 0.235 * k, 0.025 * k, 0.21 * k, 0.075 * k),
         GRID => engine.ui.rect(a - 0.470 * k, 0.025 * k, 0.225 * k, 0.075 * k),
         CARD => if p.card == 1 { engine.ui.rect(a - 0.425 * k, 0.125 * k, 0.40 * k, 0.445 * k) } else { none },
@@ -105,7 +111,7 @@ pub fn under(p: Shape, x: f32, y: f32) -> u32 {
         for part in [KEEP, DISCARD, STAY] { if engine.ui.holds(place(p, part), x, y) { return part } }
         return SHEET
     }
-    for part in [SAVE, UNDO, REDO, GRID, VIEW, TURN_LESS, TURN_MORE, SIZE_LESS, SIZE_MORE, HIGH_LESS, HIGH_MORE, COPY, DELETE, SHELF_BACK, SHELF_ON, CARD] {
+    for part in [SAVE, UNDO, REDO, PLAY, GRID, VIEW, TURN_LESS, TURN_MORE, SIZE_LESS, SIZE_MORE, HIGH_LESS, HIGH_MORE, COPY, DELETE, SHELF_BACK, SHELF_ON, CARD] {
         if engine.ui.holds(place(p, part), x, y) { return part }
     }
     if !engine.ui.holds(place(p, SHELF), x, y) { return NOTHING }
@@ -126,6 +132,30 @@ pub fn button(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], 
     engine.ui.plate(mut out, mut n, r, 0.022 * k, if main && over { ACTION_EDGE } else if on_card && over { engine.ui.color(0.82, 0.76, 0.68, 1.0) } else { back })
     let ink = if main { BONE } else if live { INK } else { engine.ui.faded(INK, 0.45) }
     engine.ui.line(mut out, mut n, font, text, r.x + r.wide * 0.5, r.y + r.high * 0.5, 0.036 * k, engine.ui.MIDDLE, ink)
+}
+
+/// The dark button that starts the game: a triangle to play, a square to stop, and no sign while it builds.
+pub fn play(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], p: Shape, text: str, stage: u32, held: bool, over: bool) {
+    let k = unit(p.aspect)
+    let r = place(p, PLAY)
+    let r = if held { engine.ui.grown(r, -0.003 * k) } else { r }
+    let live = stage != BUILDING
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(r.x, r.y + 0.005 * k, r.wide, r.high), 0.022 * k, 0.014 * k, engine.ui.faded(DUSK, 0.8))
+    engine.ui.plate(mut out, mut n, r, 0.022 * k, if live && over { engine.ui.color(0.33, 0.21, 0.24, 1.0) } else { INK })
+    let y = r.y + r.high * 0.5
+    let size = 0.036 * k
+    let mark = if live { 0.036 * k } else { 0.0f32 }
+    let left = r.x + (r.wide - mark - engine.ui.width(font, text, size)) * 0.5
+    if stage == RUNNING {
+        engine.ui.plate(mut out, mut n, engine.ui.rect(left, y - 0.012 * k, 0.024 * k, 0.024 * k), 0.004 * k, BONE)
+    } else if live {
+        for i in 0..24 {
+            let t = i.to_f32() / 24.0
+            let half = 0.015 * k * (1.0 - t)
+            engine.ui.plate(mut out, mut n, engine.ui.rect(left + t * 0.025 * k, y - half, 0.0018 * k, half * 2.0), 0.0, BONE)
+        }
+    }
+    engine.ui.line(mut out, mut n, font, text, left + mark, y, size, engine.ui.LEFT, if live { BONE } else { engine.ui.faded(BONE, 0.65) })
 }
 
 /// A minus, or a plus when `more`.
@@ -214,7 +244,7 @@ test "every part lies on the window, and each can be reached" {
     for aspect in [2.3f32, 1.6, 1.25, 0.8] {
         for ask in [0u32, 1] {
             let p = Shape { aspect, scroll: 0.0, cells: 30, card: 1, ask }
-            for part in [SAVE, UNDO, REDO, GRID, VIEW, TURN_LESS, TURN_MORE, SIZE_LESS, SIZE_MORE, HIGH_LESS, HIGH_MORE, COPY, DELETE, KEEP, DISCARD, STAY, SHELF_ON] {
+            for part in [SAVE, UNDO, REDO, PLAY, GRID, VIEW, TURN_LESS, TURN_MORE, SIZE_LESS, SIZE_MORE, HIGH_LESS, HIGH_MORE, COPY, DELETE, KEEP, DISCARD, STAY, SHELF_ON] {
                 let r = place(p, part)
                 if r.x < -1.0 { continue }
                 assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.wide <= aspect + 0.001 && r.y + r.high <= 1.001

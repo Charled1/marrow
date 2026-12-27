@@ -52,7 +52,7 @@ The crates above are held up and knocked over by [`core/body.blood`](core/body.b
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor). Next comes playing a level straight from the editor.
+A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Next come several animated characters at once.
 
 ## What works in detail
 
@@ -101,7 +101,7 @@ moves. Copy the folder, replace `cube` in its files with your own name, and buil
 
 ## The scene editor
 
-![The tower level in the editor: a red box around the chosen tree, a card with its direction, size and height, and a shelf of models](docs/editor.png)
+![The tower level in the editor: a red box around the chosen rocks, a card with their direction, size and height, a Play button and a shelf of models](docs/editor.png)
 
 ```sh
 scripts/edit.sh tower    # opens examples/tower/level.blood, on Windows
@@ -109,7 +109,7 @@ scripts/edit.sh tower    # opens examples/tower/level.blood, on Windows
 
 The shelf holds every `.glb` in the game's `models/` folder, and a flag for markers such as spawn points. Click a model, then the place
 where it should stand. It saves plain Blood: moving a tree changes that tree's line and no other, so a level can be read,
-compared and merged like any code. A model that is new to the level also gets a shape to bump into ([what is solid](docs/CONVERT.md#what-is-solid)). A line the editor could not write back unchanged is refused with its number. Build the game again to play the change.
+compared and merged like any code. A model that is new to the level also gets a shape to bump into ([what is solid](docs/CONVERT.md#what-is-solid)). A line the editor could not write back unchanged is refused with its number. **Play** saves the level, builds the game in a few seconds and starts it from the beginning, without touching your own saved game.
 
 | | |
 |---|---|
@@ -117,6 +117,7 @@ compared and merged like any code. A model that is new to the level also gets a 
 | Look around | Drag the ground or WASD, right button to turn, wheel to come closer, `F` for the chosen thing, `Home` for the game's own view |
 | Change | `Q` `E` turn, `+` `-` size, Page Up and Down height, `Ctrl+D` copy, `Del` delete, `G` grid |
 | Undo, save | `Ctrl+Z` `Ctrl+Y`, `Ctrl+S` |
+| Play, stop | `F5` |
 
 The editor is itself a Marrow game: the same renderer, interface and rays, in [`tools/editor`](tools/editor/scene.blood). A game without a level gets a new `level.blood`;
 draw it as [`examples/tower/scene.blood`](examples/tower/scene.blood) does.

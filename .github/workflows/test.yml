@@ -60,3 +60,4 @@ jobs:
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh topple
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh farm
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/edit.sh tower --build
+      - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/edit.sh tower --game

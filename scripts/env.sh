@@ -1,5 +1,7 @@
 # Tool locations. Override any of these before calling the scripts.
 : "${BLOOD_HOME:=$PWD/build/blood}" # where scripts/install-blood.sh puts it
+# A path such as C:/blood would fall apart at its colon in PATH.
+! command -v cygpath > /dev/null || BLOOD_HOME="$(cygpath -u "$BLOOD_HOME")"
 : "${ANDROID_HOME:=$HOME/Android/Sdk}"
 : "${NDK_VERSION:=28.2.13676358}"
 export PATH="$BLOOD_HOME/bin:$PATH"

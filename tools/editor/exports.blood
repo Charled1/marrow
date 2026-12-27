@@ -183,3 +183,11 @@ pub fn close(mut s: editor.scene.State) -> u32 { if editor.scene.close(mut s) { 
 /// Returns 1 once the person has decided to leave.
 @export("engine_editor_closed")
 pub fn closed(s: editor.scene.State) -> u32 { s.closed }
+
+/// What the host should do with the game now: 0 nothing, 1 build and start it, 2 stop it.
+@export("engine_editor_wish")
+pub fn wish(mut s: editor.scene.State) -> u32 { editor.scene.wish(mut s) }
+
+/// What the game does: 0 nothing, 1 it is being built, 2 it runs. `trouble` is what went wrong, or empty.
+@export("engine_editor_stage")
+pub fn stage(mut s: editor.scene.State, stage: u32, trouble: [u8]) { editor.scene.staged(mut s, stage, trouble) }

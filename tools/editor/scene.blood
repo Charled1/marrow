@@ -21,6 +21,12 @@ const SAVED: u32 = 1
 const CLASH: u32 = 2
 const FAILED: u32 = 3
 const FULL: u32 = 4
+const TROUBLE: u32 = 5
+const BROKE: u32 = 6
+
+/// What the host should do with the game.
+pub const START: u32 = 1
+pub const STOP: u32 = 2
 
 const RIGHT_BUTTON: u32 = engine.hands.MOUSE + 1
 const MIDDLE_BUTTON: u32 = engine.hands.MOUSE + 2
@@ -29,7 +35,8 @@ const GRIDS: [f32; 4] = [1.0, 5.0, 0.0, 0.5]
 const QUARTER: f32 = 0.2617994
 
 /// `carried` is the model that follows the pointer, `loose` whether it does so without a button held.
-/// `leave` closes the window once everything is saved.
+/// `leave` closes the window once everything is saved, and `begin` starts the game then. `stage` is what the game
+/// does, `wish` what the host should do with it, and `trouble` why it would not start.
 @repr(C)
 pub struct State {
     doc: editor.document.Document, boxes: [editor.look.Box; 250],
@@ -37,6 +44,7 @@ pub struct State {
     chosen: u32, mode: u32, held: u32, x: f32, y: f32, from_x: f32, from_y: f32, offset: engine.space.V3, before: editor.document.Item,
     carried: u32, loose: u32, scroll: f32, grid: u32, key_x: f32, key_y: f32, time: f32, turkish: u32, aspect: f32,
     news: u32, news_left: f32, ask: u32, due: u32, leave: u32, closed: u32, hint: f32,
+    stage: u32, begin: u32, wish: u32, trouble: [u8; 72], trouble_size: u32,
 }
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
@@ -50,6 +58,7 @@ pub fn open(mut s: State, _: u32, language: u32) {
         before: editor.document.Item { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0, name: editor.document.named("") },
         carried: NONE, loose: 0, scroll: 0.0, grid: 0, key_x: 0.0, key_y: 0.0, time: 0.0, turkish: if language == 0x7472 { 1 } else { 0 }, aspect: 1.5,
         news: 0, news_left: 0.0, ask: 0, due: 0, leave: 0, closed: 0, hint: 1.0,
+        stage: editor.panel.IDLE, begin: 0, wish: 0, trouble: [0u8; 72], trouble_size: 0,
     }
 }
 
@@ -218,11 +227,46 @@ fn focus(mut s: State) {
     s.goal.away = engine.space.dot(d, d).sqrt() * size * 2.2 + 1.0
 }
 
+/// Starts the game with the level as it is now, which saves it first, or stops the game that runs.
+fn play(mut s: State) {
+    if s.stage == editor.panel.RUNNING {
+        s.wish = STOP
+    } else if s.stage == editor.panel.IDLE && s.begin == 0 {
+        if s.mode != REST { drop_everything(mut s) }
+        if editor.document.changed(s.doc) {
+            s.due = 1
+            s.begin = 1
+        } else { s.wish = START }
+    }
+}
+
+/// What the host should do with the game now, once: nothing, `START` or `STOP`.
+pub fn wish(mut s: State) -> u32 {
+    let now = s.wish
+    s.wish = 0
+    now
+}
+
+/// The host tells what the game does now. `trouble` is the reason when it could not be built.
+pub fn staged(mut s: State, stage: u32, trouble: [u8]) {
+    let ran = s.stage == editor.panel.RUNNING
+    s.stage = stage
+    if trouble.len() == 0 { return }
+    let size = if trouble.len() < 72 { trouble.len() } else { 72u64 }
+    // Never half a letter at the end.
+    while size > 0 && size < trouble.len() && trouble[size] >= 128 && trouble[size] < 192 { size -= 1 }
+    for i in 0..size { s.trouble[i] = trouble[i] }
+    s.trouble_size = size.to_u32()
+    tell(mut s, if ran { BROKE } else { TROUBLE })
+    s.news_left = 12.0
+}
+
 fn act(mut s: State, part: u32) {
     match part {
         editor.panel.SAVE => if editor.document.changed(s.doc) { s.due = 1 },
         editor.panel.UNDO => step_back(mut s, false),
         editor.panel.REDO => step_back(mut s, true),
+        editor.panel.PLAY => play(mut s),
         editor.panel.GRID => s.grid = (s.grid + 1) % 4,
         editor.panel.VIEW => s.goal = s.game,
         editor.panel.TURN_LESS => adjust(mut s, -QUARTER, 1.0, 0.0),
@@ -377,6 +421,7 @@ pub fn key(mut s: State, code: u32, control: bool) {
         70 => focus(mut s),
         71 => act(mut s, editor.panel.GRID),
         36 => act(mut s, editor.panel.VIEW),
+        116 => act(mut s, editor.panel.PLAY),
         _ => {},
     }
 }
@@ -414,8 +459,10 @@ pub fn written(mut s: State, result: u32) {
     if result == 0 {
         s.doc.saved = s.doc.done
         if s.leave == 1 { s.closed = 1 }
+        if s.begin == 1 { s.wish = START }
     }
     s.leave = 0
+    s.begin = 0
     tell(mut s, if result == 0 { SAVED } else if result == 1 { CLASH } else { FAILED })
 }
 
@@ -530,6 +577,8 @@ fn signs(s: State, font: [engine.font.Glyph], over: u32, mut out: [engine.ui.Qua
         (editor.panel.VIEW, say(s, "Game view", "Oyun açısı"), true),
     ]
     for (part, text, live) in texts { editor.panel.button(mut out, mut n, font, p, part, text, s.held == part, over == part, live) }
+    let play = if s.stage == editor.panel.RUNNING { say(s, "Stop", "Durdur") } else if s.stage == editor.panel.BUILDING { say(s, "Building", "Derleniyor") } else { say(s, "Play", "Oyna") }
+    editor.panel.play(mut out, mut n, font, p, play, s.stage, s.held == editor.panel.PLAY, over == editor.panel.PLAY)
     if p.card == 1 {
         let i = s.doc.items[s.chosen.to_u64()]
         let degrees = (i.angle * 57.29578).round()
@@ -542,13 +591,20 @@ fn signs(s: State, font: [engine.font.Glyph], over: u32, mut out: [engine.ui.Qua
     }
     let above = editor.panel.place(p, editor.panel.SHELF).y - 0.045
     if s.news_left > 0.0 {
+        // Beside the card, not over it.
+        let card = editor.panel.place(p, editor.panel.CARD)
+        let middle = if card.x > 0.0 { card.x * 0.5 } else { s.aspect * 0.5 }
         let text = match s.news {
             SAVED => say(s, "Saved to level.blood", "level.blood dosyasına kaydedildi"),
             CLASH => say(s, "The file was changed elsewhere. Open it again", "Dosya başka yerde değişmiş. Yeniden aç"),
+            TROUBLE | BROKE => {
+                let why = std.text.from_utf8_slice(s.trouble[0..s.trouble_size.to_u64()]) catch { std.Malformed { .. } => "?" }
+                "${if s.news == BROKE { say(s, "The game stopped", "Oyun durdu") } else { say(s, "It does not build", "Derlenmedi") }}: $why"
+            },
             FULL => say(s, "A level holds up to 1,000 things", "Bir sahneye en çok 1000 nesne sığar"),
             _ => say(s, "The file could not be written", "Dosya yazılamadı"),
         }
-        editor.panel.note(mut out, mut n, font, p, text, s.aspect * 0.5, 0.16, if s.news_left < 0.4 { s.news_left / 0.4 } else { 1.0 })
+        editor.panel.note(mut out, mut n, font, p, text, middle, 0.16, if s.news_left < 0.4 { s.news_left / 0.4 } else { 1.0 })
     }
     if over >= editor.panel.CELL && s.mode == REST {
         let r = editor.panel.place(p, over)
@@ -634,6 +690,7 @@ priv fn at_desk() -> State {
         before: editor.document.Item { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0, name: editor.document.named("") },
         carried: NONE, loose: 0, scroll: 0.0, grid: 0, key_x: 0.0, key_y: 0.0, time: 0.0, turkish: 0, aspect: 1.6,
         news: 0, news_left: 0.0, ask: 0, due: 0, leave: 0, closed: 0, hint: 1.0,
+        stage: editor.panel.IDLE, begin: 0, wish: 0, trouble: [0u8; 72], trouble_size: 0,
     }
     assert level(mut s, LEVEL) == 0
     s
@@ -737,4 +794,42 @@ test "closing asks only when something would be lost" {
     act(mut s, editor.panel.KEEP)
     written(mut s, 0)
     assert s.closed == 1 && !editor.document.changed(s.doc)
+}
+
+test "playing saves first, starts once, and stops what runs" {
+    let s = at_desk()
+    act(mut s, editor.panel.PLAY)
+    assert wish(mut s) == START && wish(mut s) == 0 && !due(mut s)
+    s.chosen = 0
+    adjust(mut s, 0.0, 1.0, 0.25)
+    act(mut s, editor.panel.PLAY)
+    act(mut s, editor.panel.PLAY)
+    assert due(mut s) && wish(mut s) == 0
+    written(mut s, 0)
+    assert wish(mut s) == START && !editor.document.changed(s.doc)
+    staged(mut s, editor.panel.BUILDING, [])
+    act(mut s, editor.panel.PLAY)
+    assert wish(mut s) == 0 && !due(mut s)
+    staged(mut s, editor.panel.RUNNING, [])
+    act(mut s, editor.panel.PLAY)
+    assert wish(mut s) == STOP
+    staged(mut s, editor.panel.IDLE, [])
+    // A level that cannot be saved is not played, not even with the next save.
+    adjust(mut s, 0.0, 1.0, 0.25)
+    act(mut s, editor.panel.PLAY)
+    written(mut s, 1)
+    assert wish(mut s) == 0 && s.news == CLASH
+    written(mut s, 0)
+    assert wish(mut s) == 0
+}
+
+test "the reason a game does not build is kept whole letters long" {
+    let s = at_desk()
+    let long = [97u8; 74]
+    long[71] = 195
+    long[72] = 167
+    staged(mut s, editor.panel.IDLE, long)
+    assert s.news == TROUBLE && s.trouble_size == 71
+    staged(mut s, editor.panel.IDLE, long[0..3])
+    assert s.trouble_size == 3
 }

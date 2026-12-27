@@ -75,6 +75,93 @@ static uint32_t write_level(State *scene) {
     return 0;
 }
 
+// The game being edited: first its build, by the command in MARROW_PLAY, then the game itself.
+enum { IDLE, BUILDING, RUNNING };
+static int stage;
+static HANDLE child;
+static DWORD child_id;
+#define LOG "build\\play\\log.txt"
+
+// Starts a program whose words go to the log.
+static int start(const char *command) {
+    char line[2048];
+    if (snprintf(line, sizeof line, "%s", command) >= (int)sizeof line) return 0;
+    SECURITY_ATTRIBUTES shared = {sizeof shared, NULL, TRUE};
+    CreateDirectoryA("build\\play", NULL);
+    HANDLE log = CreateFileA(LOG, GENERIC_WRITE, FILE_SHARE_READ, &shared, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (log == INVALID_HANDLE_VALUE) return 0;
+    STARTUPINFOA how = {.cb = sizeof how, .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = log, .hStdError = log};
+    PROCESS_INFORMATION made;
+    int ok = CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &how, &made);
+    CloseHandle(log);
+    if (!ok) return 0;
+    CloseHandle(made.hThread);
+    child = made.hProcess;
+    child_id = made.dwProcessId;
+    return 1;
+}
+
+static void set_stage(State *scene, int now, const char *trouble) {
+    stage = now;
+    engine_editor_stage(scene, (uint32_t)now, (const uint8_t *)trouble, strlen(trouble));
+}
+
+// The first line of the log that names an error, or else its last one, after the file and line it points to.
+// The whole log goes to the terminal.
+static const char *reason(void) {
+    static char best[1024];
+    char line[512], place[512] = "", why[512] = "see " LOG;
+    int found = 0;
+    FILE *f = fopen(LOG, "r");
+    if (!f) return "see " LOG;
+    while (fgets(line, sizeof line, f)) {
+        fputs(line, stderr);
+        line[strcspn(line, "\r\n")] = 0;
+        const char *arrow = strstr(line, "--> ");
+        if (arrow) {
+            const char *name = strrchr(arrow, '/');
+            if (!place[0]) snprintf(place, sizeof place, "%s: ", name ? name + 1 : arrow + 4);
+            continue;
+        }
+        if (!line[0] || found) continue;
+        const char *message = strstr(line, "error: ");
+        strcpy(why, message ? message + 7 : line);
+        found = strstr(line, "error") || strstr(line, "missing") || strstr(line, "failed") || strstr(line, "trap");
+    }
+    fclose(f);
+    snprintf(best, sizeof best, "%s%s", place, why);
+    return best;
+}
+
+static BOOL CALLBACK close_window(HWND window, LPARAM l) {
+    DWORD owner;
+    (void)l;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner == child_id) PostMessageA(window, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+void edit_end(void) { if (stage == RUNNING) EnumWindows(close_window, 0); }
+
+static void play_frame(State *scene) {
+    uint32_t wish = engine_editor_wish(scene);
+    if (wish == 2) edit_end();
+    if (wish == 1 && stage == IDLE) {
+        const char *command = getenv("MARROW_PLAY");
+        int ok = command && start(command);
+        set_stage(scene, ok ? BUILDING : IDLE, ok ? "" : "open the editor with scripts/edit.sh");
+    }
+    DWORD code;
+    if (stage == IDLE || WaitForSingleObject(child, 0) != WAIT_OBJECT_0) return;
+    if (!GetExitCodeProcess(child, &code)) code = 1;
+    CloseHandle(child);
+    if (code) set_stage(scene, IDLE, reason());
+    else if (stage == RUNNING) set_stage(scene, IDLE, "");
+    else if (start("build\\play\\host.exe --fresh")) set_stage(scene, RUNNING, "");
+    else set_stage(scene, IDLE, "cannot start build/play/host.exe");
+}
+
 void edit_frame(State *scene) {
     if (engine_editor_due(scene)) engine_editor_written(scene, write_level(scene));
+    play_frame(scene);
 }

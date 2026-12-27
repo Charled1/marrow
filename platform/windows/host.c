@@ -3,9 +3,11 @@
 // `host.exe --shot out.bmp [drag_x drag_y zoom walk_x walk_y frames [menu]]` turns the camera,
 // walks for `frames` sixtieths of a second, with `menu` opens it, saves the picture
 // and `out.wav` beside it, then exits.
+// `host.exe --fresh` starts from the beginning and touches no saved game; the scene editor plays this way.
 // `host.exe --play steps.txt` plays the game by itself. Each line of the file is one step:
 //   move 0.5 0.5 | drop 0.5 0.9 | key 90 1 (number, Ctrl) |
-//   size 540 960 | tap 0.5 0.9 (parts of the window) | hold 0.5 0.9 | wait 60 (frames) | back | shot out.bmp
+//   size 540 960 | tap 0.5 0.9 (parts of the window) | hold 0.5 0.9 | wait 60 (frames) |
+//   rest 2000 (milliseconds, for what other programs do) | back | shot out.bmp
 #include <windows.h>
 #include <windowsx.h>
 #include <GL/gl.h>
@@ -211,6 +213,9 @@ static int follow(FILE *steps, int *wait, HWND window) {
         } else if (sscanf(line, "wait %d", &a) == 1) {
             *wait = a;
             return 1;
+        } else if (sscanf(line, "rest %d", &a) == 1) {
+            Sleep((DWORD)a);
+            return 1;
         } else if (!strncmp(line, "back", 4)) {
             engine_back(scene);
         } else if (sscanf(line, "shot %259s", name) == 1) {
@@ -257,7 +262,7 @@ int main(int argc, char **argv) {
 #ifdef MARROW_EDITOR
     if (!edit_open(scene, argv[1], argv[2], error, sizeof error)) { fprintf(stderr, "%s\n", error); return 1; }
 #else
-    if (!posing) open_save();
+    if (!posing && !(argc == 2 && !strcmp(argv[1], "--fresh"))) open_save();
 #endif
     if (shot && argc >= 9) {
         engine_pointer(scene, 0, 0, 5, 0);
@@ -314,6 +319,9 @@ int main(int argc, char **argv) {
         }
         SwapBuffers(device);
     }
+#ifdef MARROW_EDITOR
+    edit_end();
+#endif
     playing = 0;
     if (!posing && !error[0]) save_now(scene, error, sizeof error);
     if (player) { WaitForSingleObject(player, 2000); waveOutClose(speaker); }
