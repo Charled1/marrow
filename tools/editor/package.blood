@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MPL-2.0
+Package {
+    name: "editor"
+    entry: "editor.exports"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }]
+    ffi: Ffi { symbols: ["engine_*"] }
+}

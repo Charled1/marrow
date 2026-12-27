@@ -23,6 +23,42 @@ pub fn draw(things: [Thing], first: u32, mut out: [engine.draw.Draw], from: u32)
     n.to_u32()
 }
 
+/// Writes a number as source, with up to four digits after the point.
+pub fn number(mut s: str, x: f32) {
+    let part = ""
+    if x.abs() >= 0.00005 { std.text.push_f64_trimmed(mut part, x.to_f64(), 4) } else { part.push("0") }
+    // Blood wants to see that a number is not whole.
+    if !std.text.contains(part, ".") { part.push(".0") }
+    s.push(part)
+}
+
+fn place(mut s: str, x: f32, y: f32, z: f32, angle: f32) {
+    s.push("x: ")
+    number(mut s, x)
+    s.push(", y: ")
+    number(mut s, y)
+    s.push(", z: ")
+    number(mut s, z)
+    s.push(", angle: ")
+    number(mut s, angle)
+}
+
+/// One line of a level's `THINGS`. The converter writes these and the editor reads them.
+pub fn write_thing(mut s: str, t: Thing, name: str) {
+    s.push("    engine.level.Thing { model: ${t.model}, ")
+    place(mut s, t.x, t.y, t.z, t.angle)
+    s.push(", size: ")
+    number(mut s, t.size)
+    s.push(" }, // $name\n")
+}
+
+/// One line of a level's `MARKS`.
+pub fn write_mark(mut s: str, m: Mark, name: str) {
+    s.push("    engine.level.Mark { ")
+    place(mut s, m.x, m.y, m.z, m.angle)
+    s.push(" }, // $name\n")
+}
+
 test "things follow what is there and stop at the end" {
     let things = [
         Thing { model: 0, x: 1.0, y: 0.0, z: 2.0, angle: 0.0, size: 1.0 },

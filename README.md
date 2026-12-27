@@ -13,15 +13,15 @@ A game is one Blood file and a folder of models and sounds. The same code runs o
 ## Three questions first
 
 **Why not Unity or Godot?** If you want to ship a game this year, use them. This is for people who want an engine
-they can read in an afternoon and change without asking anyone: about 4,400 lines of Blood, 1,400 lines of C, no
-editor to install, no account, and an Android app under 1 MB.
+they can read in an afternoon and change without asking anyone: the engine itself is about 2,700 lines of Blood and
+1,700 lines of C. No account, nothing to install but the tools below, and an Android app under 1 MB.
 
 **Why Blood?** It compiles to native code and has no garbage collector to pause a frame. A package declares what it may
 touch, and the engine core declares *nothing*: the compiler refuses any file, network or system call in it. That keeps
 the rules of a game testable without a screen.
 
 **What works today?** This whole chain, on one Android phone and on Windows: window, touch or keyboard, a game loop with a
-fixed step, animated characters, textures, shadows, sound, text, a menu and saving. There is **no** physics engine or editor yet,
+fixed step, animated characters, textures, shadows, sound, text, a menu and saving, plus a scene editor on Windows. There is **no** physics engine yet,
 interfaces change without notice, and Blood itself is pre-alpha.
 
 Marrow is where blood is made. The project was called blood-engine until December 2026, and has nothing to do with the 1997 game *Blood*, its Build engine, or the Minecraft mod loader named Marrow.
@@ -38,7 +38,7 @@ Blood: [`examples/tower`](examples/tower/NOTICE.md).
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-A small Unity game already runs on it. Next comes a scene editor.
+A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor). Next comes playing a level straight from the editor.
 
 ## What works in detail
 
@@ -58,6 +58,7 @@ A small Unity game already runs on it. Next comes a scene editor.
 | Interface | Rounded plates, shadows, buttons, a slider and a choice; adapts to wide and tall screens. The example is in English and Turkish |
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
 | Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
+| Scene editor | Windows only. Places models and markers; colours, sounds and rules are still written in Blood |
 | Physics | Not yet |
 | Linux, macOS, iOS, web | Not supported |
 
@@ -78,6 +79,28 @@ scripts/android.sh farm --install   # build, install and start on the connected 
 
 [`examples/cube/scene.blood`](examples/cube/scene.blood) is a whole game in one short file: input, a fixed step and a cube that
 moves. Copy the folder, replace `cube` in its files with your own name, and build it the same way.
+
+## The scene editor
+
+![The tower level in the editor: a red box around the chosen tree, a card with its direction, size and height, and a shelf of models](docs/editor.png)
+
+```sh
+scripts/edit.sh tower    # opens examples/tower/level.blood, on Windows
+```
+
+The shelf holds every `.glb` in the game's `models/` folder, and a flag for markers such as spawn points. Click a model, then the place
+where it should stand. It saves plain Blood: moving a tree changes that tree's line and no other, so a level can be read,
+compared and merged like any code. A line the editor could not write back unchanged is refused with its number. Build the game again to play the change.
+
+| | |
+|---|---|
+| Choose, move | Click; click again for what lies behind; drag the chosen thing |
+| Look around | Drag the ground or WASD, right button to turn, wheel to come closer, `F` for the chosen thing, `Home` for the game's own view |
+| Change | `Q` `E` turn, `+` `-` size, Page Up and Down height, `Ctrl+D` copy, `Del` delete, `G` grid |
+| Undo, save | `Ctrl+Z` `Ctrl+Y`, `Ctrl+S` |
+
+The editor is itself a Marrow game: the same renderer, interface and rays, in [`tools/editor`](tools/editor/scene.blood). A game without a level gets a new `level.blood`;
+draw it as [`examples/tower/scene.blood`](examples/tower/scene.blood) does.
 
 ## Bring your game over
 
@@ -108,7 +131,7 @@ core/         Blood: maths, camera, input, walking, animation, sound mixer, inte
 platform/     C: render/ (OpenGL), sound/ and save/ are shared; android/ and windows/ own the window, input and speaker.
 ```
 
-`tools/convert` is the MCP server and uses the readers in `core/`. `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
+`tools/convert` is the MCP server and uses the readers in `core/`; `tools/editor` is the scene editor. `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
 character's bones and a list of *mesh, position, colour*; `engine_cues` returns the sounds to start. The interface is a second list, of flat rectangles and letters. Replacing OpenGL, or
 adding a system, means writing one folder in `platform/`.
 
@@ -130,6 +153,7 @@ GitHub runs the core tests, builds the examples for both systems and feeds them 
 ```sh
 blood pkg fetch && blood check && blood lint && blood test --engine vm
 scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pictures and their sound in build/windows
+scripts/edit.sh tower --play steps.txt # works in the editor by such a list, on a copy of the level
 build/windows/host.exe --play steps.txt # plays a game by a list of taps and saves pictures; see platform/windows/host.c
 scripts/mcp.sh && scripts/mcp-check.sh # a whole conversation with the MCP server, then compiles what it made
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory

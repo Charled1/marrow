@@ -1,0 +1,737 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The scene editor, itself a scene of the engine. The host gives it a level's source and the names of the
+/// models in the game's folder (`exports.blood`), and writes the file when the editor asks.
+namespace editor.scene;
+
+pub const NAME: str = "editor"
+const NONE: u32 = 0xFFFFFFFF
+
+/// What the pointer does while a button is down. `CARRY` goes on after a click, until the next one.
+const REST: u32 = 0
+const PRESS: u32 = 1
+const PAN: u32 = 2
+const TURN: u32 = 3
+const GRAB: u32 = 4
+const CARRY: u32 = 5
+/// Down on the world; a click so far, a pan once it moves.
+const AIM: u32 = 6
+
+/// News for the person at the desk.
+const SAVED: u32 = 1
+const CLASH: u32 = 2
+const FAILED: u32 = 3
+const FULL: u32 = 4
+
+const RIGHT_BUTTON: u32 = engine.hands.MOUSE + 1
+const MIDDLE_BUTTON: u32 = engine.hands.MOUSE + 2
+/// Steps things snap to; zero moves freely.
+const GRIDS: [f32; 4] = [1.0, 5.0, 0.0, 0.5]
+const QUARTER: f32 = 0.2617994
+
+/// `carried` is the model that follows the pointer, `loose` whether it does so without a button held.
+/// `leave` closes the window once everything is saved.
+@repr(C)
+pub struct State {
+    doc: editor.document.Document, boxes: [editor.look.Box; 250],
+    camera: editor.look.Camera, goal: editor.look.Camera, game: editor.look.Camera, light: engine.space.V3,
+    chosen: u32, mode: u32, held: u32, x: f32, y: f32, from_x: f32, from_y: f32, offset: engine.space.V3, before: editor.document.Item,
+    carried: u32, loose: u32, scroll: f32, grid: u32, key_x: f32, key_y: f32, time: f32, turkish: u32, aspect: f32,
+    news: u32, news_left: f32, ask: u32, due: u32, leave: u32, closed: u32, hint: f32,
+}
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+pub fn open(mut s: State, _: u32, language: u32) {
+    let c = editor.look.start()
+    let box = editor.look.Box { low: v3(-0.5, 0.0, -0.5), high: v3(0.5, 1.0, 0.5) }
+    s = State {
+        doc: editor.document.start(), boxes: [box; 250], camera: c, goal: c, game: c, light: engine.space.unit(v3(0.6, 1.0, 0.45)),
+        chosen: NONE, mode: REST, held: 0, x: 0.0, y: 0.0, from_x: 0.0, from_y: 0.0, offset: v3(0.0, 0.0, 0.0),
+        before: editor.document.Item { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0, name: editor.document.named("") },
+        carried: NONE, loose: 0, scroll: 0.0, grid: 0, key_x: 0.0, key_y: 0.0, time: 0.0, turkish: if language == 0x7472 { 1 } else { 0 }, aspect: 1.5,
+        news: 0, news_left: 0.0, ask: 0, due: 0, leave: 0, closed: 0, hint: 1.0,
+    }
+}
+
+/// Opens a level. Returns `GOOD` or why it cannot; see `editor.document.read`.
+pub fn level(mut s: State, source: str) -> u32 {
+    let result = editor.document.read(mut s.doc, source)
+    if editor.document.point(source, "SUN") is .Some(p) { s.light = engine.space.unit(p) }
+    if editor.document.point(source, "EYE") is .Some(eye) {
+        if editor.document.point(source, "AHEAD") is .Some(ahead) {
+            s.game = editor.look.through(eye, ahead, editor.document.angle(source) ?? 0.95)
+            s.camera = s.game
+            s.goal = s.game
+        }
+    }
+    result
+}
+
+pub fn ready(mut s: State, model: u32, vertices: [engine.draw.Vertex]) {
+    if model.to_u64() < editor.document.FILES { s.boxes[model.to_u64()] = editor.look.around(vertices) }
+}
+
+fn say(s: State, move english: str, move turkish: str) -> str { if s.turkish == 1 { turkish } else { english } }
+
+fn tell(mut s: State, news: u32) {
+    s.news = news
+    s.news_left = 4.0
+}
+
+fn shape(s: State) -> editor.panel.Shape {
+    editor.panel.Shape { aspect: s.aspect, scroll: s.scroll, cells: s.doc.models + 1, card: if s.chosen != NONE && s.mode != GRAB && s.mode != CARRY { 1 } else { 0 }, ask: s.ask }
+}
+
+/// Marks keep their size on the screen, more or less, so they are found in any level.
+fn mark_size(s: State) -> f32 {
+    let k = s.camera.away * 0.03
+    if k < 0.25 { 0.25 } else if k > 1.6 { 1.6 } else { k }
+}
+
+fn item_box(s: State, i: editor.document.Item) -> (editor.look.Box, f32) {
+    if i.model == editor.document.MARK { (editor.look.Box { low: v3(-0.35, 0.0, -0.35), high: v3(0.35, 2.3, 0.35) }, mark_size(s)) } else { (s.boxes[i.model.to_u64()], i.size) }
+}
+
+fn hit(s: State, i: editor.document.Item, x: f32, y: f32) -> Option<f32> {
+    let (box, size) = item_box(s, i)
+    editor.look.hit(editor.look.eye(s.camera), editor.look.ray(s.camera, s.aspect, x, y), box, v3(i.x, i.y, i.z), i.angle, size)
+}
+
+/// The nearest item under a point of the screen that is farther than `past`.
+fn pick(s: State, x: f32, y: f32, past: f32) -> Option<(u32, f32)> {
+    let best = 2000.0f32
+    let found = NONE
+    for i in 0..s.doc.count {
+        if hit(s, s.doc.items[i.to_u64()], x, y) is .Some(far) {
+            if far > past && far < best {
+                best = far
+                found = i
+            }
+        }
+    }
+    if found == NONE { .None } else { .Some((found, best)) }
+}
+
+fn snap(s: State, v: f32) -> f32 {
+    let g = GRIDS[s.grid.to_u64()]
+    if g == 0.0 { v } else { (v / g).round() * g }
+}
+
+/// The item that would be put down now: on top of what is under the pointer, else on the ground.
+fn ghost(s: State) -> Option<editor.document.Item> {
+    if s.mode != CARRY || editor.panel.under(shape(s), s.x, s.y) != editor.panel.NOTHING { return .None }
+    let from = editor.look.eye(s.camera)
+    let way = editor.look.ray(s.camera, s.aspect, s.x, s.y)
+    let at = v3(0.0, 0.0, 0.0)
+    if pick(s, s.x, s.y, 0.0) is .Some((_, far)) { at = engine.space.add(from, engine.space.scale(way, far)) } else {
+        let .Some(p) = editor.look.meet(from, way, 0.0) else { return .None }
+        at = p
+    }
+    let y = (at.y * 100.0).round() / 100.0
+    // Like its brothers: the size and heading of the last one of the same model.
+    let size = 1.0f32
+    let angle = 0.0f32
+    for i in 0..s.doc.count.to_u64() {
+        if s.doc.items[i].model == s.carried {
+            size = s.doc.items[i].size
+            angle = s.doc.items[i].angle
+        }
+    }
+    if s.carried != editor.document.MARK { y = y - s.boxes[s.carried.to_u64()].low.y * size }
+    .Some(editor.document.Item { model: s.carried, x: snap(s, at.x), y, z: snap(s, at.z), angle, size, name: editor.document.named("") })
+}
+
+fn put_down(mut s: State) {
+    if ghost(s) is .Some(put) {
+        let g = put
+        g.name = editor.document.fresh_name(s.doc, g.model)
+        if editor.document.add(mut s.doc, g) is .Some(at) { s.chosen = at } else { tell(mut s, FULL) }
+        s.hint = 0.0
+    }
+    s.mode = REST
+    s.carried = NONE
+}
+
+fn drop_everything(mut s: State) {
+    if s.mode == GRAB && s.chosen != NONE { s.doc.items[s.chosen.to_u64()] = s.before }
+    s.mode = REST
+    s.held = 0
+    s.carried = NONE
+}
+
+pub fn release(mut s: State) {
+    drop_everything(mut s)
+    s.key_x = 0.0
+    s.key_y = 0.0
+}
+
+/// Changes the chosen item as one step that can be undone.
+fn adjust(mut s: State, turn: f32, size: f32, high: f32) {
+    if s.chosen == NONE || s.mode == GRAB { return }
+    let at = s.chosen.to_u64()
+    let before = s.doc.items[at]
+    // Headings stay between a half turn left and right.
+    let a = (before.angle + turn) % 6.2831855
+    if turn != 0.0 { s.doc.items[at].angle = if a > 3.1415927 { a - 6.2831855 } else if a < -3.1415927 { a + 6.2831855 } else { a } }
+    let now = before.size * size
+    if before.model != editor.document.MARK && now > 0.001 && now < 10000.0 { s.doc.items[at].size = now }
+    s.doc.items[at].y = before.y + high
+    editor.document.change(mut s.doc, s.chosen, before)
+}
+
+fn copy(mut s: State) {
+    if s.chosen == NONE || s.mode == GRAB { return }
+    let i = s.doc.items[s.chosen.to_u64()]
+    let g = GRIDS[s.grid.to_u64()]
+    // One place to the right as the screen shows it.
+    let (box, size) = item_box(s, i)
+    let wide = (box.high.x - box.low.x) * size
+    let by = if g > 0.0 { (wide / g).ceil() * g } else { wide }
+    let cos = s.camera.yaw.cos()
+    let sin = s.camera.yaw.sin()
+    if cos.abs() > sin.abs() { i.x = i.x + (if cos > 0.0 { by } else { -by }) } else { i.z = i.z - (if sin > 0.0 { by } else { -by }) }
+    i.name = editor.document.fresh_name(s.doc, i.model)
+    if editor.document.add(mut s.doc, i) is .Some(at) { s.chosen = at } else { tell(mut s, FULL) }
+}
+
+fn delete(mut s: State) {
+    if s.chosen == NONE || s.mode == GRAB { return }
+    editor.document.remove(mut s.doc, s.chosen)
+    s.chosen = NONE
+}
+
+fn step_back(mut s: State, forward: bool) {
+    drop_everything(mut s)
+    s.chosen = (if forward { editor.document.redo(mut s.doc) } else { editor.document.undo(mut s.doc) }) ?? NONE
+}
+
+/// Looks at the chosen item from near.
+fn focus(mut s: State) {
+    if s.chosen == NONE { return }
+    let i = s.doc.items[s.chosen.to_u64()]
+    let (box, size) = item_box(s, i)
+    let d = engine.space.sub(box.high, box.low)
+    s.goal.at = v3(i.x, i.y, i.z)
+    s.goal.away = engine.space.dot(d, d).sqrt() * size * 2.2 + 1.0
+}
+
+fn act(mut s: State, part: u32) {
+    match part {
+        editor.panel.SAVE => if editor.document.changed(s.doc) { s.due = 1 },
+        editor.panel.UNDO => step_back(mut s, false),
+        editor.panel.REDO => step_back(mut s, true),
+        editor.panel.GRID => s.grid = (s.grid + 1) % 4,
+        editor.panel.VIEW => s.goal = s.game,
+        editor.panel.TURN_LESS => adjust(mut s, -QUARTER, 1.0, 0.0),
+        editor.panel.TURN_MORE => adjust(mut s, QUARTER, 1.0, 0.0),
+        editor.panel.SIZE_LESS => adjust(mut s, 0.0, 1.0 / 1.1, 0.0),
+        editor.panel.SIZE_MORE => adjust(mut s, 0.0, 1.1, 0.0),
+        editor.panel.HIGH_LESS => adjust(mut s, 0.0, 1.0, -0.25),
+        editor.panel.HIGH_MORE => adjust(mut s, 0.0, 1.0, 0.25),
+        editor.panel.COPY => copy(mut s),
+        editor.panel.DELETE => delete(mut s),
+        editor.panel.SHELF_BACK => scroll(mut s, -0.75),
+        editor.panel.SHELF_ON => scroll(mut s, 0.75),
+        editor.panel.KEEP => {
+            s.due = 1
+            s.leave = 1
+            s.ask = 0
+        },
+        editor.panel.DISCARD => s.closed = 1,
+        editor.panel.STAY => s.ask = 0,
+        _ => {},
+    }
+}
+
+fn scroll(mut s: State, by: f32) {
+    let most = editor.panel.most_scroll(shape(s))
+    let to = s.scroll + by
+    s.scroll = if to < 0.0 { 0.0 } else if to > most { most } else { to }
+}
+
+/// A press on the world: hold the chosen item if it is there at all, else wait and see.
+fn press(mut s: State, x: f32, y: f32) {
+    s.mode = AIM
+    if s.chosen == NONE { return }
+    let i = s.doc.items[s.chosen.to_u64()]
+    let .Some(far) = hit(s, i, x, y) else { return }
+    let from = editor.look.eye(s.camera)
+    let at = engine.space.add(from, engine.space.scale(editor.look.ray(s.camera, s.aspect, x, y), far))
+    s.offset = v3(i.x - at.x, at.y, i.z - at.z)
+    s.before = i
+    s.mode = GRAB
+}
+
+/// A click chooses the nearest item. Clicking the chosen one again reaches for what is behind it.
+fn click(mut s: State, x: f32, y: f32) {
+    let first = pick(s, x, y, 0.0)
+    let .Some((i, far)) = first else {
+        s.chosen = NONE
+        return
+    }
+    if i != s.chosen {
+        s.chosen = i
+        return
+    }
+    s.chosen = if pick(s, x, y, far + 0.0001) is .Some((behind, _)) { behind } else { NONE }
+}
+
+fn drag(mut s: State, x: f32, y: f32) {
+    let .Some(p) = editor.look.meet(editor.look.eye(s.camera), editor.look.ray(s.camera, s.aspect, x, y), s.offset.y) else { return }
+    let at = s.chosen.to_u64()
+    s.doc.items[at].x = snap(s, p.x + s.offset.x)
+    s.doc.items[at].z = snap(s, p.z + s.offset.z)
+}
+
+/// `phase`: 0 down, 1 move, 2 up. Moves also come without a button.
+pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    let dx = x - s.x
+    let dy = y - s.y
+    s.x = x
+    s.y = y
+    let moved = (x - s.from_x).abs() + (y - s.from_y).abs() > 0.012
+    if phase == engine.orbit.MOVE {
+        if s.mode == AIM && moved { s.mode = PAN }
+        if s.mode == TURN { editor.look.turn(mut s.goal, dx, dy) }
+        // The world follows the pointer: a screen's height is as wide as the view there.
+        if s.mode == PAN {
+            let wide = s.goal.away * 2.0 * (s.goal.angle * 0.5).tan()
+            editor.look.slide(mut s.goal, -dx * wide, -dy * wide / (s.goal.pitch.sin() + 0.25))
+        }
+        if s.mode == GRAB && moved { drag(mut s, x, y) }
+        if s.mode == TURN || s.mode == PAN { s.camera = s.goal }
+        return
+    }
+    if phase == engine.orbit.DOWN {
+        s.from_x = x
+        s.from_y = y
+        if id == RIGHT_BUTTON && s.mode == CARRY {
+            drop_everything(mut s)
+            return
+        }
+        if s.ask == 0 && s.mode == REST && (id == RIGHT_BUTTON || id == MIDDLE_BUTTON) { s.mode = if id == RIGHT_BUTTON { TURN } else { PAN } }
+        if id != engine.hands.MOUSE || s.mode != REST { return }
+        let part = editor.panel.under(shape(s), x, y)
+        if part == editor.panel.NOTHING {
+            press(mut s, x, y)
+        } else if part >= editor.panel.CELL {
+            s.mode = CARRY
+            s.loose = 0
+            s.carried = if part == editor.panel.CELL { editor.document.MARK } else { part - editor.panel.CELL - 1 }
+        } else {
+            s.mode = PRESS
+            s.held = part
+        }
+        return
+    }
+    if phase != engine.orbit.UP { return }
+    let mode = s.mode
+    if mode == CARRY {
+        if id != engine.hands.MOUSE { return }
+        // Letting go on the shelf means it was a click: the model stays at the pointer until the next one.
+        if s.loose == 0 && editor.panel.under(shape(s), x, y) >= editor.panel.SHELF { s.loose = 1 } else { put_down(mut s) }
+        return
+    }
+    if (mode == TURN) != (id == RIGHT_BUTTON) || mode == REST { return }
+    s.mode = REST
+    if mode == PRESS {
+        let part = s.held
+        s.held = 0
+        if editor.panel.under(shape(s), x, y) == part { act(mut s, part) }
+    }
+    if mode == GRAB {
+        if moved { editor.document.change(mut s.doc, s.chosen, s.before) } else { click(mut s, x, y) }
+    }
+    if mode == AIM { click(mut s, x, y) }
+}
+
+pub fn keys(mut s: State, x: f32, y: f32) {
+    s.key_x = x
+    s.key_y = y
+}
+
+/// A key by its Windows number, which is the letter itself for letters.
+pub fn key(mut s: State, code: u32, control: bool) {
+    if s.ask == 1 { return }
+    if control {
+        match code {
+            90 => step_back(mut s, false),
+            89 => step_back(mut s, true),
+            83 => act(mut s, editor.panel.SAVE),
+            68 => copy(mut s),
+            _ => {},
+        }
+        return
+    }
+    match code {
+        46 | 8 => delete(mut s),
+        81 => adjust(mut s, -QUARTER, 1.0, 0.0),
+        69 => adjust(mut s, QUARTER, 1.0, 0.0),
+        187 | 107 => adjust(mut s, 0.0, 1.1, 0.0),
+        189 | 109 => adjust(mut s, 0.0, 1.0 / 1.1, 0.0),
+        33 => adjust(mut s, 0.0, 1.0, 0.25),
+        34 => adjust(mut s, 0.0, 1.0, -0.25),
+        70 => focus(mut s),
+        71 => act(mut s, editor.panel.GRID),
+        36 => act(mut s, editor.panel.VIEW),
+        _ => {},
+    }
+}
+
+/// Escape lets go, step by step. The editor never closes by it.
+pub fn back(mut s: State) -> bool {
+    if s.ask == 1 { s.ask = 0 } else if s.mode != REST { drop_everything(mut s) } else { s.chosen = NONE }
+    true
+}
+
+pub fn zoom(mut s: State, factor: f32) {
+    if s.ask == 1 { return }
+    if editor.panel.under(shape(s), s.x, s.y) >= editor.panel.SHELF || editor.panel.under(shape(s), s.x, s.y) == editor.panel.SHELF_ON || editor.panel.under(shape(s), s.x, s.y) == editor.panel.SHELF_BACK {
+        scroll(mut s, if factor > 1.0 { -0.15 } else { 0.15 })
+    } else { editor.look.zoom(mut s.goal, factor) }
+}
+
+/// The window should close. Returns whether it may, or asks first.
+pub fn close(mut s: State) -> bool {
+    if !editor.document.changed(s.doc) || s.closed == 1 { return true }
+    drop_everything(mut s)
+    s.ask = 1
+    false
+}
+
+/// Whether the host should write the file now.
+pub fn due(mut s: State) -> bool {
+    let now = s.due == 1
+    s.due = 0
+    now
+}
+
+/// How writing went: 0 well, 1 the file was changed by someone else, 2 it could not be written.
+pub fn written(mut s: State, result: u32) {
+    if result == 0 {
+        s.doc.saved = s.doc.done
+        if s.leave == 1 { s.closed = 1 }
+    }
+    s.leave = 0
+    tell(mut s, if result == 0 { SAVED } else if result == 1 { CLASH } else { FAILED })
+}
+
+fn short(x: f32) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, if x.abs() < 0.005 { 0.0 } else { x.to_f64() }, 2)
+    s
+}
+
+fn put(mut out: [engine.draw.Draw], mut n: u64, move d: engine.draw.Draw) {
+    if n >= out.len() { return }
+    out[n] = d
+    n += 1
+}
+
+/// A cube stretched to `wide` and turned like the thing it belongs to.
+fn bar(at: engine.space.V3, angle: f32, wide: engine.space.V3, tint: engine.space.V3) -> engine.draw.Draw {
+    let half = angle * 0.5
+    engine.draw.Draw { model: engine.space.compose(at, engine.space.v4(0.0, half.sin(), 0.0, half.cos()), wide), tint, mesh: engine.draw.CUBE, skinned: 0 }
+}
+
+/// A flag on a pole, with a finger that shows the heading.
+fn flag(at: engine.space.V3, angle: f32, k: f32, mut out: [engine.draw.Draw], mut n: u64) {
+    let red = v3(0.80, 0.17, 0.25)
+    let s = angle.sin()
+    let c = angle.cos()
+    put(mut out, mut n, move bar(v3(at.x, at.y + 1.1 * k, at.z), angle, v3(0.09 * k, 2.2 * k, 0.09 * k), v3(0.95, 0.92, 0.86)))
+    put(mut out, mut n, move bar(v3(at.x + s * 0.42 * k, at.y + 1.85 * k, at.z + c * 0.42 * k), angle, v3(0.07 * k, 0.62 * k, 0.80 * k), red))
+    put(mut out, mut n, move bar(v3(at.x + s * 0.92 * k, at.y + 1.85 * k, at.z + c * 0.92 * k), angle, v3(0.07 * k, 0.26 * k, 0.24 * k), red))
+}
+
+fn draw_item(s: State, i: editor.document.Item, mut out: [engine.draw.Draw], mut n: u64) {
+    if i.model == editor.document.MARK { flag(v3(i.x, i.y, i.z), i.angle, mark_size(s), mut out, mut n) } else {
+        put(mut out, mut n, move engine.draw.thing(engine.draw.MODELS + i.model, v3(i.x, i.y, i.z), i.angle, i.size))
+    }
+}
+
+/// Twelve edges around an item.
+fn frame_item(s: State, i: editor.document.Item, tint: engine.space.V3, mut out: [engine.draw.Draw], mut n: u64) {
+    let (box, size) = item_box(s, i)
+    let low = engine.space.scale(box.low, size)
+    let high = engine.space.scale(box.high, size)
+    let mid = engine.space.scale(engine.space.add(low, high), 0.5)
+    let wide = engine.space.sub(high, low)
+    let w = s.camera.away * 0.004
+    let sin = i.angle.sin()
+    let cos = i.angle.cos()
+    for e in 0..12u32 {
+        let one = e % 2 == 1
+        let two = e / 2 % 2 == 1
+        let (p, d) = if e < 4 { (v3(mid.x, if one { high.y } else { low.y }, if two { high.z } else { low.z }), v3(wide.x + w, w, w)) } else if e < 8 {
+            (v3(if one { high.x } else { low.x }, mid.y, if two { high.z } else { low.z }), v3(w, wide.y + w, w))
+        } else { (v3(if one { high.x } else { low.x }, if two { high.y } else { low.y }, mid.z), v3(w, w, wide.z + w)) }
+        put(mut out, mut n, move bar(v3(i.x + p.x * cos + p.z * sin, i.y + p.y, i.z + p.z * cos - p.x * sin), i.angle, d, tint))
+    }
+}
+
+/// A model on the shelf, seen a little from above. The one under the pointer turns around.
+fn stand_on_shelf(s: State, cell: u32, over: bool, mut out: [engine.draw.Draw], mut n: u64) {
+    let r = editor.panel.place(shape(s), cell)
+    if !editor.panel.shown(shape(s), cell) { return }
+    let angle = 0.6 + (if over { s.time * 1.6 } else { 0.0f32 })
+    let tilt = 0.42f32
+    let mark = cell == editor.panel.CELL
+    let box = if mark { editor.look.Box { low: v3(-0.4, 0.0, -0.4), high: v3(0.4, 2.2, 1.0) } } else { s.boxes[(cell - editor.panel.CELL - 1).to_u64()] }
+    let d = engine.space.sub(box.high, box.low)
+    // As large as fits whichever way it turns.
+    let round = (d.x * d.x + d.z * d.z).sqrt()
+    let high = d.y * tilt.cos() + round * tilt.sin()
+    let k = (if round * r.high > high * r.wide { r.wide / (round + 0.0001) } else { r.high / (high + 0.0001) }) * 0.86
+    let middle = engine.space.scale(engine.space.add(box.low, box.high), -0.5)
+    let stand = engine.space.compose(v3(r.x + r.wide * 0.5, 1.0 - r.y - r.high * 0.5, 0.0), engine.space.v4((tilt * 0.5).sin(), 0.0, 0.0, (tilt * 0.5).cos()), v3(k, k, k))
+    let place = engine.space.mul(engine.space.mul(stand, engine.space.place(v3(0.0, 0.0, 0.0), angle, 1.0)), engine.space.place(middle, 0.0, 1.0))
+    let from = n
+    if mark { flag(v3(0.0, 0.0, 0.0), 0.0, 1.0, mut out, mut n) } else { put(mut out, mut n, move engine.draw.thing(engine.draw.MODELS + cell - editor.panel.CELL - 1, v3(0.0, 0.0, 0.0), 0.0, 1.0)) }
+    for i in from..n { out[i].model = engine.space.mul(place, out[i].model) }
+}
+
+/// Where things snap to, as dots around `at`.
+fn dots(s: State, view: engine.draw.View, at: engine.space.V3, mut flat: [engine.ui.Quad], mut q: u64) {
+    let g = GRIDS[s.grid.to_u64()]
+    if g == 0.0 { return }
+    for a in 0..13 {
+        for b in 0..13 {
+            let x = a.to_f32() - 6.0
+            let z = b.to_f32() - 6.0
+            let show = 1.0 - (x * x + z * z).sqrt() / 6.5
+            if show <= 0.0 { continue }
+            if engine.draw.on_screen(view, s.aspect, v3(at.x + x * g, at.y, at.z + z * g)) is .Some((u, v)) {
+                engine.ui.circle(mut flat, mut q, u, v, 0.0035, engine.ui.faded(editor.panel.BONE, show))
+            }
+        }
+    }
+}
+
+fn model_label(s: State, model: u32) -> str {
+    if model == editor.document.MARK { say(s, "Mark: a place without a model", "İşaret: modeli olmayan bir yer") } else { editor.document.short(editor.document.text(s.doc.files[model.to_u64()])) }
+}
+
+fn signs(s: State, font: [engine.font.Glyph], over: u32, mut out: [engine.ui.Quad], mut n: u64) {
+    let p = shape(s)
+    let changed = editor.document.changed(s.doc)
+    editor.panel.shelf(mut out, mut n, p, over, if s.mode == CARRY { if s.carried == editor.document.MARK { editor.panel.CELL } else { editor.panel.CELL + s.carried + 1 } } else { 0u32 })
+    editor.panel.arrows(mut out, mut n, p, over)
+    let g = GRIDS[s.grid.to_u64()]
+    let grid = if g == 0.0 { say(s, "Grid: off", "Izgara: yok") } else { "${say(s, "Grid", "Izgara")}: ${short(g)} m" }
+    let texts = [
+        (editor.panel.SAVE, if changed { say(s, "Save", "Kaydet") } else { say(s, "Saved", "Kayıtlı") }, changed),
+        (editor.panel.UNDO, say(s, "Undo", "Geri al"), editor.document.can_undo(s.doc)),
+        (editor.panel.REDO, say(s, "Redo", "Yinele"), editor.document.can_redo(s.doc)),
+        (editor.panel.GRID, grid, true),
+        (editor.panel.VIEW, say(s, "Game view", "Oyun açısı"), true),
+    ]
+    for (part, text, live) in texts { editor.panel.button(mut out, mut n, font, p, part, text, s.held == part, over == part, live) }
+    if p.card == 1 {
+        let i = s.doc.items[s.chosen.to_u64()]
+        let degrees = (i.angle * 57.29578).round()
+        let labels = [say(s, "Turn", "Yön"), say(s, "Size", "Boyut"), say(s, "Height", "Yükseklik")]
+        let values = ["${short(degrees)}°", if i.model == editor.document.MARK { "-" } else { short(i.size) }, short(i.y)]
+        editor.panel.card(mut out, mut n, font, p, editor.document.text(i.name), "x ${short(i.x)}   y ${short(i.y)}   z ${short(i.z)}", labels, values)
+        for part in editor.panel.TURN_LESS..editor.panel.COPY { editor.panel.sign(mut out, mut n, p, part, part % 2 == 1, over == part) }
+        editor.panel.button(mut out, mut n, font, p, editor.panel.COPY, say(s, "Copy", "Çoğalt"), s.held == editor.panel.COPY, over == editor.panel.COPY, true)
+        editor.panel.button(mut out, mut n, font, p, editor.panel.DELETE, say(s, "Delete", "Sil"), s.held == editor.panel.DELETE, over == editor.panel.DELETE, true)
+    }
+    let above = editor.panel.place(p, editor.panel.SHELF).y - 0.045
+    if s.news_left > 0.0 {
+        let text = match s.news {
+            SAVED => say(s, "Saved to level.blood", "level.blood dosyasına kaydedildi"),
+            CLASH => say(s, "The file was changed elsewhere. Open it again", "Dosya başka yerde değişmiş. Yeniden aç"),
+            FULL => say(s, "A level holds up to 1,000 things", "Bir sahneye en çok 1000 nesne sığar"),
+            _ => say(s, "The file could not be written", "Dosya yazılamadı"),
+        }
+        editor.panel.note(mut out, mut n, font, p, text, s.aspect * 0.5, 0.16, if s.news_left < 0.4 { s.news_left / 0.4 } else { 1.0 })
+    }
+    if over >= editor.panel.CELL && s.mode == REST {
+        let r = editor.panel.place(p, over)
+        editor.panel.note(mut out, mut n, font, p, model_label(s, if over == editor.panel.CELL { editor.document.MARK } else { over - editor.panel.CELL - 1 }), r.x + r.wide * 0.5, above, 1.0)
+    } else if s.mode == CARRY && s.loose == 1 {
+        editor.panel.note(mut out, mut n, font, p, say(s, "Click where it should stand, right click to let it go", "Duracağı yere tıkla, vazgeçmek için sağ tıkla"), s.aspect * 0.5, above, 1.0)
+    } else if s.hint > 0.0 && s.mode != CARRY {
+        editor.panel.note(mut out, mut n, font, p, say(s, "Drag a model up from the shelf, or click a thing to change it", "Raftan bir model sürükle ya da değiştirmek için bir nesneye tıkla"), s.aspect * 0.5, above, s.hint)
+    }
+    if s.ask == 1 {
+        editor.panel.sheet(mut out, mut n, font, p, say(s, "Save the changes?", "Değişiklikler kaydedilsin mi?"))
+        editor.panel.button(mut out, mut n, font, p, editor.panel.KEEP, say(s, "Save", "Kaydet"), false, over == editor.panel.KEEP, true)
+        editor.panel.button(mut out, mut n, font, p, editor.panel.DISCARD, say(s, "Discard", "Kaydetme"), false, over == editor.panel.DISCARD, true)
+        editor.panel.button(mut out, mut n, font, p, editor.panel.STAY, say(s, "Go on", "Vazgeç"), false, over == editor.panel.STAY, true)
+    }
+}
+
+pub fn frame(
+    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
+) -> u32 {
+    s.aspect = aspect
+    s.time = (s.time + dt) % 1000.0
+    s.news_left = if s.news_left > dt { s.news_left - dt } else { 0.0 }
+    if s.chosen != NONE && s.hint > 0.0 { s.hint = s.hint - dt * 2.0 }
+    scroll(mut s, 0.0)
+    let pace = s.goal.away * 0.9 * dt
+    editor.look.slide(mut s.goal, s.key_x * pace, s.key_y * pace)
+    let part = dt * 14.0
+    s.camera = editor.look.between(s.camera, s.goal, if part < 1.0 { part } else { 1.0 })
+
+    let reach = s.camera.away * 0.9
+    let reach = if reach < 12.0 { 12.0 } else if reach > 60.0 { 60.0 } else { reach }
+    view = engine.draw.view_through(editor.look.lens(s.camera), editor.look.eye(s.camera), s.camera.at, aspect, s.light, s.camera.at, reach)
+    let over = if s.mode == REST || s.mode == PRESS { editor.panel.under(shape(s), s.x, s.y) } else { 0u32 }
+
+    let n = 0u64
+    let q = 0u64
+    for i in 0..s.doc.count.to_u64() { draw_item(s, s.doc.items[i], mut out, mut n) }
+    if s.chosen != NONE {
+        let i = s.doc.items[s.chosen.to_u64()]
+        if s.mode != CARRY { frame_item(s, i, v3(0.95, 0.20, 0.30), mut out, mut n) }
+        if s.mode == GRAB { dots(s, view, v3(i.x, i.y, i.z), mut flat, mut q) }
+    }
+    // What a click would choose.
+    if over == editor.panel.NOTHING && s.mode == REST {
+        if pick(s, s.x, s.y, 0.0) is .Some((i, _)) { if i != s.chosen { frame_item(s, s.doc.items[i.to_u64()], v3(1.0, 0.97, 0.90), mut out, mut n) } }
+    }
+    if ghost(s) is .Some(g) {
+        draw_item(s, g, mut out, mut n)
+        frame_item(s, g, v3(0.95, 0.20, 0.30), mut out, mut n)
+        dots(s, view, v3(g.x, g.y, g.z), mut flat, mut q)
+    }
+    signs(s, font, over, mut flat, mut q)
+    let from = n
+    if s.ask == 0 { for i in 0..s.doc.models + 1 { stand_on_shelf(s, editor.panel.CELL + i, over == editor.panel.CELL + i, mut out, mut n) } }
+    view.quads = q.to_u32()
+    view.fronts = (n - from).to_u32()
+    n.to_u32()
+}
+
+pub fn font_name() -> str { "baloo2-bold.ttf" }
+/// The host asks `exports.blood` instead, because the models depend on the level.
+pub fn model_name(_: u32) -> str { "" }
+pub fn sound_name(_: u32) -> str { "" }
+/// The level is saved by its own way, not as a game.
+pub fn save(_: State, mut _: [u8]) -> u32 { 0 }
+pub fn load(mut _: State, _: [u8]) {}
+pub fn save_due(mut _: State) -> bool { false }
+pub fn volume(_: State) -> f32 { 0.0 }
+pub fn loops(_: u32) -> bool { false }
+pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
+pub fn cues(mut _: State, mut _: [engine.sound.Cue]) -> u32 { 0 }
+
+const LEVEL: str = "namespace a.level;\npub const MODELS: u32 = 1\nconst FILES: [str; 1] = [\n    \"level_box.glb\",\n]\npub const THINGS: [engine.level.Thing; 2] = [\n    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0 }, // box\n    engine.level.Thing { model: 0, x: 0.0, y: -1.0, z: 0.0, angle: 0.0, size: 9.0 }, // floor\n]\n"
+
+priv fn at_desk() -> State {
+    let c = editor.look.start()
+    let box = editor.look.Box { low: v3(-0.5, 0.0, -0.5), high: v3(0.5, 0.1, 0.5) }
+    let s = State {
+        doc: editor.document.start(), boxes: [box; 250], camera: c, goal: c, game: c, light: v3(0.0, 1.0, 0.0),
+        chosen: NONE, mode: REST, held: 0, x: 0.0, y: 0.0, from_x: 0.0, from_y: 0.0, offset: v3(0.0, 0.0, 0.0),
+        before: editor.document.Item { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0, name: editor.document.named("") },
+        carried: NONE, loose: 0, scroll: 0.0, grid: 0, key_x: 0.0, key_y: 0.0, time: 0.0, turkish: 0, aspect: 1.6,
+        news: 0, news_left: 0.0, ask: 0, due: 0, leave: 0, closed: 0, hint: 1.0,
+    }
+    assert level(mut s, LEVEL) == 0
+    s
+}
+
+/// Where a place of the world is on the screen.
+priv fn seen(s: State, p: engine.space.V3) -> (f32, f32) {
+    let view = engine.draw.view_through(editor.look.lens(s.camera), editor.look.eye(s.camera), s.camera.at, s.aspect, s.light, s.camera.at, 10.0)
+    engine.draw.on_screen(view, s.aspect, p) ?? (-1.0, -1.0)
+}
+
+priv fn mouse(mut s: State, phase: u32, at: (f32, f32)) {
+    let (x, y) = at
+    pointer(mut s, engine.hands.MOUSE, 1, x, y)
+    if phase != 1 { pointer(mut s, engine.hands.MOUSE, phase, x, y) }
+}
+
+test "a click chooses, a second one reaches behind, and a drag moves what is chosen" {
+    let s = at_desk()
+    let box = seen(s, v3(0.0, 0.1, 0.0))
+    mouse(mut s, 0, box)
+    mouse(mut s, 2, box)
+    assert s.chosen == 0
+    mouse(mut s, 0, box)
+    mouse(mut s, 2, box)
+    assert s.chosen == 1
+    // Dragging the box while the floor is chosen would move the floor, so choose the box again.
+    s.chosen = 0
+    let to = seen(s, v3(2.2, 0.1, -1.1))
+    mouse(mut s, 0, box)
+    mouse(mut s, 1, to)
+    assert s.mode == GRAB && s.doc.items[0].x == 2.0 && s.doc.items[0].z == -1.0
+    mouse(mut s, 2, to)
+    assert s.mode == REST && editor.document.changed(s.doc)
+    key(mut s, 90, true)
+    assert s.doc.items[0].x == 0.0 && !editor.document.changed(s.doc)
+    // Escape in the middle of a drag puts it back.
+    s.chosen = 0
+    mouse(mut s, 0, box)
+    mouse(mut s, 1, to)
+    assert back(mut s) && s.doc.items[0].x == 0.0 && !editor.document.changed(s.doc)
+}
+
+test "a drag beside what is chosen moves the view, not the level" {
+    let s = at_desk()
+    let a = seen(s, v3(-3.0, 0.0, 3.0))
+    let (x, y) = a
+    mouse(mut s, 0, a)
+    mouse(mut s, 1, (x + 0.1, y))
+    mouse(mut s, 2, (x + 0.1, y))
+    assert s.chosen == NONE && !editor.document.changed(s.doc)
+    assert s.goal.at.x != 0.0
+}
+
+test "a model comes from the shelf by a drag or by two clicks, on top of what is there" {
+    for clicks in [false, true] {
+        let s = at_desk()
+        let r = editor.panel.place(shape(s), editor.panel.CELL + 1)
+        let cell = (r.x + 0.05, r.y + 0.05)
+        mouse(mut s, 0, cell)
+        if clicks { mouse(mut s, 2, cell) }
+        assert s.mode == CARRY
+        let to = seen(s, v3(3.0, -0.1, 2.0))
+        mouse(mut s, 1, to)
+        if clicks { mouse(mut s, 0, to) }
+        mouse(mut s, 2, to)
+        assert s.mode == REST && s.doc.count == 3 && s.chosen == 2
+        let i = s.doc.items[2]
+        assert i.x == 3.0 && i.z == 2.0 && (i.y + 0.1).abs() < 0.011
+        assert editor.document.text(i.name) == "box_1"
+    }
+}
+
+test "letting a carried model go over the shelf, or with the right button, adds nothing" {
+    let s = at_desk()
+    let r = editor.panel.place(shape(s), editor.panel.CELL)
+    let cell = (r.x + 0.05, r.y + 0.05)
+    mouse(mut s, 0, cell)
+    mouse(mut s, 2, cell)
+    pointer(mut s, RIGHT_BUTTON, 0, 0.8, 0.4)
+    pointer(mut s, RIGHT_BUTTON, 2, 0.8, 0.4)
+    assert s.mode == REST && s.doc.count == 2
+    mouse(mut s, 0, cell)
+    mouse(mut s, 2, cell)
+    mouse(mut s, 0, cell)
+    mouse(mut s, 2, cell)
+    assert s.mode == REST && s.doc.count == 2
+}
+
+test "closing asks only when something would be lost" {
+    let s = at_desk()
+    assert close(mut s)
+    s.chosen = 0
+    key(mut s, 69, false)
+    assert !close(mut s) && s.ask == 1
+    act(mut s, editor.panel.KEEP)
+    assert due(mut s) && !due(mut s) && s.closed == 0
+    // Somebody else changed the file: stay open and say so.
+    written(mut s, 1)
+    assert s.closed == 0 && s.news == CLASH && !close(mut s)
+    act(mut s, editor.panel.KEEP)
+    written(mut s, 0)
+    assert s.closed == 1 && !editor.document.changed(s.doc)
+}

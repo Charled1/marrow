@@ -4,6 +4,7 @@
 // walks for `frames` sixtieths of a second, with `menu` opens it, saves the picture
 // and `out.wav` beside it, then exits.
 // `host.exe --play steps.txt` plays the game by itself. Each line of the file is one step:
+//   move 0.5 0.5 | drop 0.5 0.9 | key 90 1 (number, Ctrl) |
 //   size 540 960 | tap 0.5 0.9 (parts of the window) | hold 0.5 0.9 | wait 60 (frames) | back | shot out.bmp
 #include <windows.h>
 #include <windowsx.h>
@@ -15,15 +16,19 @@
 #include <mmsystem.h>
 #include "save.h"
 #include "sound.h"
+#ifdef MARROW_EDITOR
+#include "edit.h"
+#endif
 
 static State *scene;
 static int width = 900, height = 600, running = 1, posing, pressed;
 static char error[512];
 
 // A finger number of its own tells the core that this is the mouse.
-static void pointer(uint32_t phase, LPARAM l) {
-    if (height > 0) engine_pointer(scene, 1000 /* MOUSE in core/hands.blood */, phase, (float)GET_X_LPARAM(l) / (float)height, (float)GET_Y_LPARAM(l) / (float)height);
+static void button(uint32_t id, uint32_t phase, LPARAM l) {
+    if (height > 0) engine_pointer(scene, id, phase, (float)GET_X_LPARAM(l) / (float)height, (float)GET_Y_LPARAM(l) / (float)height);
 }
+static void pointer(uint32_t phase, LPARAM l) { button(1000 /* MOUSE in core/hands.blood */, phase, l); }
 
 static int held(int a, int b) { return (GetKeyState(a) | GetKeyState(b)) & 0x8000 ? 1 : 0; }
 static void keys(void) {
@@ -37,21 +42,40 @@ static uint32_t language(void) {
     return (uint32_t)(unsigned char)name[0] << 8 | (unsigned char)name[1];
 }
 
+// The mouse stays ours, even outside the window, until its last button is up.
+static void hold(HWND window, int which) { if (!pressed) SetCapture(window); pressed |= which; }
+static void let_go(int which) { pressed &= ~which; if (!pressed) ReleaseCapture(); }
+
 static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
-    case WM_LBUTTONDOWN: SetCapture(window); pressed = 1; pointer(0, l); return 0;
+    case WM_LBUTTONDOWN: hold(window, 1); pointer(0, l); return 0;
     case WM_MOUSEMOVE: pointer(1, l); return 0;
-    case WM_LBUTTONUP: pointer(2, l); pressed = 0; ReleaseCapture(); return 0;
+    case WM_LBUTTONUP: pointer(2, l); let_go(1); return 0;
+#ifdef MARROW_EDITOR
+    case WM_RBUTTONDOWN: hold(window, 2); button(1001, 0, l); return 0;
+    case WM_RBUTTONUP: button(1001, 2, l); let_go(2); return 0;
+    case WM_MBUTTONDOWN: hold(window, 4); button(1002, 0, l); return 0;
+    case WM_MBUTTONUP: button(1002, 2, l); let_go(4); return 0;
+#endif
     // Also comes after every click, which is no reason to let go of the keys or to pause.
     case WM_CAPTURECHANGED: if (pressed) engine_release(scene); pressed = 0; return 0;
     case WM_MOUSEWHEEL: engine_zoom(scene, powf(1.12f, (float)GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA)); return 0;
     case WM_KEYDOWN:
         if (w == VK_ESCAPE && !(l & 1 << 30)) engine_back(scene);
+#ifdef MARROW_EDITOR
+        engine_editor_key(scene, (uint32_t)w, held(VK_CONTROL, VK_CONTROL));
+        if (held(VK_CONTROL, VK_CONTROL)) { engine_keys(scene, 0, 0); return 0; }
+#endif
         /* fall through */
     case WM_KEYUP: keys(); return 0;
     case WM_KILLFOCUS: if (!posing) engine_release(scene); return 0;
     case WM_SIZE: width = LOWORD(l); height = HIWORD(l); return 0;
-    case WM_CLOSE: running = 0; return 0;
+    case WM_CLOSE:
+#ifdef MARROW_EDITOR
+        if (!engine_editor_close(scene)) return 0;
+#endif
+        running = 0;
+        return 0;
     case WM_ENDSESSION: if (w && !posing) save_now(scene, error, sizeof error); return 0;
     }
     return DefWindowProcA(window, message, w, l);
@@ -132,6 +156,7 @@ static int save_wav(const char *path, const float *samples, int count) {
     return ok;
 }
 
+#ifndef MARROW_EDITOR
 // Saves live in %LOCALAPPDATA%\\Marrow\\<game>. Wide names, because a user's name may hold any letter.
 static void open_save(void) {
     wchar_t path[MAX_PATH + 100];
@@ -152,6 +177,7 @@ static void open_save(void) {
     if (!loaded) engine_open(scene, 0, language());
     error[0] = 0;
 }
+#endif
 
 // Does the steps that are due and returns whether to go on. `wait` counts the frames until the next one.
 static int follow(FILE *steps, int *wait, HWND window) {
@@ -172,6 +198,16 @@ static int follow(FILE *steps, int *wait, HWND window) {
             pointer(2, at);
         } else if (sscanf(line, "hold %f %f", &x, &y) == 2) {
             pointer(0, MAKELPARAM((int)(x * (float)width), (int)(y * (float)height)));
+        } else if (sscanf(line, "move %f %f", &x, &y) == 2) {
+            pointer(1, MAKELPARAM((int)(x * (float)width), (int)(y * (float)height)));
+        } else if (sscanf(line, "drop %f %f", &x, &y) == 2) {
+            pointer(2, MAKELPARAM((int)(x * (float)width), (int)(y * (float)height)));
+#ifdef MARROW_EDITOR
+        } else if (sscanf(line, "key %d %d", &a, &b) == 2) {
+            engine_editor_key(scene, (uint32_t)a, (uint32_t)b);
+        } else if (!strncmp(line, "close", 5)) {
+            running = !engine_editor_close(scene);
+#endif
         } else if (sscanf(line, "wait %d", &a) == 1) {
             *wait = a;
             return 1;
@@ -187,12 +223,23 @@ static int follow(FILE *steps, int *wait, HWND window) {
 
 int main(int argc, char **argv) {
     const char *shot = argc >= 3 && !strcmp(argv[1], "--shot") ? argv[2] : NULL;
+#ifdef MARROW_EDITOR
+    // editor.exe <level to read> <level to write> [steps]
+    if (argc < 3) { fprintf(stderr, "use scripts/edit.sh\n"); return 1; }
+    FILE *steps = argc == 4 ? fopen(argv[3], "r") : NULL;
+    const char *title = "Marrow - scene editor";
+    shot = NULL;
+    width = 1440;
+    height = 860;
+#else
     FILE *steps = argc == 3 && !strcmp(argv[1], "--play") ? fopen(argv[2], "r") : NULL;
+    const char *title = "Marrow";
+#endif
     int wait = 1;
     WNDCLASSA kind = {.style = CS_OWNDC, .lpfnWndProc = on_message, .hInstance = GetModuleHandleA(NULL),
                       .hCursor = LoadCursor(NULL, IDC_ARROW), .lpszClassName = "Marrow"};
     RegisterClassA(&kind);
-    HWND window = CreateWindowA("Marrow", "Marrow", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    HWND window = CreateWindowA("Marrow", title, WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                                 width, height, NULL, NULL, kind.hInstance, NULL);
     HDC device = GetDC(window);
     PIXELFORMATDESCRIPTOR format = {.nSize = sizeof format, .nVersion = 1, .iPixelType = PFD_TYPE_RGBA, .cColorBits = 32, .cDepthBits = 24,
@@ -207,7 +254,11 @@ int main(int argc, char **argv) {
     scene = malloc((size_t)engine_state_size());
     if (!scene) return 1;
     engine_open(scene, 0, language());
+#ifdef MARROW_EDITOR
+    if (!edit_open(scene, argv[1], argv[2], error, sizeof error)) { fprintf(stderr, "%s\n", error); return 1; }
+#else
     if (!posing) open_save();
+#endif
     if (shot && argc >= 9) {
         engine_pointer(scene, 0, 0, 5, 0);
         engine_pointer(scene, 0, 1, 5 + (float)atof(argv[3]), (float)atof(argv[4]));
@@ -217,7 +268,7 @@ int main(int argc, char **argv) {
     }
     if (shot && argc == 10) engine_back(scene);
     int frames = shot && argc >= 9 ? atoi(argv[8]) : 60, result = 0, silent = 0;
-    if (render_trapped("start", error, sizeof error) || !render_open(read_asset, NULL, error, sizeof error)) running = 0, result = 1;
+    if (render_trapped("start", error, sizeof error) || !render_open(read_asset, scene, error, sizeof error)) running = 0, result = 1;
     if (running && !sound_open(read_asset, NULL, 48000, error, sizeof error)) running = 0, result = 1;
     HANDLE ready = CreateEventA(NULL, FALSE, FALSE, NULL), player = NULL;
     WAVEFORMATEX wave = {3 /* WAVE_FORMAT_IEEE_FLOAT */, 2, 48000, 48000 * 8, 8, 32, 0};
@@ -246,6 +297,11 @@ int main(int argc, char **argv) {
             if (posing) { result = 1; break; } // a player goes on without sound, as on a phone
         }
         if (!posing && !save_frame(scene, error, sizeof error)) { fprintf(stderr, "%s\n", error); error[0] = 0; }
+#ifdef MARROW_EDITOR
+        edit_frame(scene);
+        if (engine_editor_closed(scene)) running = 0;
+        if (render_trapped("the editor", error, sizeof error)) { result = 1; break; }
+#endif
         if (steps && !follow(steps, &wait, window)) running = 0, result = error[0] != 0;
         if (heard) sound_fill(heard + (frame - 1) * 1600, 800);
         if (shot && frame == frames) {

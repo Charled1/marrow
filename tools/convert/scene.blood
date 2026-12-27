@@ -269,21 +269,13 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     out
 }
 
-fn short(mut s: str, x: f32) {
-    let part = ""
-    if x.abs() >= 0.00005 { std.text.push_f64_trimmed(mut part, x.to_f64(), 4) } else { part.push("0") }
-    // Blood wants to see that a number is not whole.
-    if !std.text.contains(part, ".") { part.push(".0") }
-    s.push(part)
-}
-
 fn point(mut s: str, name: str, p: engine.space.V3) {
     s.push("pub const $name: engine.space.V3 = engine.space.V3 { x: ")
-    short(mut s, p.x)
+    engine.level.number(mut s, p.x)
     s.push(", y: ")
-    short(mut s, p.y)
+    engine.level.number(mut s, p.y)
     s.push(", z: ")
-    short(mut s, p.z)
+    engine.level.number(mut s, p.z)
     s.push(" }\n")
 }
 
@@ -294,17 +286,7 @@ pub fn source(level: Level, game: str, from: str) -> str {
     s.push("]\npub const THINGS: [engine.level.Thing; ${level.things.len()}] = [\n")
     for p in level.things {
         let t = p.thing
-        s.push("    engine.level.Thing { model: ${t.model}, x: ")
-        short(mut s, t.x)
-        s.push(", y: ")
-        short(mut s, t.y)
-        s.push(", z: ")
-        short(mut s, t.z)
-        s.push(", angle: ")
-        short(mut s, t.angle)
-        s.push(", size: ")
-        short(mut s, t.size)
-        s.push(" }, // ${p.name}\n")
+        engine.level.write_thing(mut s, t, p.name)
     }
     s.push("]\n")
     if level.camera is .Some(c) {
@@ -312,7 +294,7 @@ pub fn source(level: Level, game: str, from: str) -> str {
         point(mut s, "EYE", c.eye)
         point(mut s, "AHEAD", c.ahead)
         s.push("pub const ANGLE: f32 = ")
-        short(mut s, c.angle)
+        engine.level.number(mut s, c.angle)
         s.push("\n")
     }
     if level.sun is .Some(d) {
@@ -322,15 +304,7 @@ pub fn source(level: Level, game: str, from: str) -> str {
     if level.marks.len() > 0 {
         s.push("\n/// The empty objects of the scene, such as starting places and paths.\npub const MARKS: [engine.level.Mark; ${level.marks.len()}] = [\n")
         for m in level.marks {
-            s.push("    engine.level.Mark { x: ")
-            short(mut s, m.mark.x)
-            s.push(", y: ")
-            short(mut s, m.mark.y)
-            s.push(", z: ")
-            short(mut s, m.mark.z)
-            s.push(", angle: ")
-            short(mut s, m.mark.angle)
-            s.push(" }, // ${m.name}\n")
+            engine.level.write_mark(mut s, m.mark, m.name)
         }
         s.push("]\n")
     }

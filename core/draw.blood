@@ -18,9 +18,10 @@ pub struct Size { width: u32, height: u32 }
 pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32 }
 
 /// The camera, the light's view for the shadow map, the direction towards the light, how many quads of
-/// the interface the scene wrote, and the distance at which haze hides everything.
+/// the interface the scene wrote, and the distance at which haze hides everything. The last `fronts` things
+/// are drawn over the interface through `front`, for models in a menu.
 @repr(C)
-pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3, quads: u32, haze: f32 }
+pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3, quads: u32, haze: f32, front: engine.space.Mat4, fronts: u32 }
 
 /// Width of the shadow map in texels. The renderer asks for it.
 pub const SHADE_SIZE: u32 = 2048
@@ -101,12 +102,21 @@ pub fn view_through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspe
     View {
         clip: engine.space.mul(lens, engine.space.look_at(eye, target)),
         shade: engine.space.sun_view(around, light, reach, SHADE_SIZE.to_f32()),
-        eye, light, quads: 0, haze: l.haze,
+        eye, light, quads: 0, haze: l.haze, front: front(aspect), fronts: 0,
+    }
+}
+
+/// Sees things that stand on the screen itself: x to the right and y up from the bottom left, in screen
+/// heights, and z towards the player, up to half a height either way.
+fn front(aspect: f32) -> engine.space.Mat4 {
+    engine.space.Mat4 {
+        a: engine.space.v4(2.0 / aspect, 0.0, 0.0, 0.0), b: engine.space.v4(0.0, 2.0, 0.0, 0.0),
+        c: engine.space.v4(0.0, 0.0, -2.0, 0.0), d: engine.space.v4(-1.0, -1.0, 0.0, 1.0),
     }
 }
 
 /// The way from the eye through a point of the screen. `x` and `y` are in screen heights from the top left.
-fn through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspect: f32, x: f32, y: f32) -> engine.space.V3 {
+pub fn through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspect: f32, x: f32, y: f32) -> engine.space.V3 {
     let ahead = engine.space.unit(engine.space.sub(target, eye))
     let right = engine.space.rightwards(engine.space.scale(ahead, -1.0))
     let up = engine.space.cross(right, ahead)

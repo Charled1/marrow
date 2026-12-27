@@ -38,7 +38,7 @@ Only bring over work the owner has the right to use. Many asset store licences a
 
 | There | Here |
 |---|---|
-| Scene, level | `level.blood`, made by `import_scene`: a list of models and places |
+| Scene, level | `level.blood`, made by `import_scene`: a list of models and places. `scripts/edit.sh <game>` opens it in the scene editor |
 | Empty object used as a marker | `MARKS` in `level.blood`: spawn points, paths |
 | Raycast from the mouse to the ground | `engine.draw.ground`; `engine.draw.on_screen` goes the other way |
 | `Instantiate`, `Destroy` | A fixed list in `State` with a flag for each place in it |

@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: MPL-2.0
+/// A `level.blood` while it is being changed. Only its lists of files, things and marks are read and written
+/// again; every other line stays as it is. A line the editor does not understand is refused, never dropped.
+namespace editor.document;
+
+pub const MOST: u64 = 1000
+pub const FILES: u64 = 250
+const STEPS: u64 = 128
+const LETTERS: u64 = 64
+/// The model number of a mark.
+pub const MARK: u32 = 0xFFFFFFFF
+
+/// What `read` answers instead of the number of a bad line.
+pub const GOOD: u32 = 0
+pub const NO_LISTS: u32 = 1000001
+pub const TOO_MANY: u32 = 1000002
+
+@repr(C) @derive(Copy)
+pub struct Name { letters: [u8; 64], size: u32 }
+
+/// A thing, or a mark when `model` is `MARK`.
+@repr(C) @derive(Copy)
+pub struct Item { model: u32, x: f32, y: f32, z: f32, angle: f32, size: f32, name: Name }
+
+const CHANGE: u32 = 0
+const ADD: u32 = 1
+const REMOVE: u32 = 2
+
+@repr(C) @derive(Copy)
+struct Step { kind: u32, at: u32, before: Item, after: Item }
+
+/// `own` files are in the level already; those after them only lie in the game's folder. `done` counts the
+/// steps up to now, `newest` those that can still be repeated and `saved` those in the file.
+@repr(C)
+pub struct Document {
+    items: [Item; 1000], count: u32, files: [Name; 250], models: u32, own: u32,
+    steps: [Step; 128], done: u32, newest: u32, oldest: u32, saved: u32,
+}
+
+pub fn named(text: str) -> Name {
+    let n = Name { letters: [0u8; 64], size: 0 }
+    let end = text.floor_char_boundary(if text.len() < LETTERS { text.len() } else { LETTERS })
+    for i in 0..end { n.letters[i] = text.byte(i) }
+    n.size = end.to_u32()
+    n
+}
+
+pub fn text(n: Name) -> str {
+    std.text.from_utf8_slice(n.letters[0..n.size.to_u64()]) catch { std.Malformed { .. } => "?" }
+}
+
+pub fn start() -> Document {
+    let none = Item { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0, name: named("") }
+    Document {
+        items: [none; 1000], count: 0, files: [named(""); 250], models: 0, own: 0,
+        steps: [Step { kind: CHANGE, at: 0, before: none, after: none }; 128], done: 0, newest: 0, oldest: 0, saved: 0,
+    }
+}
+
+pub fn changed(d: Document) -> bool { d.done != d.saved }
+pub fn can_undo(d: Document) -> bool { d.done > d.oldest }
+pub fn can_redo(d: Document) -> bool { d.done < d.newest }
+
+/// Adds a model file that lies in the game's folder. Known ones are skipped.
+pub fn add_file(mut d: Document, name: str) -> bool {
+    if name.len() == 0 || name.len() > LETTERS || d.models.to_u64() >= FILES { return false }
+    for i in 0..d.models.to_u64() { if text(d.files[i]) == name { return false } }
+    d.files[d.models.to_u64()] = named(name)
+    d.models += 1
+    true
+}
+
+/// The number after `key` in a line. It must be a plain number, so that writing it again loses nothing.
+fn value(line: str, key: str) -> Option<f64> {
+    let at = line.find(key) catch { std.NotFound { .. } => return .None }
+    let from = at + key.len()
+    let to = from
+    while to < line.len() && line.byte(to) != 44 && line.byte(to) != 32 { to += 1 }
+    if to == from || to >= line.len() { return .None }
+    if line.byte(to) == 32 && !line[to..line.len()].starts_with(" }") { return .None }
+    let x = std.num.parse_f64(line[from..to]) catch { std.Malformed { .. } => return .None }
+    if x.abs() < 1000000.0 { .Some(x) } else { .None }
+}
+
+/// What follows the item on its line, after `//`. Nothing when something else is there.
+fn note(line: str) -> Option<str> {
+    let end = line.find("}") catch { std.NotFound { .. } => return .None }
+    let rest = line[end + 1..line.len()].trim()
+    if rest == "" || rest == "," { return .Some("") }
+    if rest.starts_with(", //") { return .Some(rest[4..rest.len()].trim().clone()) }
+    .None
+}
+
+fn item(line: str, models: u32) -> Option<Item> {
+    let thing = line.starts_with("engine.level.Thing { ")
+    if !thing && !line.starts_with("engine.level.Mark { ") { return .None }
+    let .Some(x) = value(line, " x: ") else { return .None }
+    let .Some(y) = value(line, " y: ") else { return .None }
+    let .Some(z) = value(line, " z: ") else { return .None }
+    let .Some(angle) = value(line, " angle: ") else { return .None }
+    let .Some(name) = note(line) else { return .None }
+    if name.len() > LETTERS { return .None }
+    let i = Item { model: MARK, x: x.to_f32(), y: y.to_f32(), z: z.to_f32(), angle: angle.to_f32(), size: 1.0, name: named(name) }
+    if thing {
+        let .Some(model) = value(line, " model: ") else { return .None }
+        let .Some(size) = value(line, " size: ") else { return .None }
+        if model < 0.0 || model >= models.to_f64() || model.floor() != model || size <= 0.0 { return .None }
+        i.model = model.to_u32()
+        i.size = size.to_f32()
+    }
+    .Some(i)
+}
+
+const OUTSIDE: u32 = 0
+const IN_FILES: u32 = 1
+const IN_THINGS: u32 = 2
+const IN_MARKS: u32 = 3
+
+/// Which list a line begins.
+fn begins(line: str) -> u32 {
+    let l = if line.starts_with("pub ") { line[4..line.len()] } else { line }
+    if l.starts_with("const FILES: ") { IN_FILES } else if l.starts_with("const THINGS: ") { IN_THINGS } else if l.starts_with("const MARKS: ") { IN_MARKS } else { OUTSIDE }
+}
+
+/// Fills a fresh document. Returns `GOOD`, the number of the first line it cannot keep, or another reason.
+pub fn read(mut d: Document, source: str) -> u32 {
+    let place = OUTSIDE
+    let number = 0u32
+    let files = false
+    let things = false
+    for line in source.lines() {
+        number += 1
+        if place == OUTSIDE {
+            place = begins(line)
+            if place == IN_FILES { files = true }
+            if place == IN_THINGS { things = true }
+            if place == OUTSIDE || line.ends_with("= []") { place = OUTSIDE } else if !line.ends_with("= [") { return number }
+            continue
+        }
+        if line == "]" {
+            place = OUTSIDE
+            continue
+        }
+        let l = line.trim()
+        if place == IN_FILES {
+            if !l.starts_with("\"") || !l.ends_with("\",") || l.len() < 4 || !add_file(mut d, l[1..l.len() - 2]) { return number }
+            d.own = d.models
+            continue
+        }
+        let .Some(i) = item(l, d.own) else { return number }
+        if (i.model == MARK) != (place == IN_MARKS) { return number }
+        if d.count.to_u64() >= MOST { return TOO_MANY }
+        d.items[d.count.to_u64()] = i
+        d.count += 1
+    }
+    if place != OUTSIDE { return number }
+    if files && things { GOOD } else { NO_LISTS }
+}
+
+/// The place a level gives a name to, such as `EYE`.
+pub fn point(source: str, name: str) -> Option<engine.space.V3> {
+    for line in source.lines() {
+        if !line.starts_with("pub const $name: ") { continue }
+        let .Some(x) = value(line, " x: ") else { return .None }
+        let .Some(y) = value(line, " y: ") else { return .None }
+        let .Some(z) = value(line, " z: ") else { return .None }
+        return .Some(engine.space.v3(x.to_f32(), y.to_f32(), z.to_f32()))
+    }
+    .None
+}
+
+/// The angle of the level's own camera.
+pub fn angle(source: str) -> Option<f32> {
+    for line in source.lines() {
+        if !line.starts_with("pub const ANGLE: f32 = ") { continue }
+        let x = std.num.parse_f64(line[23..line.len()].trim()) catch { std.Malformed { .. } => return .None }
+        return if x > 0.1 && x < 2.5 { .Some(x.to_f32()) } else { .None }
+    }
+    .None
+}
+
+fn many(d: Document, marks: bool) -> u32 {
+    let n = 0u32
+    for i in 0..d.count.to_u64() { if (d.items[i].model == MARK) == marks { n += 1 } }
+    n
+}
+
+fn write_marks(d: Document, mut s: str) {
+    s.push("pub const MARKS: [engine.level.Mark; ${many(d, true)}] = [")
+    if many(d, true) > 0 { s.push("\n") }
+    for i in 0..d.count.to_u64() {
+        let t = d.items[i]
+        if t.model == MARK { engine.level.write_mark(mut s, engine.level.Mark { x: t.x, y: t.y, z: t.z, angle: t.angle }, text(t.name)) }
+    }
+    s.push("]\n")
+}
+
+/// The level's source with the lists as they are now. `source` is what `read` got.
+pub fn write(d: Document, source: str) -> str {
+    // Files from the folder join the level once they are used, in the order they lie there.
+    let numbers = [0u32; 250]
+    let used = d.own
+    for m in 0..d.models.to_u64() {
+        numbers[m] = m.to_u32()
+        if m.to_u32() < d.own { continue }
+        let here = false
+        for i in 0..d.count.to_u64() { if d.items[i].model == m.to_u32() { here = true } }
+        if here {
+            numbers[m] = used
+            used += 1
+        } else { numbers[m] = MARK }
+    }
+    let had_marks = false
+    for line in source.lines() { if begins(line) == IN_MARKS { had_marks = true } }
+    let s = ""
+    let skipping = false
+    for line in source.lines() {
+        if skipping {
+            if line == "]" { skipping = false }
+            continue
+        }
+        if line.starts_with("// Made from ") && !line.contains("tools/editor") {
+            let end = line.find(". ") catch { std.NotFound { .. } => line.len() }
+            s.push(line[0..end])
+            s.push(", then changed with tools/editor. Importing again undoes those changes.\n")
+            continue
+        }
+        if line.starts_with("pub const MODELS: u32 = ") {
+            s.push("pub const MODELS: u32 = $used\n")
+            continue
+        }
+        let list = begins(line)
+        if list == OUTSIDE {
+            s.push(line)
+            s.push("\n")
+            continue
+        }
+        skipping = !line.ends_with("= []")
+        if list == IN_FILES {
+            s.push("const FILES: [str; $used] = [")
+            if used > 0 { s.push("\n") }
+            for m in 0..d.models.to_u64() { if numbers[m] != MARK { s.push("    \"${text(d.files[m])}\",\n") } }
+            s.push("]\n")
+        } else if list == IN_THINGS {
+            s.push("pub const THINGS: [engine.level.Thing; ${many(d, false)}] = [")
+            if many(d, false) > 0 { s.push("\n") }
+            for i in 0..d.count.to_u64() {
+                let t = d.items[i]
+                if t.model == MARK { continue }
+                let thing = engine.level.Thing { model: numbers[t.model.to_u64()], x: t.x, y: t.y, z: t.z, angle: t.angle, size: t.size }
+                engine.level.write_thing(mut s, thing, text(t.name))
+            }
+            s.push("]\n")
+            if !had_marks && many(d, true) > 0 {
+                s.push("\n/// Places without a model, such as starting places and paths.\n")
+                write_marks(d, mut s)
+            }
+        } else { write_marks(d, mut s) }
+    }
+    s
+}
+
+fn insert(mut d: Document, at: u64, i: Item) {
+    let n = d.count.to_u64()
+    while n > at {
+        d.items[n] = d.items[n - 1]
+        n -= 1
+    }
+    d.items[at] = i
+    d.count += 1
+}
+
+fn take_out(mut d: Document, at: u64) {
+    for n in at + 1..d.count.to_u64() { d.items[n - 1] = d.items[n] }
+    d.count -= 1
+}
+
+fn note_step(mut d: Document, s: Step) {
+    // A new step after undoing makes the undone ones unreachable, and with them perhaps the saved state.
+    if d.saved != MARK && d.saved > d.done { d.saved = MARK }
+    d.steps[d.done.to_u64() % STEPS] = s
+    d.done += 1
+    d.newest = d.done
+    if d.done - d.oldest > STEPS.to_u32() { d.oldest += 1 }
+}
+
+/// Adds an item at the end and returns its place, or nothing when the level is full.
+pub fn add(mut d: Document, i: Item) -> Option<u32> {
+    if d.count.to_u64() >= MOST { return .None }
+    let at = d.count
+    insert(mut d, at.to_u64(), i)
+    note_step(mut d, Step { kind: ADD, at, before: i, after: i })
+    .Some(at)
+}
+
+pub fn remove(mut d: Document, at: u32) {
+    if at >= d.count { return }
+    let i = d.items[at.to_u64()]
+    take_out(mut d, at.to_u64())
+    note_step(mut d, Step { kind: REMOVE, at, before: i, after: i })
+}
+
+/// Notes that the item at `at` was `before` until now, for one step of undoing however long it was dragged.
+pub fn change(mut d: Document, at: u32, before: Item) {
+    if at >= d.count { return }
+    let now = d.items[at.to_u64()]
+    if now.x == before.x && now.y == before.y && now.z == before.z && now.angle == before.angle && now.size == before.size { return }
+    note_step(mut d, Step { kind: CHANGE, at, before, after: now })
+}
+
+/// Takes the last step back. Returns the item to look at, if one is left.
+pub fn undo(mut d: Document) -> Option<u32> {
+    if !can_undo(d) { return .None }
+    d.done -= 1
+    let s = d.steps[d.done.to_u64() % STEPS]
+    if s.kind == ADD {
+        take_out(mut d, s.at.to_u64())
+        return .None
+    }
+    if s.kind == REMOVE { insert(mut d, s.at.to_u64(), s.before) } else { d.items[s.at.to_u64()] = s.before }
+    .Some(s.at)
+}
+
+pub fn redo(mut d: Document) -> Option<u32> {
+    if !can_redo(d) { return .None }
+    let s = d.steps[d.done.to_u64() % STEPS]
+    d.done += 1
+    if s.kind == REMOVE {
+        take_out(mut d, s.at.to_u64())
+        return .None
+    }
+    if s.kind == ADD { insert(mut d, s.at.to_u64(), s.after) } else { d.items[s.at.to_u64()] = s.after }
+    .Some(s.at)
+}
+
+/// The name a new item gets: that of its model with a number nobody has.
+pub fn fresh_name(d: Document, model: u32) -> Name {
+    let base = if model == MARK { "mark" } else { short(text(d.files[model.to_u64()])) }
+    for n in 1..MOST + 2 {
+        let name = "${base}_$n"
+        let taken = false
+        for i in 0..d.count.to_u64() { if text(d.items[i].name) == name { taken = true } }
+        if !taken { return named(name) }
+    }
+    named(base)
+}
+
+/// A file's name without what every file has.
+pub fn short(file: str) -> str {
+    let from = if file.starts_with("level_") { 6u64 } else { 0 }
+    let to = if file.ends_with(".glb") { file.len() - 4 } else { file.len() }
+    if to > from { file[from..to].clone() } else { file.clone() }
+}
+
+const SAMPLE: str = "// Made from a.glb by tools/convert. Import again instead of changing it by hand.\n/// A level.\nnamespace a.level;\n\npub const MODELS: u32 = 2\nconst FILES: [str; 2] = [\n    \"level_tree.glb\",\n    \"level_ev.glb\",\n]\npub const THINGS: [engine.level.Thing; 2] = [\n    engine.level.Thing { model: 1, x: -1.5, y: 0.0, z: 5.0001, angle: 3.1416, size: 1.0 }, // ev\n    engine.level.Thing { model: 0, x: 0.0, y: 0.25, z: 0.0, angle: 0.0, size: 2.5198 }, // ağaç_1\n]\n\n/// Kept as it is.\npub const ANGLE: f32 = 1.0472\n\nfn mine() -> u32 { 3 }\n"
+
+priv fn opened(source: str) -> Document {
+    let d = start()
+    assert read(mut d, source) == GOOD
+    d
+}
+
+/// Everything after the first line.
+priv fn body(s: str) -> str { let at = s.find("\n") catch { std.NotFound { .. } => return "" }; s[at..s.len()].clone() }
+
+test "a level that was not changed is written as it was" {
+    let d = opened(SAMPLE)
+    assert d.count == 2 && d.models == 2 && d.own == 2
+    assert text(d.items[1].name) == "ağaç_1"
+    let again = write(d, SAMPLE)
+    assert body(again) == body(SAMPLE)
+    assert again.starts_with("// Made from a.glb by tools/convert, then changed with tools/editor.")
+    // The second time the first line stays too.
+    assert write(opened(again), again) == again
+}
+
+test "new files join when they are used, and marks get their own list" {
+    let d = opened(SAMPLE)
+    assert add_file(mut d, "alt.glb") && add_file(mut d, "rock.glb") && !add_file(mut d, "level_ev.glb")
+    let rock = Item { model: 3, x: 1.0, y: 0.0, z: 2.0, angle: 0.0, size: 1.0, name: fresh_name(d, 3) }
+    assert add(mut d, rock) is .Some(2)
+    let mark = Item { model: MARK, x: 4.0, y: 0.0, z: 2.0, angle: 0.5, size: 1.0, name: fresh_name(d, MARK) }
+    assert add(mut d, mark) is .Some(3)
+    let s = write(d, SAMPLE)
+    assert s.contains("MODELS: u32 = 3\n") && s.contains("\"rock.glb\",\n]") && !s.contains("alt.glb")
+    assert s.contains("Thing; 3] = [") && s.contains("{ model: 2, x: 1.0, y: 0.0, z: 2.0, angle: 0.0, size: 1.0 }, // rock_1\n]")
+    assert s.contains("pub const MARKS: [engine.level.Mark; 1] = [\n    engine.level.Mark { x: 4.0, y: 0.0, z: 2.0, angle: 0.5 }, // mark_1\n]\n")
+    assert s.ends_with("fn mine() -> u32 { 3 }\n")
+    let e = opened(s)
+    assert e.count == 4 && e.own == 3
+    // The marks can go again.
+    remove(mut e, 3)
+    let empty = write(e, s)
+    assert empty.contains("Mark; 0] = []\n") && write(opened(empty), empty) == empty
+}
+
+test "steps go back and forth, and the file knows when it is up to date" {
+    let d = opened(SAMPLE)
+    assert !changed(d) && undo(mut d) is .None
+    let before = d.items[0]
+    d.items[0].x = 9.0
+    change(mut d, 0, before)
+    change(mut d, 0, d.items[0])
+    remove(mut d, 0)
+    assert d.count == 1 && text(d.items[0].name) == "ağaç_1"
+    assert undo(mut d) is .Some(0)
+    assert d.items[0].x == 9.0 && d.items[1].size > 2.0
+    d.saved = d.done
+    assert undo(mut d) is .Some(0)
+    assert d.items[0].x == -1.5 && changed(d) && !can_undo(d)
+    assert redo(mut d) is .Some(0)
+    assert !changed(d) && can_redo(d)
+    assert undo(mut d) is .Some(0)
+    remove(mut d, 1)
+    // As many steps as before, but not the same ones.
+    assert changed(d) && !can_redo(d)
+}
+
+test "only the latest steps are kept, and they still fit together" {
+    let d = opened(SAMPLE)
+    for i in 0..300 {
+        let before = d.items[0]
+        d.items[0].x = i.to_f32()
+        change(mut d, 0, before)
+    }
+    let n = 0u64
+    while undo(mut d) is .Some(_) { n += 1 }
+    assert n == STEPS && d.items[0].x == 171.0
+    while redo(mut d) is .Some(_) { n += 1 }
+    assert n == STEPS * 2 && d.items[0].x == 299.0
+}
+
+test "a line that would lose something is refused by its number" {
+    let cases = [
+        ("x: -1.5,", "x: -1.5 * 2.0,"), ("x: -1.5,", "x: LEFT,"), ("model: 1", "model: 2"), ("}, // ev", "}, engine.level.Thing {"),
+        ("size: 1.0 }", "size: 0.0 }"), ("angle: 3.1416", "turn: 3.1416"),
+    ]
+    for (from, to) in cases {
+        let d = start()
+        assert read(mut d, SAMPLE.replace(from, to)) == 11
+    }
+    let d = start()
+    assert read(mut d, "fn a() {}\n") == NO_LISTS
+}
+
+test "damaged levels are refused or read, never a trap" {
+    let luck = 7u64
+    let refused = 0u32
+    for _ in 0..400 {
+        let bytes = std.bytes.of_str(SAMPLE)
+        for _ in 0..3 {
+            luck = luck * 48271 % 2147483647
+            bytes[luck % bytes.len()] = (32 + luck / 7 % 95).to_u8()
+        }
+        let source = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => continue }
+        let d = start()
+        if read(mut d, source) != GOOD {
+            refused += 1
+            continue
+        }
+        let again = write(d, source)
+        assert again.len() > 0
+    }
+    assert refused > 50
+}

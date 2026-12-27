@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The editor's camera, and what lies under the pointer.
+namespace editor.look;
+
+/// Circles the point `at`. `yaw` and `pitch` lead from there to the eye, `away` metres off.
+@repr(C) @derive(Copy)
+pub struct Camera { at: engine.space.V3, yaw: f32, pitch: f32, away: f32, angle: f32 }
+
+/// The corners of a model.
+@repr(C) @derive(Copy)
+pub struct Box { low: engine.space.V3, high: engine.space.V3 }
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+pub fn start() -> Camera { Camera { at: v3(0.0, 0.0, 0.0), yaw: -0.6, pitch: 0.75, away: 14.0, angle: 0.95 } }
+
+fn limit(x: f32, low: f32, high: f32) -> f32 { if x < low { low } else if x > high { high } else { x } }
+
+/// The camera of a level, circling the ground it looks at.
+pub fn through(eye: engine.space.V3, ahead: engine.space.V3, angle: f32) -> Camera {
+    let way = engine.space.unit(engine.space.sub(ahead, eye))
+    let far = if way.y < -0.05 { limit(-eye.y / way.y, 2.0, 200.0) } else { 20.0f32 }
+    Camera { at: engine.space.add(eye, engine.space.scale(way, far)), yaw: (-way.x).atan2(-way.z), pitch: limit((-way.y).asin(), LOW, HIGH), away: far, angle }
+}
+
+const LOW: f32 = 0.05
+const HIGH: f32 = 1.55
+
+pub fn eye(c: Camera) -> engine.space.V3 {
+    let flat = c.pitch.cos()
+    engine.space.add(c.at, engine.space.scale(v3(c.yaw.sin() * flat, c.pitch.sin(), c.yaw.cos() * flat), c.away))
+}
+
+pub fn lens(c: Camera) -> engine.draw.Lens {
+    let far = if c.away * 5.0 > 300.0 { c.away * 5.0 } else { 300.0f32 }
+    engine.draw.Lens { angle: c.angle, far, haze: far * 4.0 }
+}
+
+pub fn turn(mut c: Camera, dx: f32, dy: f32) {
+    c.yaw = c.yaw - dx * 3.5
+    c.pitch = limit(c.pitch + dy * 3.5, LOW, HIGH)
+}
+
+pub fn zoom(mut c: Camera, factor: f32) { if factor > 0.0 { c.away = limit(c.away / factor, 1.0, 400.0) } }
+
+/// Slides over the ground: `right` and `near` are in metres, as the screen shows them.
+pub fn slide(mut c: Camera, right: f32, near: f32) {
+    let s = c.yaw.sin()
+    let k = c.yaw.cos()
+    c.at = engine.space.add(c.at, v3(right * k + near * s, 0.0, near * k - right * s))
+}
+
+/// A part of the way from one camera to another, for a calm flight.
+pub fn between(a: Camera, b: Camera, part: f32) -> Camera {
+    let turn = (b.yaw - a.yaw) % 6.2831855
+    let turn = if turn > 3.1415927 { turn - 6.2831855 } else if turn < -3.1415927 { turn + 6.2831855 } else { turn }
+    Camera {
+        at: engine.space.add(a.at, engine.space.scale(engine.space.sub(b.at, a.at), part)),
+        yaw: a.yaw + turn * part, pitch: a.pitch + (b.pitch - a.pitch) * part, away: a.away + (b.away - a.away) * part, angle: b.angle,
+    }
+}
+
+/// The way from the eye through a point of the screen.
+pub fn ray(c: Camera, aspect: f32, x: f32, y: f32) -> engine.space.V3 { engine.draw.through(lens(c), eye(c), c.at, aspect, x, y) }
+
+/// Where the ray meets the height `y`.
+pub fn meet(from: engine.space.V3, way: engine.space.V3, y: f32) -> Option<engine.space.V3> {
+    if way.y.abs() < 0.0001 { return .None }
+    let far = (y - from.y) / way.y
+    if far <= 0.0 || far > 2000.0 { .None } else { .Some(engine.space.add(from, engine.space.scale(way, far))) }
+}
+
+/// Narrows `near` and `far` to the part of a ray between two walls. Returns whether any is left.
+fn slab(from: f32, way: f32, low: f32, high: f32, mut near: f32, mut far: f32) -> bool {
+    if way.abs() < 0.000001 { return from >= low && from <= high }
+    let a = (low - from) / way
+    let b = (high - from) / way
+    let first = if a < b { a } else { b }
+    let last = if a < b { b } else { a }
+    if first > near { near = first }
+    if last < far { far = last }
+    near <= far
+}
+
+/// How far a ray flies until it hits a box standing at `at`, turned and scaled like `engine.space.place`.
+pub fn hit(from: engine.space.V3, way: engine.space.V3, b: Box, at: engine.space.V3, angle: f32, size: f32) -> Option<f32> {
+    let s = angle.sin()
+    let c = angle.cos()
+    let to = engine.space.sub(from, at)
+    let near = 0.0f32
+    let far = 2000.0f32
+    let inside = slab(to.x * c - to.z * s, way.x * c - way.z * s, b.low.x * size, b.high.x * size, mut near, mut far)
+        && slab(to.y, way.y, b.low.y * size, b.high.y * size, mut near, mut far)
+        && slab(to.x * s + to.z * c, way.x * s + way.z * c, b.low.z * size, b.high.z * size, mut near, mut far)
+    if inside { .Some(near) } else { .None }
+}
+
+/// The box around the corners of a model's triangles.
+pub fn around(vertices: [engine.draw.Vertex]) -> Box {
+    if vertices.len() == 0 { return Box { low: v3(-0.5, -0.5, -0.5), high: v3(0.5, 0.5, 0.5) } }
+    let low = vertices[0].at
+    let high = low
+    for i in 0..vertices.len() {
+        let p = vertices[i].at
+        low = v3(if p.x < low.x { p.x } else { low.x }, if p.y < low.y { p.y } else { low.y }, if p.z < low.z { p.z } else { low.z })
+        high = v3(if p.x > high.x { p.x } else { high.x }, if p.y > high.y { p.y } else { high.y }, if p.z > high.z { p.z } else { high.z })
+    }
+    Box { low, high }
+}
+
+test "the camera of a level is met exactly" {
+    let e = v3(-25.7, 20.9, 17.6)
+    let ahead = v3(-19.5755, 12.9949, 17.6)
+    let c = through(e, ahead, 1.0)
+    let d = engine.space.sub(eye(c), e)
+    assert engine.space.dot(d, d) < 0.001
+    assert c.at.y.abs() < 0.001
+    let same = engine.space.sub(engine.space.unit(engine.space.sub(c.at, e)), engine.space.unit(engine.space.sub(ahead, e)))
+    assert engine.space.dot(same, same) < 0.00001
+}
+
+test "a ray hits a turned box where it stands and misses beside it" {
+    let b = Box { low: v3(-2.0, 0.0, -0.5), high: v3(2.0, 1.0, 0.5) }
+    let down = v3(0.0, -1.0, 0.0)
+    let at = v3(10.0, 0.0, 0.0)
+    // A quarter turn lays the long side along z.
+    let quarter = 1.5707964f32
+    let .Some(far) = hit(v3(10.0, 5.0, 1.8), down, b, at, quarter, 1.0) else { assert false; return }
+    assert (far - 4.0).abs() < 0.001
+    assert hit(v3(11.8, 5.0, 0.0), down, b, at, quarter, 1.0) is .None
+    assert hit(v3(10.0, 5.0, 3.0), down, b, at, quarter, 2.0) is .Some(_)
+    assert hit(v3(10.0, 5.0, 0.0), v3(0.0, 1.0, 0.0), b, at, quarter, 1.0) is .None
+}
+
+test "sliding right moves the picture's middle to the right" {
+    let c = start()
+    let before = c
+    let view = engine.draw.view_through(lens(c), eye(c), c.at, 1.6, v3(0.0, 1.0, 0.0), c.at, 10.0)
+    slide(mut c, 1.0, 0.0)
+    let .Some((x, y)) = engine.draw.on_screen(view, 1.6, c.at) else { assert false; return }
+    assert x > 0.81 && (y - 0.5).abs() < 0.001
+    c = before
+    slide(mut c, 0.0, 1.0)
+    let .Some((_, y)) = engine.draw.on_screen(view, 1.6, c.at) else { assert false; return }
+    assert y > 0.51
+}

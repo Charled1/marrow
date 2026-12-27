@@ -8,7 +8,7 @@
 
 #define MAX_MESHES 256
 #define MAX_VERTICES 65536
-#define MAX_DRAWS 1024
+#define MAX_DRAWS 2048
 #define MAX_QUADS 1024
 #define MAX_GLYPHS 256
 #define MAX_POSES 8192
@@ -262,7 +262,12 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
         if (count) { built_in++; return (int)count; }
     }
     char name[64];
+#ifdef MARROW_EDITOR
+    // The editor learns its models from the level it opens. Its host is the scene.
+    uint32_t length = engine_editor_asset(host, id - built_in, (uint8_t *)name, sizeof name - 1);
+#else
     uint32_t length = engine_asset(id - built_in, (uint8_t *)name, sizeof name - 1);
+#endif
     if (render_trapped("engine_asset", error, size)) return -1;
     if (!length) return 0;
     if (length >= sizeof name) { snprintf(error, size, "the name of model %u is longer than %d letters", (unsigned)(id - built_in), (int)sizeof name - 1); return -1; }
@@ -273,9 +278,11 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     if (!file) { snprintf(error, size, "missing model %s", name); return -1; }
     int32_t count = engine_model(file, bytes, vertices, MAX_VERTICES);
     int trapped = render_trapped(name, error, size);
-    // The model that has bones brings the animation along.
     int skinned = 0;
+#ifndef MARROW_EDITOR
+    // The model that has bones brings the animation along. In the editor everything stands still.
     for (int32_t i = 0; i < count && !skinned; i++) skinned = vertices[i].weights.x > 0;
+#endif
     if (!trapped && skinned && rig.joints) {
         // There is one set of joints, so a second skeleton would bend the first model.
         snprintf(error, size, "%s has bones, but another model already does; a game can have one", name);
@@ -292,6 +299,10 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     free(file);
     if (trapped) return -1;
     if (count <= 0) { snprintf(error, size, "cannot use model %s (%d)", name, (int)count); return -1; }
+#ifdef MARROW_EDITOR
+    engine_editor_ready(host, id - built_in, vertices, (size_t)count);
+    if (render_trapped("engine_editor_ready", error, size)) return -1;
+#endif
     return count;
 }
 
@@ -402,6 +413,21 @@ static void use(const Program *p, const engine_space_Mat4 *clip, const engine_sp
     if (rig.joints) glUniformMatrix4fv(p->joints, (GLsizei)rig.joints, GL_FALSE, &joints[0].a.x);
 }
 
+// Models that stand on the interface: no haze, no shadows, and always the same light.
+static void draw_front(const View *view, const Draw *draws, uint32_t count, const engine_space_Mat4 *joints) {
+    static const engine_space_Mat4 unshaded = {.d = {9, 9, 9, 1}};
+    const float sun[3] = {-0.35f, 0.75f, 0.56f};
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    use(&paint, &view->front, joints);
+    glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &unshaded.a.x);
+    glUniform3fv(paint.sun, 1, sun);
+    glUniform1f(paint.haze_end, 1e9f);
+    for (uint32_t i = 0; i < count; i++)
+        if (draws[i].mesh < mesh_count) draw_mesh(&paint, &draws[i]);
+}
+
 int render_frame(State *scene, float dt, int width, int height, char *error, int size) {
     static Draw draws[MAX_DRAWS];
     static Quad quads[MAX_QUADS];
@@ -413,6 +439,8 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     if (render_trapped("engine_frame", error, size)) return 0;
     if (count > MAX_DRAWS) count = MAX_DRAWS;
     if (view.quads > MAX_QUADS) view.quads = MAX_QUADS;
+    uint32_t fronts = view.fronts < count ? view.fronts : count;
+    count -= fronts;
 
     // First pass: what the sun sees. The slope offset hides the map's own steps.
     glDisable(GL_BLEND);
@@ -462,5 +490,6 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)view.quads);
         glEnable(GL_CULL_FACE);
     }
+    if (fronts) draw_front(&view, draws + count, fronts, joints);
     return 1;
 }

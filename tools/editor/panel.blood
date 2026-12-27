@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The flat parts of the editor: where each one is and how it looks. What they do is in `scene.blood`.
+namespace editor.panel;
+
+pub const NOTHING: u32 = 0
+pub const SAVE: u32 = 1
+pub const UNDO: u32 = 2
+pub const REDO: u32 = 3
+pub const GRID: u32 = 4
+pub const VIEW: u32 = 5
+pub const TURN_LESS: u32 = 6
+pub const TURN_MORE: u32 = 7
+pub const SIZE_LESS: u32 = 8
+pub const SIZE_MORE: u32 = 9
+pub const HIGH_LESS: u32 = 10
+pub const HIGH_MORE: u32 = 11
+pub const COPY: u32 = 12
+pub const DELETE: u32 = 13
+pub const KEEP: u32 = 14
+pub const DISCARD: u32 = 15
+pub const STAY: u32 = 16
+pub const SHELF_BACK: u32 = 17
+pub const SHELF_ON: u32 = 18
+/// Surfaces that only stop the pointer.
+pub const CARD: u32 = 19
+pub const SHELF: u32 = 20
+pub const SHEET: u32 = 21
+/// Cells of the shelf: a mark first, then the models.
+pub const CELL: u32 = 100
+
+/// What the parts need to know. `scroll` is how far the shelf has moved, `cells` how many it has.
+@repr(C) @derive(Copy)
+pub struct Shape { aspect: f32, scroll: f32, cells: u32, card: u32, ask: u32 }
+
+/// Colours by the job they do: bone and marrow.
+pub const BONE: engine.space.V4 = engine.space.V4 { x: 0.973, y: 0.949, z: 0.906, w: 1.0 }
+pub const HOLLOW: engine.space.V4 = engine.space.V4 { x: 0.894, y: 0.850, z: 0.784, w: 1.0 }
+pub const INK: engine.space.V4 = engine.space.V4 { x: 0.200, y: 0.125, z: 0.141, w: 1.0 }
+pub const ACTION: engine.space.V4 = engine.space.V4 { x: 0.702, y: 0.153, z: 0.216, w: 1.0 }
+pub const ACTION_EDGE: engine.space.V4 = engine.space.V4 { x: 0.490, y: 0.086, z: 0.141, w: 1.0 }
+pub const NIGHT: engine.space.V4 = engine.space.V4 { x: 0.200, y: 0.125, z: 0.141, w: 0.86 }
+pub const DUSK: engine.space.V4 = engine.space.V4 { x: 0.200, y: 0.125, z: 0.141, w: 0.40 }
+
+const HIGH: f32 = 0.185
+const STEP: f32 = 0.150
+const EDGE: f32 = 0.075
+
+fn unit(aspect: f32) -> f32 { if aspect < 1.25 { aspect / 1.25 } else { 1.0 } }
+
+/// How far the shelf can move.
+pub fn most_scroll(p: Shape) -> f32 {
+    let over = p.cells.to_f32() * STEP * unit(p.aspect) + 2.0 * EDGE * unit(p.aspect) - p.aspect
+    if over > 0.0 { over } else { 0.0 }
+}
+
+fn row(p: Shape, n: f32, more: bool) -> engine.ui.Rect {
+    let k = unit(p.aspect)
+    let c = place(p, CARD)
+    engine.ui.rect(c.x + (if more { 0.322 } else { 0.196f32 }) * k, c.y + (0.135 + n * 0.072) * k, 0.058 * k, 0.058 * k)
+}
+
+pub fn place(p: Shape, part: u32) -> engine.ui.Rect {
+    let k = unit(p.aspect)
+    let a = p.aspect
+    let none = engine.ui.rect(-9.0, -9.0, 0.0, 0.0)
+    if part >= CELL { return engine.ui.rect(EDGE * k + (part - CELL).to_f32() * STEP * k - p.scroll + 0.006 * k, 1.0 - (HIGH - 0.022) * k, (STEP - 0.012) * k, (HIGH - 0.040) * k) }
+    if part >= TURN_LESS && part <= DELETE && p.card == 0 { return none }
+    if part >= KEEP && part <= STAY && p.ask == 0 { return none }
+    match part {
+        SAVE => engine.ui.rect(0.025 * k, 0.025 * k, 0.21 * k, 0.075 * k),
+        UNDO => engine.ui.rect(0.250 * k, 0.025 * k, 0.150 * k, 0.075 * k),
+        REDO => engine.ui.rect(0.405 * k, 0.025 * k, 0.150 * k, 0.075 * k),
+        VIEW => engine.ui.rect(a - 0.235 * k, 0.025 * k, 0.21 * k, 0.075 * k),
+        GRID => engine.ui.rect(a - 0.470 * k, 0.025 * k, 0.225 * k, 0.075 * k),
+        CARD => if p.card == 1 { engine.ui.rect(a - 0.425 * k, 0.125 * k, 0.40 * k, 0.445 * k) } else { none },
+        TURN_LESS => row(p, 0.0, false),
+        TURN_MORE => row(p, 0.0, true),
+        SIZE_LESS => row(p, 1.0, false),
+        SIZE_MORE => row(p, 1.0, true),
+        HIGH_LESS => row(p, 2.0, false),
+        HIGH_MORE => row(p, 2.0, true),
+        COPY => engine.ui.rect(a - 0.405 * k, 0.490 * k, 0.175 * k, 0.062 * k),
+        DELETE => engine.ui.rect(a - 0.220 * k, 0.490 * k, 0.175 * k, 0.062 * k),
+        SHELF => engine.ui.rect(0.0, 1.0 - HIGH * k, a, HIGH * k),
+        SHELF_BACK => if p.scroll > 0.001 { engine.ui.rect(0.0, 1.0 - HIGH * k, EDGE * k, HIGH * k) } else { none },
+        SHELF_ON => if p.scroll < most_scroll(p) - 0.001 { engine.ui.rect(a - EDGE * k, 1.0 - HIGH * k, EDGE * k, HIGH * k) } else { none },
+        SHEET => if p.ask == 1 { engine.ui.rect((a - 0.80 * k) * 0.5, 0.33, 0.80 * k, 0.30 * k) } else { none },
+        KEEP => engine.ui.rect(a * 0.5 - 0.365 * k, 0.33 + 0.18 * k, 0.23 * k, 0.085 * k),
+        DISCARD => engine.ui.rect(a * 0.5 - 0.115 * k, 0.33 + 0.18 * k, 0.23 * k, 0.085 * k),
+        STAY => engine.ui.rect(a * 0.5 + 0.135 * k, 0.33 + 0.18 * k, 0.23 * k, 0.085 * k),
+        _ => none,
+    }
+}
+
+/// Whether a cell of the shelf is whole on the screen, clear of the arrows. Only such ones are shown.
+pub fn shown(p: Shape, cell: u32) -> bool {
+    let r = place(p, cell)
+    let k = unit(p.aspect)
+    r.x >= (if p.scroll > 0.001 { EDGE * k } else { 0.0 }) - 0.001 && r.x + r.wide <= p.aspect - (if p.scroll < most_scroll(p) - 0.001 { EDGE * k } else { 0.0 }) + 0.001
+}
+
+/// The part under the pointer, the topmost first.
+pub fn under(p: Shape, x: f32, y: f32) -> u32 {
+    if p.ask == 1 {
+        for part in [KEEP, DISCARD, STAY] { if engine.ui.holds(place(p, part), x, y) { return part } }
+        return SHEET
+    }
+    for part in [SAVE, UNDO, REDO, GRID, VIEW, TURN_LESS, TURN_MORE, SIZE_LESS, SIZE_MORE, HIGH_LESS, HIGH_MORE, COPY, DELETE, SHELF_BACK, SHELF_ON, CARD] {
+        if engine.ui.holds(place(p, part), x, y) { return part }
+    }
+    if !engine.ui.holds(place(p, SHELF), x, y) { return NOTHING }
+    for i in 0..p.cells { if shown(p, CELL + i) && engine.ui.holds(place(p, CELL + i), x, y) { return CELL + i } }
+    SHELF
+}
+
+/// A flat button. A dim one has nothing to do now.
+pub fn button(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], p: Shape, part: u32, text: str, held: bool, over: bool, live: bool) {
+    let k = unit(p.aspect)
+    let r = place(p, part)
+    if r.x < -1.0 { return }
+    let r = if held { engine.ui.grown(r, -0.003 * k) } else { r }
+    let on_card = part >= TURN_LESS && part <= STAY
+    if !on_card { engine.ui.shadow(mut out, mut n, engine.ui.rect(r.x, r.y + 0.005 * k, r.wide, r.high), 0.022 * k, 0.014 * k, engine.ui.faded(DUSK, 0.8)) }
+    let main = part == SAVE && live || part == KEEP
+    let back = if main { ACTION } else if on_card || over && live { HOLLOW } else { BONE }
+    engine.ui.plate(mut out, mut n, r, 0.022 * k, if main && over { ACTION_EDGE } else if on_card && over { engine.ui.color(0.82, 0.76, 0.68, 1.0) } else { back })
+    let ink = if main { BONE } else if live { INK } else { engine.ui.faded(INK, 0.45) }
+    engine.ui.line(mut out, mut n, font, text, r.x + r.wide * 0.5, r.y + r.high * 0.5, 0.036 * k, engine.ui.MIDDLE, ink)
+}
+
+/// A minus, or a plus when `more`.
+pub fn sign(mut out: [engine.ui.Quad], mut n: u64, p: Shape, part: u32, more: bool, over: bool) {
+    let k = unit(p.aspect)
+    let r = place(p, part)
+    let x = r.x + r.wide * 0.5
+    let y = r.y + r.high * 0.5
+    engine.ui.plate(mut out, mut n, r, r.high, if over { engine.ui.color(0.82, 0.76, 0.68, 1.0) } else { HOLLOW })
+    engine.ui.plate(mut out, mut n, engine.ui.rect(x - 0.012 * k, y - 0.0028 * k, 0.024 * k, 0.0056 * k), 0.003 * k, INK)
+    if more { engine.ui.plate(mut out, mut n, engine.ui.rect(x - 0.0028 * k, y - 0.012 * k, 0.0056 * k, 0.024 * k), 0.003 * k, INK) }
+}
+
+/// The card of the chosen item: its name, where it stands, and three things to change.
+pub fn card(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], p: Shape, name: str, at: str, labels: [str], values: [str]) {
+    let k = unit(p.aspect)
+    let r = place(p, CARD)
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(r.x, r.y + 0.010 * k, r.wide, r.high), 0.03 * k, 0.025 * k, DUSK)
+    engine.ui.plate(mut out, mut n, r, 0.03 * k, BONE)
+    // A long name shrinks to fit.
+    let wide = engine.ui.width(font, name, 0.044 * k)
+    let most = r.wide - 0.04 * k
+    engine.ui.line(mut out, mut n, font, name, r.x + 0.02 * k, r.y + 0.045 * k, if wide > most { 0.044 * k * most / wide } else { 0.044 * k }, engine.ui.LEFT, INK)
+    engine.ui.line(mut out, mut n, font, at, r.x + 0.02 * k, r.y + 0.095 * k, 0.029 * k, engine.ui.LEFT, engine.ui.faded(INK, 0.78))
+    for i in 0..labels.len() {
+        let a = row(p, i.to_f32(), false)
+        let b = row(p, i.to_f32(), true)
+        let y = a.y + a.high * 0.5
+        engine.ui.line(mut out, mut n, font, labels[i], r.x + 0.02 * k, y, 0.034 * k, engine.ui.LEFT, INK)
+        engine.ui.line(mut out, mut n, font, values[i], (a.x + a.wide + b.x) * 0.5, y, 0.027 * k, engine.ui.MIDDLE, INK)
+    }
+}
+
+pub fn shelf(mut out: [engine.ui.Quad], mut n: u64, p: Shape, over: u32, carried: u32) {
+    let k = unit(p.aspect)
+    let r = place(p, SHELF)
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(r.x - 0.1, r.y, r.wide + 0.2, r.high + 0.1), 0.0, 0.02 * k, DUSK)
+    engine.ui.plate(mut out, mut n, engine.ui.rect(r.x, r.y, r.wide, r.high + 0.1), 0.0, BONE)
+    for i in 0..p.cells {
+        let c = place(p, CELL + i)
+        if !shown(p, CELL + i) { continue }
+        if CELL + i == carried { engine.ui.plate(mut out, mut n, engine.ui.grown(c, 0.004 * k), 0.028 * k, ACTION) }
+        engine.ui.plate(mut out, mut n, c, 0.024 * k, if CELL + i == over { engine.ui.color(0.82, 0.76, 0.68, 1.0) } else { HOLLOW })
+    }
+}
+
+/// The arrows at the ends of the shelf.
+pub fn arrows(mut out: [engine.ui.Quad], mut n: u64, p: Shape, over: u32) {
+    let k = unit(p.aspect)
+    for part in [SHELF_BACK, SHELF_ON] {
+        let r = place(p, part)
+        if r.x < -1.0 { continue }
+        engine.ui.plate(mut out, mut n, r, 0.0, BONE)
+        let x = r.x + r.wide * 0.5
+        let y = r.y + r.high * 0.5
+        engine.ui.circle(mut out, mut n, x, y, 0.028 * k, if over == part { ACTION } else { INK })
+        // A small arrow head made of thin steps.
+        for i in 0..12 {
+            let t = i.to_f32() / 12.0
+            let half = 0.013 * k * (if part == SHELF_BACK { t } else { 1.0 - t })
+            engine.ui.plate(mut out, mut n, engine.ui.rect(x + (t - 0.5) * 0.018 * k, y - half, 0.0024 * k, half * 2.0), 0.0, BONE)
+        }
+    }
+}
+
+/// Words on a dark plate, for hints, names and news.
+pub fn note(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], p: Shape, text: str, x: f32, y: f32, show: f32) {
+    let k = unit(p.aspect)
+    let size = 0.033 * k
+    let wide = engine.ui.width(font, text, size) + 0.05 * k
+    let left = if x - wide * 0.5 < 0.01 { 0.01f32 } else if x + wide * 0.5 > p.aspect - 0.01 { p.aspect - 0.01 - wide } else { x - wide * 0.5 }
+    engine.ui.plate(mut out, mut n, engine.ui.rect(left, y - 0.030 * k, wide, 0.060 * k), 0.03 * k, engine.ui.faded(NIGHT, show))
+    engine.ui.line(mut out, mut n, font, text, left + wide * 0.5, y, size, engine.ui.MIDDLE, engine.ui.faded(BONE, show))
+}
+
+pub fn sheet(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], p: Shape, text: str) {
+    let k = unit(p.aspect)
+    engine.ui.plate(mut out, mut n, engine.ui.rect(0.0, 0.0, p.aspect, 1.0), 0.0, DUSK)
+    let r = place(p, SHEET)
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(r.x, r.y + 0.012 * k, r.wide, r.high), 0.04 * k, 0.03 * k, DUSK)
+    engine.ui.plate(mut out, mut n, r, 0.04 * k, BONE)
+    engine.ui.line(mut out, mut n, font, text, p.aspect * 0.5, r.y + 0.09 * k, 0.048 * k, engine.ui.MIDDLE, INK)
+}
+
+test "every part lies on the window, and each can be reached" {
+    for aspect in [2.3f32, 1.6, 1.25, 0.8] {
+        for ask in [0u32, 1] {
+            let p = Shape { aspect, scroll: 0.0, cells: 30, card: 1, ask }
+            for part in [SAVE, UNDO, REDO, GRID, VIEW, TURN_LESS, TURN_MORE, SIZE_LESS, SIZE_MORE, HIGH_LESS, HIGH_MORE, COPY, DELETE, KEEP, DISCARD, STAY, SHELF_ON] {
+                let r = place(p, part)
+                if r.x < -1.0 { continue }
+                assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.wide <= aspect + 0.001 && r.y + r.high <= 1.001
+                let mid = under(p, r.x + r.wide * 0.5, r.y + r.high * 0.5)
+                assert if ask == 0 || part >= KEEP && part <= STAY { mid == part } else { mid == SHEET || mid >= KEEP && mid <= STAY }
+            }
+        }
+    }
+}
+
+test "the end of the shelf can be reached" {
+    let p = Shape { aspect: 1.6, scroll: 0.0, cells: 30, card: 0, ask: 0 }
+    p.scroll = most_scroll(p)
+    let last = place(p, CELL + 29)
+    assert last.x + last.wide < 1.6 && under(p, last.x + 0.05, last.y + 0.05) == CELL + 29
+    assert place(p, SHELF_ON).x < 0.0 && place(p, SHELF_BACK).x == 0.0
+    assert most_scroll(Shape { aspect: 1.6, scroll: 0.0, cells: 3, card: 0, ask: 0 }) == 0.0
+}

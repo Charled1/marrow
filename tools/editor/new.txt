@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The things of a level and where they stand. Change them with scripts/edit.sh.
+namespace GAME.level;
+
+pub const MODELS: u32 = 0
+const FILES: [str; 0] = []
+pub const THINGS: [engine.level.Thing; 0] = []
+
+/// Model files of the level; an empty name ends the list.
+pub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { "" } }
+
+/// Adds the level to `out` from place `from` on. `first` is the number of its first model.
+pub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }
