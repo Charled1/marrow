@@ -33,6 +33,8 @@ want 2 no 'Moving a game to Marrow'
 want 3 no 'Made examples/village'
 want 4 no '18 things, and 8 models (130 triangles)'
 grep -q '^pub const EYE' "$TRY/examples/village/level.blood" && grep -q 'Mark { x: 1.0, y: 0.0, z: 5.0, angle: 1.5708 }, // start' "$TRY/examples/village/level.blood" && grep -q '^pub const SUN' "$TRY/examples/village/level.blood"
+# The ground is open, and a tree is as wide as its trunk.
+grep -q 'level.open(), // ground$' "$TRY/examples/village/level.blood" && grep -q 'round: true, x: 0.0, z: 0.0, wide: 0.15, .*, // tree$' "$TRY/examples/village/level.blood"
 want 5 yes 'already there'
 want 6 no 'Copied to examples/village/sounds/pop.wav'
 want 7 no '11 bones'
@@ -43,5 +45,6 @@ scene="$TRY/examples/village/scene.blood"
 sed -i -e 's/^pub fn model_name(_: u32) -> str { "" }$/pub fn model_name(id: u32) -> str { village.level.model_name(id) }/' \
     -e 's/^    2$/    village.level.draw(engine.draw.MODELS, mut out, 2)/' "$scene"
 [ "$(grep -c 'village\.level\.' "$scene")" = 2 ]
+printf '\nfn walk(mut w: engine.walker.Walker) { village.level.avoid(mut w, 0.0) }\n' >> "$scene"
 (cd "$TRY" && blood check)
 echo "mcp check: passed"

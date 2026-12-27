@@ -50,7 +50,8 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Models from Blender (`.glb`) | Meshes, node transforms, normals, one colour and one picture per material |
 | Textures | PNG inside the `.glb`, up to 2048 x 2048, always repeating. No JPEG, normal maps or see-through materials |
 | Skeletal animation | One character, up to 32 bones, blends between an `idle` and a `walk` clip |
-| Walking | Touch stick or WASD; slides along trees, the house and crates |
+| Walking | Touch stick or WASD; slides along whatever stands in the way, on flat ground |
+| Collision | A thing placed in a level is solid as well: one circle or box for each model, measured by the converter and the editor or written by hand |
 | Camera | Follows the character; drag to turn, pinch or wheel to zoom; moves in when something blocks the view |
 | Light and shadow | One sun, sky light, distance haze; soft-edged shadows within 13 m of the character |
 | Sound | 16-bit `.wav`, 16 at once, with left and right, pitch and loops |
@@ -90,7 +91,7 @@ scripts/edit.sh tower    # opens examples/tower/level.blood, on Windows
 
 The shelf holds every `.glb` in the game's `models/` folder, and a flag for markers such as spawn points. Click a model, then the place
 where it should stand. It saves plain Blood: moving a tree changes that tree's line and no other, so a level can be read,
-compared and merged like any code. A line the editor could not write back unchanged is refused with its number. Build the game again to play the change.
+compared and merged like any code. A model that is new to the level also gets a shape to bump into ([what is solid](docs/CONVERT.md#what-is-solid)). A line the editor could not write back unchanged is refused with its number. Build the game again to play the change.
 
 | | |
 |---|---|
@@ -113,7 +114,7 @@ claude mcp add marrow -- "$PWD/build/mcp/marrow-mcp" "$PWD"   # or the same comm
 ```
 
 Then ask, for example: *"Move the level in village.glb into a new Marrow game."* The server makes the game, saves every different
-mesh as one model, writes each object's place as Blood code, and lists what the engine cannot show. `tools/to_glb.py` turns
+mesh as one model, writes each object's place and shape as Blood code, and lists what the engine cannot show. `tools/to_glb.py` turns
 `.fbx`, `.obj`, `.blend` and `.usd` files into the `.glb` it reads, with Blender.
 
 It moves what can be seen and heard. **Scripts are not translated by a button**: the assistant rewrites the rules in Blood with the
