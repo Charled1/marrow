@@ -1,12 +1,12 @@
-# blood-engine
+# Marrow
 
-[![test](https://github.com/Charled1/blood-engine/actions/workflows/test.yml/badge.svg)](https://github.com/Charled1/blood-engine/actions/workflows/test.yml)
+[![test](https://github.com/Charled1/marrow/actions/workflows/test.yml/badge.svg)](https://github.com/Charled1/marrow/actions/workflows/test.yml)
 
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/claventoffh)
 
 **An open-source 3D game engine written in the [Blood programming language](https://blood-lang.org), for Android and Windows.**
 
-![A farmer in front of a house and trees, drawn by blood-engine on Windows](docs/scene.png)
+![A farmer in front of a house and trees, drawn by Marrow on Windows](docs/scene.png)
 
 A game is one Blood file and a folder of models and sounds. The same code runs on a phone and on a PC.
 
@@ -24,7 +24,12 @@ the rules of a game testable without a screen.
 fixed step, animated characters, textures, shadows, sound, text, a menu and saving. There is **no** physics engine or editor yet,
 interfaces change without notice, and Blood itself is pre-alpha.
 
-The name has nothing to do with the 1997 game *Blood* or its Build engine.
+Marrow is where blood is made. The project was called blood-engine until December 2026, and has nothing to do with the 1997 game *Blood*, its Build engine, or the Minecraft mod loader named Marrow.
+
+![A tower-defence level with a winding path, three towers and an enemy with a health bar](docs/tower.png)
+
+The level above was taken out of a real Unity game by the converter in this repository, and its rules were written again in
+Blood: [`examples/tower`](examples/tower/NOTICE.md).
 
 ![The pause menu of the farm example, a wooden sign on two ropes](docs/menu.png)
 
@@ -33,8 +38,7 @@ The name has nothing to do with the 1997 game *Blood* or its Build engine.
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-1. A small playable game made with the engine
-2. A scene editor
+A small Unity game already runs on it. Next comes a scene editor.
 
 ## What works in detail
 
@@ -66,6 +70,7 @@ for Windows builds too, because its Clang and linker are used. Set your paths in
 ```sh
 scripts/windows.sh cube             # the smallest example; then run build/windows/host.exe
 scripts/windows.sh farm             # the picture above
+scripts/windows.sh tower            # the tower-defence game moved from Unity
 scripts/android.sh farm --install   # build, install and start on the connected phone
 ```
 
@@ -80,11 +85,11 @@ The engine has its own [MCP](https://modelcontextprotocol.io) server, also writt
 from Unity, Godot, Unreal or Blender with you:
 
 ```sh
-scripts/mcp.sh                                                        # builds build/mcp/blood-engine-mcp
-claude mcp add blood-engine -- "$PWD/build/mcp/blood-engine-mcp" "$PWD"   # or the same command in another assistant
+scripts/mcp.sh                                                        # builds build/mcp/marrow-mcp
+claude mcp add marrow -- "$PWD/build/mcp/marrow-mcp" "$PWD"   # or the same command in another assistant
 ```
 
-Then ask, for example: *"Move the level in village.glb into a new blood-engine game."* The server makes the game, saves every different
+Then ask, for example: *"Move the level in village.glb into a new Marrow game."* The server makes the game, saves every different
 mesh as one model, writes each object's place as Blood code, and lists what the engine cannot show. `tools/to_glb.py` turns
 `.fbx`, `.obj`, `.blend` and `.usd` files into the `.glb` it reads, with Blender.
 
@@ -120,11 +125,12 @@ Compressed meshes, outside buffers and shapes other than triangles are refused w
 
 ## Tests
 
-GitHub runs the core tests, builds both examples for both systems and feeds them damaged files on every pull request. By hand:
+GitHub runs the core tests, builds the examples for both systems and feeds them damaged files on every pull request. By hand:
 
 ```sh
 blood pkg fetch && blood check && blood lint && blood test --engine vm
 scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pictures and their sound in build/windows
+build/windows/host.exe --play steps.txt # plays a game by a list of taps and saves pictures; see platform/windows/host.c
 scripts/mcp.sh && scripts/mcp-check.sh # a whole conversation with the MCP server, then compiles what it made
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory
 ```
@@ -151,4 +157,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should read [AGENTS.md](AG
 
 [Mozilla Public License 2.0](LICENSE). The licence does not grant rights to the project's name or logo.
 
-The font in `examples/farm/fonts` is a part of [Baloo 2](https://github.com/EkType/Baloo2) by its project authors, under the [SIL Open Font License](examples/farm/fonts/OFL.txt).
+`examples/tower` was moved from an MIT-licensed Unity game with models by Kenney (CC0); see its [notice](examples/tower/NOTICE.md).
+
+The font in `examples/farm/fonts` and `examples/tower/fonts` is a part of [Baloo 2](https://github.com/EkType/Baloo2) by its project authors, under the [SIL Open Font License](examples/farm/fonts/OFL.txt).

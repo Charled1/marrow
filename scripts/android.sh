@@ -39,5 +39,5 @@ java -jar "$TOOLS/lib/apksigner.jar" sign --ks "$KEY" --ks-pass pass:android --k
 ls -l "$OUT/engine.apk"
 if [ "$FLAG" = "--install" ]; then
     adb install -r "$OUT/engine.apk"
-    adb shell am start -W -n org.bloodengine.demo/android.app.NativeActivity
+    adb shell am start -W -n io.github.charled1.marrow/android.app.NativeActivity
 fi

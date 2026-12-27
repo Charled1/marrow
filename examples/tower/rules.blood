@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The rules, without a picture or a finger: enemies walk a path in waves, towers shoot them. The numbers
+/// are those of the Unity game this was moved from; see `NOTICE.md`.
+namespace tower.rules;
+
+pub const LIVES: u32 = 3
+/// This many are to be stopped to win.
+pub const GOAL: u32 = 8
+/// How many come in each wave, one a second. After the last wave the first comes again.
+const WAVES: [u32; 2] = [2, 6]
+const REST: f32 = 3.0
+const PACE: f32 = 10.0
+const HEALTH: f32 = 100.0
+const HARM: f32 = 50.0
+const SHOT_PACE: f32 = 70.0
+/// Seconds between two looks for the nearest enemy.
+const LOOK: f32 = 0.5
+/// How long a burst is seen, by its kind.
+pub const BURST: [f32; 2] = [0.35, 0.8]
+pub const HIT: u32 = 0
+pub const DEATH: u32 = 1
+
+pub const NONE: u32 = 0
+pub const QUICK: u32 = 1
+pub const SLOW: u32 = 2
+
+/// What a kind of tower can do. Its shots start `high` above its foot and `ahead` of its middle.
+@derive(Copy)
+pub struct Kind { reach: f32, wait: f32, turn: f32, high: f32, ahead: f32 }
+
+pub const SPOTS: u64 = 28
+pub const ENEMIES: u64 = 24
+pub const SHOTS: u64 = 48
+pub const BURSTS: u64 = 24
+const PATH: u64 = 7
+
+/// `serial` is zero for a free place. Every enemy has its own, so a shot never follows a newer one.
+@repr(C) @derive(Copy)
+pub struct Enemy { at: engine.space.V3, was: engine.space.V3, health: f32, next: u32, serial: u32 }
+
+@repr(C) @derive(Copy)
+pub struct Tower { kind: u32, angle: f32, was: f32, target: u32, look: f32, wait: f32, age: f32 }
+
+@repr(C) @derive(Copy)
+pub struct Shot { at: engine.space.V3, was: engine.space.V3, target: u32 }
+
+@repr(C) @derive(Copy)
+pub struct Burst { at: engine.space.V3, age: f32, kind: u32, live: u32 }
+
+/// `wave` counts from one once the first has begun. `rest` is the time until the next wave or, while
+/// `coming` is above zero, until the next enemy.
+@repr(C)
+pub struct World {
+    spots: [engine.space.V3; 28], path: [engine.space.V3; 7],
+    enemies: [Enemy; 24], towers: [Tower; 28], shots: [Shot; 48], bursts: [Burst; 24],
+    lives: u32, stopped: u32, wave: u32, coming: u32, rest: f32, serial: u32,
+}
+
+pub fn kind(id: u32) -> Kind {
+    if id == QUICK { Kind { reach: 12.0, wait: 1.0, turn: 8.0, high: 2.6, ahead: 2.3 } } else { Kind { reach: 9.0, wait: 2.5, turn: 10.0, high: 2.65, ahead: 1.6 } }
+}
+
+/// A new game on a level. `path` starts where enemies appear and ends where they get away.
+pub fn start(spots: [engine.space.V3; 28], path: [engine.space.V3; 7]) -> World {
+    let zero = engine.space.v3(0.0, 0.0, 0.0)
+    World {
+        spots, path,
+        enemies: [Enemy { at: zero, was: zero, health: 0.0, next: 0, serial: 0 }; 24],
+        towers: [Tower { kind: NONE, angle: 0.0, was: 0.0, target: 0, look: 0.0, wait: 0.0, age: 0.0 }; 28],
+        shots: [Shot { at: zero, was: zero, target: 0 }; 48],
+        bursts: [Burst { at: zero, age: 0.0, kind: HIT, live: 0 }; 24],
+        lives: LIVES, stopped: 0, wave: 0, coming: 0, rest: REST, serial: 0,
+    }
+}
+
+pub fn won(w: World) -> bool { w.stopped >= GOAL }
+pub fn lost(w: World) -> bool { w.lives == 0 }
+
+/// Puts a tower on a free spot, facing where enemies come from. Returns whether it could.
+pub fn build(mut w: World, spot: u64, id: u32) -> bool {
+    if spot >= SPOTS || w.towers[spot].kind != NONE || (id != QUICK && id != SLOW) { return false }
+    let to = engine.space.sub(w.path[0], w.spots[spot])
+    let angle = to.x.atan2(to.z)
+    w.towers[spot] = Tower { kind: id, angle, was: angle, target: 0, look: 0.0, wait: 0.0, age: 0.0 }
+    true
+}
+
+fn length(v: engine.space.V3) -> f32 { engine.space.dot(v, v).sqrt() }
+
+fn find(w: World, serial: u32) -> Option<u64> {
+    if serial == 0 { return .None }
+    for i in 0..ENEMIES { if w.enemies[i].serial == serial { return .Some(i) } }
+    .None
+}
+
+fn burst(mut w: World, at: engine.space.V3, id: u32) {
+    for i in 0..BURSTS {
+        if w.bursts[i].live == 1 { continue }
+        w.bursts[i] = Burst { at, age: 0.0, kind: id, live: 1 }
+        return
+    }
+}
+
+fn send_enemy(mut w: World) {
+    for i in 0..ENEMIES {
+        if w.enemies[i].serial != 0 { continue }
+        w.serial += 1
+        w.enemies[i] = Enemy { at: w.path[0], was: w.path[0], health: HEALTH, next: 1, serial: w.serial }
+        return
+    }
+}
+
+fn waves(mut w: World, dt: f32) {
+    w.rest = w.rest - dt
+    if w.rest > 0.0 { return }
+    if w.coming == 0 {
+        w.coming = WAVES[(w.wave % 2).to_u64()]
+        w.wave += 1
+    } else {
+        w.coming -= 1
+        if w.coming == 0 {
+            w.rest = REST
+            return
+        }
+    }
+    send_enemy(mut w)
+    w.rest = 1.0
+}
+
+fn walk(mut w: World, i: u64, dt: f32) {
+    let e = w.enemies[i]
+    let way = engine.space.sub(w.path[e.next.to_u64()], e.at)
+    let far = length(way)
+    let go = PACE * dt
+    w.enemies[i].was = e.at
+    if far > go { w.enemies[i].at = engine.space.add(e.at, engine.space.scale(way, go / far)) }
+    if far - go > 0.2 { return }
+    if e.next.to_u64() + 1 < PATH {
+        w.enemies[i].next = e.next + 1
+        return
+    }
+    w.enemies[i].serial = 0
+    if w.lives > 0 { w.lives -= 1 }
+}
+
+fn nearest(w: World, from: engine.space.V3, reach: f32) -> u32 {
+    let best = reach
+    let found = 0u32
+    for e in w.enemies {
+        if e.serial == 0 { continue }
+        let far = length(engine.space.sub(e.at, from))
+        if far <= best {
+            best = far
+            found = e.serial
+        }
+    }
+    found
+}
+
+/// The shorter way around from one heading to another.
+fn turn(from: f32, to: f32) -> f32 {
+    let d = (to - from) % 6.2831855
+    if d > 3.1415927 { d - 6.2831855 } else if d < -3.1415927 { d + 6.2831855 } else { d }
+}
+
+fn guard(mut w: World, i: u64, dt: f32) {
+    let t = w.towers[i]
+    let k = kind(t.kind)
+    let foot = w.spots[i]
+    t.was = t.angle
+    t.age = t.age + dt
+    t.look = t.look - dt
+    if t.look <= 0.0 {
+        t.look = t.look + LOOK
+        t.target = nearest(w, foot, k.reach)
+    }
+    if find(w, t.target) is .Some(e) {
+        let to = engine.space.sub(w.enemies[e].at, foot)
+        let part = k.turn * dt
+        t.angle = t.angle + turn(t.angle, to.x.atan2(to.z)) * (if part < 1.0 { part } else { 1.0f32 })
+        if t.wait <= 0.0 {
+            t.wait = k.wait
+            let from = engine.space.add(foot, engine.space.v3(t.angle.sin() * k.ahead, k.high, t.angle.cos() * k.ahead))
+            for s in 0..SHOTS {
+                if w.shots[s].target != 0 { continue }
+                w.shots[s] = Shot { at: from, was: from, target: t.target }
+                break
+            }
+        }
+        // As in the first game, a tower only makes ready while it has someone to shoot at.
+        t.wait = t.wait - dt
+    }
+    w.towers[i] = t
+}
+
+fn fly(mut w: World, i: u64, dt: f32) {
+    let s = w.shots[i]
+    let .Some(e) = find(w, s.target) else {
+        w.shots[i].target = 0
+        return
+    }
+    let way = engine.space.sub(w.enemies[e].at, s.at)
+    let far = length(way)
+    let go = SHOT_PACE * dt
+    w.shots[i].was = s.at
+    if far > go {
+        w.shots[i].at = engine.space.add(s.at, engine.space.scale(way, go / far))
+        return
+    }
+    w.shots[i].target = 0
+    w.enemies[e].health = w.enemies[e].health - HARM
+    if w.enemies[e].health > 0.0 {
+        burst(mut w, s.at, HIT)
+        return
+    }
+    burst(mut w, w.enemies[e].at, DEATH)
+    w.enemies[e].serial = 0
+    w.stopped += 1
+}
+
+/// One step of the whole game. Nothing but the bursts moves once it is decided.
+pub fn step(mut w: World, dt: f32) {
+    for i in 0..BURSTS {
+        if w.bursts[i].live == 0 { continue }
+        w.bursts[i].age = w.bursts[i].age + dt
+        if w.bursts[i].age > BURST[w.bursts[i].kind.to_u64()] { w.bursts[i].live = 0 }
+    }
+    if won(w) || lost(w) {
+        for i in 0..ENEMIES { w.enemies[i].was = w.enemies[i].at }
+        for i in 0..SPOTS { w.towers[i].was = w.towers[i].angle }
+        for i in 0..SHOTS { w.shots[i].was = w.shots[i].at }
+        return
+    }
+    waves(mut w, dt)
+    for i in 0..ENEMIES { if w.enemies[i].serial != 0 { walk(mut w, i, dt) } }
+    for i in 0..SPOTS { if w.towers[i].kind != NONE { guard(mut w, i, dt) } }
+    for i in 0..SHOTS { if w.shots[i].target != 0 { fly(mut w, i, dt) } }
+}
+
+const TICK: f32 = 1.0 / 60.0
+
+/// A straight path of 60 with the spots beside its beginning.
+priv fn field() -> World {
+    let spots = [engine.space.v3(0.0, 0.5, 0.0); 28]
+    for i in 0..SPOTS { spots[i] = engine.space.v3(5.0, 0.5, i.to_f32() * 5.0) }
+    let path = [engine.space.v3(0.0, 1.5, 0.0); 7]
+    for i in 0..PATH { path[i] = engine.space.v3(0.0, 1.5, i.to_f32() * 10.0) }
+    start(spots, path)
+}
+
+test "without towers three get away and the game is lost" {
+    let w = field()
+    let steps = 0u32
+    while !lost(w) && steps < 6000 {
+        step(mut w, TICK)
+        steps += 1
+    }
+    assert w.lives == 0 && w.stopped == 0 && !won(w)
+    // The second wave begins after 3 + 2 + 3 seconds, and its first enemy walks for six more.
+    let time = steps.to_f32() * TICK
+    assert time > 13.5 && time < 14.5
+    assert w.wave == 2
+    step(mut w, TICK)
+    assert w.lives == 0
+}
+
+test "enough towers win without losing anyone" {
+    let w = field()
+    for i in 0..5 { assert build(mut w, i, QUICK) }
+    for _ in 0..3000 { step(mut w, TICK) }
+    assert won(w) && !lost(w)
+    assert w.stopped == GOAL && w.lives == LIVES
+}
+
+test "a spot holds one tower, and only a tower that exists" {
+    let w = field()
+    assert build(mut w, 3, SLOW)
+    assert !build(mut w, 3, QUICK) && w.towers[3].kind == SLOW
+    assert !build(mut w, SPOTS, QUICK) && !build(mut w, 4, NONE) && !build(mut w, 4, 3)
+}
+
+test "two shots stop one enemy, a second apart" {
+    let w = field()
+    assert build(mut w, 1, QUICK)
+    // Alone, because a tower turns to whoever is nearer.
+    send_enemy(mut w)
+    w.rest = 100.0
+    let first = 0.0f32
+    let second = 0.0f32
+    for i in 0..600 {
+        step(mut w, TICK)
+        if first == 0.0 && w.enemies[0].health == 50.0 { first = i.to_f32() * TICK }
+        if second == 0.0 && w.stopped == 1 { second = i.to_f32() * TICK }
+    }
+    assert first > 0.0 && first < 0.6
+    assert (second - first - 1.0).abs() < 0.1
+}
+
+test "a shot whose target is gone disappears and harms nobody newer" {
+    let w = field()
+    send_enemy(mut w)
+    w.shots[0] = Shot { at: engine.space.v3(9.0, 1.5, 0.0), was: engine.space.v3(9.0, 1.5, 0.0), target: 1 }
+    w.enemies[0].serial = 0
+    send_enemy(mut w)
+    assert w.enemies[0].serial == 2
+    for _ in 0..30 { step(mut w, TICK) }
+    assert w.shots[0].target == 0 && w.enemies[0].health == HEALTH
+}
+
+test "a head turns the shorter way" {
+    assert (turn(3.0, -3.0) - 0.2831855).abs() < 0.001
+    assert (turn(-3.0, 3.0) + 0.2831855).abs() < 0.001
+    assert (turn(0.0, 7.0) - 0.7168147).abs() < 0.001
+}

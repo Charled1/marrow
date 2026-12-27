@@ -22,17 +22,17 @@ call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name"
     call 7 check_file '{"path":"examples/farm/models/player.glb"}'
     call 8 new_game '{"game":"../outside"}'
     call 9 check_file '{"path":"README.md"}'
-} | build/mcp/blood-engine-mcp "$TRY" > "$TRY/answers.txt"
+} | build/mcp/marrow-mcp "$TRY" > "$TRY/answers.txt"
 want() { # id, whether it is an error, words
     line="$(grep "\"id\":$1}" "$TRY/answers.txt")" || { echo "no answer to $1"; exit 1; }
     error=no; [[ "$line" == *'"isError":true'* ]] && error=yes
     [[ "$error" = "$2" && "$line" == *"$3"* ]] || { echo "wrong answer to $1: $line"; exit 1; }
 }
 want 1 no '"name":"import_scene"'
-want 2 no 'Moving a game to blood-engine'
+want 2 no 'Moving a game to Marrow'
 want 3 no 'Made examples/village'
 want 4 no '18 things, and 8 models (130 triangles)'
-grep -q '^pub const EYE' "$TRY/examples/village/level.blood" && grep -q '^pub const SUN' "$TRY/examples/village/level.blood"
+grep -q '^pub const EYE' "$TRY/examples/village/level.blood" && grep -q 'Mark { x: 1.0, y: 0.0, z: 5.0, angle: 1.5708 }, // start' "$TRY/examples/village/level.blood" && grep -q '^pub const SUN' "$TRY/examples/village/level.blood"
 want 5 yes 'already there'
 want 6 no 'Copied to examples/village/sounds/pop.wav'
 want 7 no '11 bones'

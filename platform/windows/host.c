@@ -3,6 +3,8 @@
 // `host.exe --shot out.bmp [drag_x drag_y zoom walk_x walk_y frames [menu]]` turns the camera,
 // walks for `frames` sixtieths of a second, with `menu` opens it, saves the picture
 // and `out.wav` beside it, then exits.
+// `host.exe --play steps.txt` plays the game by itself. Each line of the file is one step:
+//   size 540 960 | tap 0.5 0.9 (parts of the window) | hold 0.5 0.9 | wait 60 (frames) | back | shot out.bmp
 #include <windows.h>
 #include <windowsx.h>
 #include <GL/gl.h>
@@ -18,10 +20,9 @@ static State *scene;
 static int width = 900, height = 600, running = 1, posing;
 static char error[512];
 
-// The core keeps the left half for a thumb. The mouse only turns the camera, so it is moved one
-// window to the right.
+// A finger number of its own tells the core that this is the mouse.
 static void pointer(uint32_t phase, LPARAM l) {
-    if (height > 0) engine_pointer(scene, 0, phase, (float)(GET_X_LPARAM(l) + width) / (float)height, (float)GET_Y_LPARAM(l) / (float)height);
+    if (height > 0) engine_pointer(scene, 1000 /* MOUSE in core/hands.blood */, phase, (float)GET_X_LPARAM(l) / (float)height, (float)GET_Y_LPARAM(l) / (float)height);
 }
 
 static int held(int a, int b) { return (GetKeyState(a) | GetKeyState(b)) & 0x8000 ? 1 : 0; }
@@ -130,7 +131,7 @@ static int save_wav(const char *path, const float *samples, int count) {
     return ok;
 }
 
-// Saves live in %LOCALAPPDATA%\\BloodEngine\\<game>. Wide names, because a user's name may hold any letter.
+// Saves live in %LOCALAPPDATA%\\Marrow\\<game>. Wide names, because a user's name may hold any letter.
 static void open_save(void) {
     wchar_t path[MAX_PATH + 100];
     char name[64];
@@ -138,7 +139,7 @@ static void open_save(void) {
     name[length] = 0;
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
     if (!length || !n || n >= MAX_PATH) return;
-    wcscat(path, L"\\BloodEngine");
+    wcscat(path, L"\\Marrow");
     CreateDirectoryW(path, NULL);
     swprintf(path + wcslen(path), 80, L"\\%hs", name);
     CreateDirectoryW(path, NULL);
@@ -150,12 +151,46 @@ static void open_save(void) {
     error[0] = 0;
 }
 
+// Does the steps that are due and returns whether to go on. `wait` counts the frames until the next one.
+static int follow(FILE *steps, int *wait, HWND window) {
+    char line[MAX_PATH + 16], name[MAX_PATH];
+    float x, y;
+    int a, b;
+    if (*wait > 0) { --*wait; return 1; }
+    while (fgets(line, sizeof line, steps)) {
+        if (sscanf(line, "size %d %d", &a, &b) == 2) {
+            RECT r = {0, 0, a, b};
+            AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+            SetWindowPos(window, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOSENDCHANGING);
+            return 1;
+        }
+        if (sscanf(line, "tap %f %f", &x, &y) == 2) {
+            LPARAM at = MAKELPARAM((int)(x * (float)width), (int)(y * (float)height));
+            pointer(0, at);
+            pointer(2, at);
+        } else if (sscanf(line, "hold %f %f", &x, &y) == 2) {
+            pointer(0, MAKELPARAM((int)(x * (float)width), (int)(y * (float)height)));
+        } else if (sscanf(line, "wait %d", &a) == 1) {
+            *wait = a;
+            return 1;
+        } else if (!strncmp(line, "back", 4)) {
+            engine_back(scene);
+        } else if (sscanf(line, "shot %259s", name) == 1) {
+            GLenum gl_error = glGetError();
+            if (gl_error || !save(name)) { snprintf(error, sizeof error, "no picture %s, gl error 0x%x", name, gl_error); return 0; }
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *shot = argc >= 3 && !strcmp(argv[1], "--shot") ? argv[2] : NULL;
+    FILE *steps = argc == 3 && !strcmp(argv[1], "--play") ? fopen(argv[2], "r") : NULL;
+    int wait = 1;
     WNDCLASSA kind = {.style = CS_OWNDC, .lpfnWndProc = on_message, .hInstance = GetModuleHandleA(NULL),
-                      .hCursor = LoadCursor(NULL, IDC_ARROW), .lpszClassName = "BloodEngine"};
+                      .hCursor = LoadCursor(NULL, IDC_ARROW), .lpszClassName = "Marrow"};
     RegisterClassA(&kind);
-    HWND window = CreateWindowA("BloodEngine", "Blood Engine", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    HWND window = CreateWindowA("Marrow", "Marrow", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                                 width, height, NULL, NULL, kind.hInstance, NULL);
     HDC device = GetDC(window);
     PIXELFORMATDESCRIPTOR format = {.nSize = sizeof format, .nVersion = 1, .iPixelType = PFD_TYPE_RGBA, .cColorBits = 32, .cDepthBits = 24,
@@ -166,11 +201,11 @@ int main(int argc, char **argv) {
     BOOL(WINAPI *interval)(int) = (void *)wglGetProcAddress("wglSwapIntervalEXT");
     if (interval) interval(1);
 
-    posing = shot != NULL;
+    posing = shot || steps;
     scene = malloc((size_t)engine_state_size());
     if (!scene) return 1;
     engine_open(scene, 0, language());
-    if (!shot) open_save();
+    if (!posing) open_save();
     if (shot && argc >= 9) {
         engine_pointer(scene, 0, 0, 5, 0);
         engine_pointer(scene, 0, 1, 5 + (float)atof(argv[3]), (float)atof(argv[4]));
@@ -185,7 +220,7 @@ int main(int argc, char **argv) {
     HANDLE ready = CreateEventA(NULL, FALSE, FALSE, NULL), player = NULL;
     WAVEFORMATEX wave = {3 /* WAVE_FORMAT_IEEE_FLOAT */, 2, 48000, 48000 * 8, 8, 32, 0};
     // The game goes on without sound when there is no speaker.
-    if (running && !shot && waveOutOpen(&speaker, WAVE_MAPPER, &wave, (DWORD_PTR)ready, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR) {
+    if (running && !posing && waveOutOpen(&speaker, WAVE_MAPPER, &wave, (DWORD_PTR)ready, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR) {
         playing = 1;
         player = CreateThread(NULL, 0, play, ready, 0, NULL);
     }
@@ -196,15 +231,16 @@ int main(int argc, char **argv) {
     for (int frame = 1; running; frame++) {
         MSG m;
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-            if (!shot || m.message < WM_KEYFIRST || m.message > WM_MOUSELAST) DispatchMessageA(&m); // a picture ignores the user
+            if (!posing || m.message < WM_KEYFIRST || m.message > WM_MOUSELAST) DispatchMessageA(&m); // a picture ignores the user
         }
         if (width < 1 || height < 1) { Sleep(20); continue; } // minimised
         QueryPerformanceCounter(&time);
-        float dt = shot ? 1.0f / 60.0f : (float)(time.QuadPart - last.QuadPart) / (float)rate.QuadPart;
+        float dt = posing ? 1.0f / 60.0f : (float)(time.QuadPart - last.QuadPart) / (float)rate.QuadPart;
         last = time;
         if (!render_frame(scene, dt, width, height, error, sizeof error) || !sound_frame(scene, error, sizeof error)) { result = 1; break; }
         if (sound_trap()) { snprintf(error, sizeof error, "trap %d in the sound", sound_trap()); result = 1; break; }
-        if (!shot && !save_frame(scene, error, sizeof error)) { fprintf(stderr, "%s\n", error); error[0] = 0; }
+        if (!posing && !save_frame(scene, error, sizeof error)) { fprintf(stderr, "%s\n", error); error[0] = 0; }
+        if (steps && !follow(steps, &wait, window)) running = 0, result = error[0] != 0;
         if (heard) sound_fill(heard + (frame - 1) * 1600, 800);
         if (shot && frame == frames) {
             GLenum gl_error = glGetError();
@@ -217,7 +253,7 @@ int main(int argc, char **argv) {
         SwapBuffers(device);
     }
     playing = 0;
-    if (!shot && !error[0]) save_now(scene, error, sizeof error);
+    if (!posing && !error[0]) save_now(scene, error, sizeof error);
     if (player) { WaitForSingleObject(player, 2000); waveOutClose(speaker); }
     free(heard);
     if (error[0]) fprintf(stderr, "failed: %s\n", error);

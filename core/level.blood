@@ -7,6 +7,10 @@ namespace engine.level;
 @derive(Copy)
 pub struct Thing { model: u32, x: f32, y: f32, z: f32, angle: f32, size: f32 }
 
+/// An empty object of a scene: a place with a heading, such as where a player starts or a path bends.
+@derive(Copy)
+pub struct Mark { x: f32, y: f32, z: f32, angle: f32 }
+
 /// Adds the things to `out` from place `from` on and returns the new count. `first` is the number of the
 /// level's first model. What does not fit is left out.
 pub fn draw(things: [Thing], first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 {

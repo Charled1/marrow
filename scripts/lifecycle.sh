@@ -3,15 +3,15 @@
 # Sends the app to the background and back 20 times. Fails on a crash, a missed window or growing memory.
 # The rounds run on the phone itself, so a dropped adb connection does not cut them short.
 set -euo pipefail
-P=org.bloodengine.demo
-T=/data/local/tmp/bloodengine-lifecycle
+P=io.github.charled1.marrow
+T=/data/local/tmp/marrow-lifecycle
 adb shell "cat > $T.sh" <<EOF
 open() { monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
 pss() { dumpsys meminfo $P | grep -m1 'TOTAL PSS' | tr -s ' ' | cut -d' ' -f4; }
 rm -f $T.txt; logcat -c; open; sleep 2
 pid=\$(pidof $P); before=\$(pss)
 i=0; while [ \$i -lt 20 ]; do input keyevent KEYCODE_HOME; sleep 0.9; open; sleep 0.8; i=\$((i+1)); done; sleep 2.5
-after=\$(pss); logcat -d -s 'BloodEngine:*' > $T.log
+after=\$(pss); logcat -d -s 'Marrow:*' > $T.log
 echo "\$(grep -c 'window closed' $T.log) \$(grep -c 'window .* open,' $T.log) \$(grep -c 'sound open,.*AAUDIO_OK' $T.log) \$(grep -ciE 'failed|gl error 0x[1-9]|sound trap [1-9]' $T.log) \$before \$after \$pid \$(pidof $P)" > $T.tmp
 mv $T.tmp $T.txt
 EOF

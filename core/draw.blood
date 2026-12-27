@@ -105,6 +105,34 @@ pub fn view_through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspe
     }
 }
 
+/// The way from the eye through a point of the screen. `x` and `y` are in screen heights from the top left.
+fn through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspect: f32, x: f32, y: f32) -> engine.space.V3 {
+    let ahead = engine.space.unit(engine.space.sub(target, eye))
+    let right = engine.space.unit(engine.space.cross(ahead, v3(0.0, 1.0, 0.0)))
+    let up = engine.space.cross(right, ahead)
+    // The angle belongs to the shorter side of the screen, as in `engine.space.perspective`.
+    let half = (l.angle * 0.5).tan() * (if aspect > 1.0 { 1.0 } else { 1.0 / aspect })
+    let across = engine.space.scale(right, (x * 2.0 - aspect) * half)
+    engine.space.unit(engine.space.add(ahead, engine.space.add(across, engine.space.scale(up, (1.0 - y * 2.0) * half))))
+}
+
+/// The place at `height` that a point of the screen shows, for choosing things by touch. Nothing when
+/// the finger is on the sky.
+pub fn ground(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspect: f32, x: f32, y: f32, height: f32) -> Option<engine.space.V3> {
+    let way = through(l, eye, target, aspect, x, y)
+    if way.y.abs() < 0.0001 { return .None }
+    let far = (height - eye.y) / way.y
+    if far <= 0.0 || far > l.far { .None } else { .Some(engine.space.add(eye, engine.space.scale(way, far))) }
+}
+
+/// Where a place of the world is on the screen, in screen heights, for a sign above a thing. Nothing
+/// when it is behind the camera.
+pub fn on_screen(view: View, aspect: f32, p: engine.space.V3) -> Option<(f32, f32)> {
+    let c = engine.space.apply(view.clip, engine.space.v4(p.x, p.y, p.z, 1.0))
+    if c.w <= 0.0 { return .None }
+    .Some(((c.x / c.w * 0.5 + 0.5) * aspect, 0.5 - c.y / c.w * 0.5))
+}
+
 priv fn blank() -> Vertex { corner(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0)) }
 
 test "every cube face points outwards and winds counter-clockwise" {
@@ -118,4 +146,18 @@ test "every cube face points outwards and winds counter-clockwise" {
         assert engine.space.dot(turn, out[i].normal) > 0.0
         assert engine.space.dot(at, out[i].normal) > 0.0
     }
+}
+
+test "a touched place is drawn where the finger was, on wide and tall screens" {
+    let eye = v3(-3.0, 12.0, 9.0)
+    let target = v3(1.0, 0.0, -2.0)
+    for aspect in [2.0f32, 1.0, 0.5] {
+        for (x, y) in [(0.5f32, 0.5f32), (0.2, 0.9), (0.8, 0.6)] {
+            let .Some(p) = ground(NEARBY, eye, target, aspect, x * aspect, y, 0.5) else { assert false; return }
+            assert (p.y - 0.5).abs() < 0.001
+            let .Some((a, b)) = on_screen(view(eye, target, aspect, v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 0.0), 5.0), aspect, p) else { assert false; return }
+            assert (a - x * aspect).abs() < 0.001 && (b - y).abs() < 0.001
+        }
+    }
+    assert ground(NEARBY, eye, v3(0.0, 40.0, 0.0), 1.0, 0.5, 0.1, 0.0) is .None
 }

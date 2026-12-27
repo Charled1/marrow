@@ -13,7 +13,7 @@
 #include "save.h"
 #include "sound.h"
 
-#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "BloodEngine", __VA_ARGS__)
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "Marrow", __VA_ARGS__)
 
 typedef struct {
     struct android_app *app;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// Saves the open Unity scene as one .glb for blood-engine. Needs the package com.unity.cloud.gltfast.
-// Put this folder in Assets/ and choose Tools > Export scene for blood-engine, or without a window:
-//   Unity -batchmode -projectPath PROJECT -executeMethod ExportForBlood.Batch -scene Assets/Main.unity -glb out.glb
+// Saves the open Unity scene as one .glb for Marrow. Needs the package com.unity.cloud.gltfast.
+// Put this folder in Assets/ and choose Tools > Export scene for Marrow, or without a window:
+//   Unity -batchmode -projectPath PROJECT -executeMethod ExportForMarrow.Batch -scene Assets/Main.unity -glb out.glb
 // Without -quit: the script closes Unity itself when the file is written.
 using System;
 using System.Linq;
@@ -13,12 +13,12 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-public static class ExportForBlood
+public static class ExportForMarrow
 {
-    [MenuItem("Tools/Export scene for blood-engine")]
+    [MenuItem("Tools/Export scene for Marrow")]
     static async void Menu()
     {
-        var path = EditorUtility.SaveFilePanel("Export for blood-engine", "", SceneManager.GetActiveScene().name, "glb");
+        var path = EditorUtility.SaveFilePanel("Export for Marrow", "", SceneManager.GetActiveScene().name, "glb");
         if (path.Length > 0) Debug.Log(await Write(path) ? "Wrote " + path : "The export failed; see the messages above.");
     }
 

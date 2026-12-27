@@ -12,6 +12,7 @@ const PICTURES: u64 = 16
 /// Past these the file is refused instead of filling the memory.
 const MESH: u64 = 3000000
 const VISITS: u64 = 100000
+const MARKS: u64 = 1000
 
 /// Why a scene cannot be taken in, in plain words.
 pub struct Refused { why: str }
@@ -21,7 +22,9 @@ pub struct Model { name: str, file: Vec<u8>, triangles: u64 }
 
 pub struct Placed { name: str, thing: engine.level.Thing }
 
-pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3> }
+pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked> }
+
+pub struct Marked { name: str, mark: engine.level.Mark }
 
 /// Where the file's first camera stands, a point ahead of it, and its angle from bottom to top.
 @derive(Copy)
@@ -34,7 +37,7 @@ struct Found { name: str, mesh: u64, skinned: bool, at: engine.space.Mat4 }
 struct Kind { mesh: u64, shape: engine.space.Mat4, first: u32, count: u32, low: engine.space.V3, high: engine.space.V3 }
 
 /// What the walk through the file met besides things.
-struct Seen { found: Vec<Found>, camera: Option<Camera>, sun: Option<engine.space.V3> }
+struct Seen { found: Vec<Found>, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked> }
 
 /// Whether a node carries a lamp that shines evenly from one side, like the sun.
 fn sunny(doc: std.json.Cursor, node: std.json.Cursor) -> bool fails { std.json.Bad } {
@@ -63,6 +66,12 @@ fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Seen,
         out.camera = .Some(Camera { eye, ahead: engine.space.sub(eye, engine.space.scale(back, 10.0)), angle })
     }
     if out.sun is .None && sunny(doc, node)? { out.sun = .Some(back) }
+    // An object that holds nothing marks a place.
+    if out.marks.len() < MARKS && node.opt_field("mesh")? is .None && node.opt_field("camera")? is .None && node.opt_field("children")? is .None && node.opt_field("extensions")? is .None {
+        let name = if node.opt_field("name")? is .Some(n) { tidy(n.as_str()?) } else { "mark" }
+        let p = axis(at.d)
+        out.marks.push(Marked { name, mark: engine.level.Mark { x: p.x, y: p.y, z: p.z, angle: at.c.x.atan2(at.c.z) } })
+    }
     if node.opt_field("children")? is .Some(found) {
         let children = found
         while children.next_elem()? is .Some(child) { walk(doc, child.as_u64()?, at, mut out, depth + 1, mut visits)? }
@@ -197,13 +206,15 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     let doc = std.json.Cursor.new(file[json..json_end])
     let bin = file[data..data_end]
     engine.glb.plain(doc)?
-    let seen = Seen { found: [], camera: .None, sun: .None }
+    let seen = Seen { found: [], camera: .None, sun: .None, marks: [] }
     let visits = 0u64
     let roots = doc.field("scenes")?.index(doc.u64_or("scene", 0)?)?.field("nodes")?
     while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut seen, 0, mut visits)? }
 
     let kinds: Vec<Kind> = []
-    let out = Level { models: [], things: [], skinned: [], flat: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun }
+    let out = Level { models: [], things: [], skinned: [], flat: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [] }
+    // The bones of a skeleton are empty objects too, but no places.
+    if doc.opt_field("skins")? is .None { out.marks = std.mem.take(mut seen.marks) }
     for f in seen.found {
         if f.skinned {
             out.skinned.push(f.name.clone())
@@ -307,6 +318,21 @@ pub fn source(level: Level, game: str, from: str) -> str {
     if level.sun is .Some(d) {
         s.push("\n/// The direction towards the sun.\n")
         point(mut s, "SUN", d)
+    }
+    if level.marks.len() > 0 {
+        s.push("\n/// The empty objects of the scene, such as starting places and paths.\npub const MARKS: [engine.level.Mark; ${level.marks.len()}] = [\n")
+        for m in level.marks {
+            s.push("    engine.level.Mark { x: ")
+            short(mut s, m.mark.x)
+            s.push(", y: ")
+            short(mut s, m.mark.y)
+            s.push(", z: ")
+            short(mut s, m.mark.z)
+            s.push(", angle: ")
+            short(mut s, m.mark.angle)
+            s.push(" }, // ${m.name}\n")
+        }
+        s.push("]\n")
     }
     s.push("\n/// Model files of the level; an empty name ends the list.\npub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { \"\" } }\n\n/// Adds the level to `out` from place `from` on. `first` is the number of its first model.\npub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }\n")
     s

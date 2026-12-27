@@ -78,6 +78,9 @@ yard.location, yard.rotation_euler = (-6, -1, 0), (0, 0, 0.6)
 bpy.context.collection.objects.link(yard)
 for i in range(3):
     copy(wall, f"Post {i}", (i * 1.2, 0, 0), size=(0.2, 0.2, 1.1), parent=yard)
+start = bpy.data.objects.new("Start", None)  # an empty that marks a place
+start.location, start.rotation_euler = (1, -5, 0), (0, 0, math.pi / 2)
+bpy.context.collection.objects.link(start)
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 eye = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
 for o in (sun, eye):

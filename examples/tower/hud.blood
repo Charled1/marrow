@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Everything flat: hearts, the wave, the two tower cards, and the panels before, between and after games.
+namespace tower.hud;
+
+pub const TITLE: u32 = 0
+pub const PLAY: u32 = 1
+pub const PAUSED: u32 = 2
+pub const WON: u32 = 3
+pub const LOST: u32 = 4
+
+/// Parts that can be touched.
+pub const NOTHING: u32 = 0
+pub const PAUSE: u32 = 1
+pub const FIRST: u32 = 2
+pub const SECOND: u32 = 3
+const CARD_QUICK: u32 = 4
+const CARD_SLOW: u32 = 5
+
+/// What a touch asked for.
+pub const START: u32 = 1
+pub const GO_ON: u32 = 2
+pub const LEAVE: u32 = 3
+pub const STOP: u32 = 4
+
+/// `chosen` is the kind of tower to build. `show` runs from zero to one while a panel comes in, `hurt`
+/// back to zero after a life is lost, `news` after a wave has begun.
+@repr(C) @derive(Copy)
+pub struct Hud { phase: u32, chosen: u32, held: u32, finger: u32, show: f32, hurt: f32, news: f32, turkish: u32 }
+
+/// Colours by the job they do, taken from the level itself.
+const INK: engine.space.V4 = engine.space.V4 { x: 0.17, y: 0.16, z: 0.27, w: 1.0 }
+const PAPER: engine.space.V4 = engine.space.V4 { x: 1.0, y: 0.957, z: 0.878, w: 1.0 }
+const EDGE: engine.space.V4 = engine.space.V4 { x: 0.87, y: 0.67, z: 0.52, w: 1.0 }
+const ACTION: engine.space.V4 = engine.space.V4 { x: 0.80, y: 0.22, z: 0.43, w: 1.0 }
+const ACTION_EDGE: engine.space.V4 = engine.space.V4 { x: 0.58, y: 0.13, z: 0.31, w: 1.0 }
+const CHOSEN: engine.space.V4 = engine.space.V4 { x: 0.16, y: 0.55, z: 0.43, w: 1.0 }
+const GONE: engine.space.V4 = engine.space.V4 { x: 1.0, y: 0.957, z: 0.878, w: 0.28 }
+const NIGHT: engine.space.V4 = engine.space.V4 { x: 0.17, y: 0.16, z: 0.27, w: 0.78 }
+const DUSK: engine.space.V4 = engine.space.V4 { x: 0.17, y: 0.16, z: 0.27, w: 0.45 }
+const GOLD: engine.space.V4 = engine.space.V4 { x: 0.93, y: 0.80, z: 0.22, w: 1.0 }
+const PINK: engine.space.V4 = engine.space.V4 { x: 0.93, y: 0.36, z: 0.55, w: 1.0 }
+
+pub fn start(turkish: bool) -> Hud {
+    Hud { phase: TITLE, chosen: tower.rules.NONE, held: NOTHING, finger: 0, show: 0.0, hurt: 0.0, news: 0.0, turkish: if turkish { 1 } else { 0 } }
+}
+
+fn say(h: Hud, move english: str, move turkish: str) -> str { if h.turkish == 1 { turkish } else { english } }
+
+/// Sizes are for a wide screen; a tall one shrinks them all.
+fn unit(aspect: f32) -> f32 { if aspect < 0.86 { aspect / 0.86 } else { 1.0 } }
+
+pub fn change(mut h: Hud, phase: u32) {
+    h.phase = phase
+    h.held = NOTHING
+    h.show = 0.0
+    if phase == TITLE { h.chosen = tower.rules.NONE }
+}
+
+pub fn step(mut h: Hud, dt: f32) {
+    h.show = if h.show + dt / 0.35 > 1.0 { 1.0 } else { h.show + dt / 0.35 }
+    h.hurt = if h.hurt - dt / 0.6 < 0.0 { 0.0 } else { h.hurt - dt / 0.6 }
+    h.news = if h.news - dt / 1.8 < 0.0 { 0.0 } else { h.news - dt / 1.8 }
+}
+
+/// From this shape on, the hearts, the cards and the pause button fit beside each other.
+pub const ROOMY: f32 = 1.75
+const WIDE: f32 = 0.76
+const HIGH: f32 = 0.60
+
+/// The panel of pause and the two endings. It rises the last bit of its way.
+fn panel(h: Hud, aspect: f32) -> engine.ui.Rect {
+    let k = unit(aspect)
+    let rest = 1.0 - h.show
+    engine.ui.rect((aspect - WIDE * k) * 0.5, 0.5 - HIGH * 0.5 * k + rest * rest * 0.08 * k, WIDE * k, HIGH * k)
+}
+
+/// Where a part is now; empty when this phase does not have it.
+fn place(h: Hud, part: u32, aspect: f32) -> engine.ui.Rect {
+    let k = unit(aspect)
+    let none = engine.ui.rect(-9.0, -9.0, 0.0, 0.0)
+    if h.phase == PLAY {
+        // Where they cover no spot: over the hills when there is room beside the hearts, else at the bottom.
+        let high = aspect >= ROOMY
+        let y = if high { 0.035f32 } else { 1.0 - (0.05 + 0.17) * k }
+        let middle = if high { aspect * 0.5 + 0.24 } else { aspect * 0.5 }
+        return match part {
+            PAUSE => engine.ui.rect(aspect - 0.17 * k, 0.04 * k, 0.13 * k, 0.13 * k),
+            CARD_QUICK => engine.ui.rect(middle - 0.41 * k, y, 0.40 * k, 0.17 * k),
+            CARD_SLOW => engine.ui.rect(middle + 0.01 * k, y, 0.40 * k, 0.17 * k),
+            _ => none,
+        }
+    }
+    if h.phase == TITLE { return if part == FIRST { engine.ui.rect(aspect * 0.5 - 0.22 * k, 0.74, 0.44 * k, 0.14 * k) } else { none } }
+    let p = panel(h, aspect)
+    match part {
+        FIRST => engine.ui.rect(p.x + 0.08 * k, p.y + 0.27 * k, p.wide - 0.16 * k, 0.13 * k),
+        SECOND => engine.ui.rect(p.x + 0.08 * k, p.y + 0.43 * k, p.wide - 0.16 * k, 0.11 * k),
+        _ => none,
+    }
+}
+
+/// What letting go of a part does. A chosen tower stays chosen, to build another.
+fn press(mut h: Hud, part: u32) -> u32 {
+    if part == CARD_QUICK || part == CARD_SLOW {
+        let kind = if part == CARD_QUICK { tower.rules.QUICK } else { tower.rules.SLOW }
+        h.chosen = if h.chosen == kind { tower.rules.NONE } else { kind }
+        return 0
+    }
+    if part == PAUSE { return STOP }
+    if part == SECOND { return LEAVE }
+    if h.phase == PAUSED { GO_ON } else { START }
+}
+
+/// Takes a finger event. Returns whether the game must not see it, and what was asked for or zero.
+pub fn pointer(mut h: Hud, id: u32, phase: u32, x: f32, y: f32, aspect: f32) -> (bool, u32) {
+    let covered = h.phase != PLAY
+    if phase == engine.orbit.DOWN {
+        if h.held != NOTHING { return (true, 0) }
+        for part in [PAUSE, FIRST, SECOND, CARD_QUICK, CARD_SLOW] {
+            if !engine.ui.holds(place(h, part, aspect), x, y) { continue }
+            h.held = part
+            h.finger = id
+            return (true, 0)
+        }
+        return (covered, 0)
+    }
+    if h.held == NOTHING || h.finger != id { return (covered, 0) }
+    if phase != engine.orbit.UP { return (true, 0) }
+    let part = h.held
+    h.held = NOTHING
+    // Sliding off before letting go takes the touch back.
+    if engine.ui.holds(engine.ui.grown(place(h, part, aspect), 0.02), x, y) { (true, press(mut h, part)) } else { (true, 0) }
+}
+
+fn digit(n: u32) -> str {
+    match n % 10 { 0 => "0", 1 => "1", 2 => "2", 3 => "3", 4 => "4", 5 => "5", 6 => "6", 7 => "7", 8 => "8", _ => "9" }
+}
+
+/// A word and a number after it, from the left. Returns where it ends.
+fn counted(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], word: str, number: u32, x: f32, y: f32, size: f32, c: engine.space.V4) -> f32 {
+    engine.ui.line(mut out, mut n, font, word, x, y, size, engine.ui.LEFT, c)
+    let pen = x + engine.ui.width(font, word, size)
+    let part = 1u32
+    while number / part >= 10 { part = part * 10 }
+    while part > 0 {
+        let d = digit(number / part)
+        engine.ui.line(mut out, mut n, font, d, pen, y, size, engine.ui.LEFT, c)
+        pen = pen + engine.ui.width(font, d, size)
+        part = part / 10
+    }
+    pen
+}
+
+/// Two round shoulders over rows that grow narrower.
+fn heart(mut out: [engine.ui.Quad], mut n: u64, x: f32, y: f32, size: f32, c: engine.space.V4) {
+    let r = size * 0.27
+    // Whole colours only, because the pieces cover each other.
+    engine.ui.circle(mut out, mut n, x - r * 0.92, y - size * 0.17, r, c)
+    engine.ui.circle(mut out, mut n, x + r * 0.92, y - size * 0.17, r, c)
+    for i in 0..36 {
+        let down = i.to_f32() / 36.0
+        let half = size * 0.485 * (1.0 - down * down * 0.35 - down * 0.62)
+        engine.ui.plate(mut out, mut n, engine.ui.rect(x - half, y + size * (-0.10 + down * 0.52), half * 2.0, size * 0.04), size * 0.02, c)
+    }
+}
+
+/// A tower seen from above, pointing up.
+fn picture(mut out: [engine.ui.Quad], mut n: u64, kind: u32, x: f32, y: f32, k: f32) {
+    if kind == tower.rules.QUICK {
+        engine.ui.circle(mut out, mut n, x, y + 0.012 * k, 0.046 * k, EDGE)
+        engine.ui.plate(mut out, mut n, engine.ui.rect(x - 0.008 * k, y - 0.055 * k, 0.016 * k, 0.07 * k), 0.004 * k, INK)
+        engine.ui.circle(mut out, mut n, x, y + 0.012 * k, 0.030 * k, PINK)
+        engine.ui.circle(mut out, mut n, x, y + 0.012 * k, 0.012 * k, PAPER)
+        return
+    }
+    engine.ui.circle(mut out, mut n, x, y + 0.012 * k, 0.050 * k, engine.ui.color(0.45, 0.70, 0.78, 1.0))
+    for side in [-0.017f32, 0.017] { engine.ui.plate(mut out, mut n, engine.ui.rect(x + (side - 0.011) * k, y - 0.048 * k, 0.022 * k, 0.05 * k), 0.004 * k, INK) }
+    engine.ui.plate(mut out, mut n, engine.ui.rect(x - 0.034 * k, y - 0.018 * k, 0.068 * k, 0.060 * k), 0.012 * k, GOLD)
+}
+
+fn card(h: Hud, part: u32, font: [engine.font.Glyph], aspect: f32, mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(aspect)
+    let quick = part == CARD_QUICK
+    let kind = if quick { tower.rules.QUICK } else { tower.rules.SLOW }
+    let on = h.chosen == kind
+    let r = place(h, part, aspect)
+    // A chosen card stands up a little.
+    let r = engine.ui.rect(r.x, r.y - (if on { 0.014 * k } else { 0.0f32 }) + (if h.held == part { 0.008 * k } else { 0.0f32 }), r.wide, r.high)
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(r.x, r.y + 0.012 * k, r.wide, r.high), 0.035 * k, 0.025 * k, DUSK)
+    if on { engine.ui.plate(mut out, mut n, engine.ui.grown(r, 0.009 * k), 0.044 * k, CHOSEN) }
+    engine.ui.plate(mut out, mut n, r, 0.035 * k, PAPER)
+    picture(mut out, mut n, kind, r.x + 0.078 * k, r.y + r.high * 0.5, k)
+    let x = r.x + 0.15 * k
+    engine.ui.line(mut out, mut n, font, if quick { say(h, "Long", "Uzun") } else { say(h, "Twin", "Çift") }, x, r.y + 0.062 * k, 0.056 * k, engine.ui.LEFT, INK)
+    engine.ui.line(mut out, mut n, font, if quick { say(h, "far, quick", "uzak, hızlı") } else { say(h, "near, slow", "yakın, yavaş") }, x, r.y + 0.115 * k, 0.040 * k, engine.ui.LEFT, engine.ui.faded(INK, 0.80))
+}
+
+/// A button whose lower edge shows until a finger pushes it down.
+fn button(h: Hud, part: u32, font: [engine.font.Glyph], text: str, aspect: f32, mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(aspect)
+    let r = place(h, part, aspect)
+    let push = if h.held == part { 0.010 * k } else { 0.0f32 }
+    let face = engine.ui.rect(r.x, r.y + push, r.wide, r.high - 0.012 * k)
+    engine.ui.plate(mut out, mut n, r, 0.04 * k, ACTION_EDGE)
+    engine.ui.plate(mut out, mut n, face, 0.04 * k, ACTION)
+    engine.ui.line(mut out, mut n, font, text, r.x + r.wide * 0.5, face.y + face.high * 0.5, 0.062 * k, engine.ui.MIDDLE, PAPER)
+}
+
+/// Letters with their own shadow, readable on any ground.
+fn bold(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], text: str, x: f32, y: f32, size: f32, show: f32) {
+    engine.ui.line(mut out, mut n, font, text, x, y + size * 0.07, size, engine.ui.MIDDLE, engine.ui.faded(INK, show))
+    engine.ui.line(mut out, mut n, font, text, x, y, size, engine.ui.MIDDLE, engine.ui.faded(PAPER, show))
+}
+
+fn playing(h: Hud, w: tower.rules.World, font: [engine.font.Glyph], aspect: f32, mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(aspect)
+    // Hearts and how many are stopped share one strip.
+    let label = say(h, "Stopped ", "Durdurulan ")
+    let size = 0.048 * k
+    let wide = 0.30 * k + engine.ui.width(font, label, size) + engine.ui.width(font, "8/8", size)
+    engine.ui.plate(mut out, mut n, engine.ui.rect(0.04 * k, 0.05 * k, wide, 0.11 * k), 0.055 * k, NIGHT)
+    for i in 0..tower.rules.LIVES {
+        let x = (0.095 + i.to_f32() * 0.066) * k
+        let left = i < w.lives
+        let beat = if i == w.lives { h.hurt } else { 0.0f32 }
+        if beat > 0.0 {
+            heart(mut out, mut n, x, 0.107 * k, (0.058 + beat * 0.03) * k, PINK)
+        } else {
+            heart(mut out, mut n, x, 0.107 * k, 0.058 * k, if left { PINK } else { engine.ui.color(0.36, 0.34, 0.45, 1.0) })
+        }
+    }
+    let end = counted(mut out, mut n, font, label, w.stopped, 0.285 * k, 0.105 * k, size, PAPER)
+    let _ = counted(mut out, mut n, font, "/", tower.rules.GOAL, end, 0.105 * k, size, PAPER)
+
+    let r = place(h, PAUSE, aspect)
+    let r = if h.held == PAUSE { engine.ui.grown(r, -0.006 * k) } else { r }
+    engine.ui.plate(mut out, mut n, r, r.wide, NIGHT)
+    for x in [-0.019f32, 0.019] {
+        engine.ui.plate(mut out, mut n, engine.ui.rect(r.x + r.wide * 0.5 + (x - 0.0085) * k, r.y + r.high * 0.5 - 0.0225 * k, 0.017 * k, 0.045 * k), 0.006 * k, PAPER)
+    }
+    if h.hurt > 0.0 { engine.ui.plate(mut out, mut n, engine.ui.rect(0.0, 0.0, aspect, 1.0), 0.0, engine.ui.faded(ACTION, h.hurt * 0.22)) }
+    if h.news > 0.0 {
+        let show = if h.news < 0.3 { h.news / 0.3 } else if h.news > 0.9 { (1.0 - h.news) / 0.1 } else { 1.0f32 }
+        let size = 0.12 * k
+        let word = say(h, "Wave ", "Dalga ")
+        let x = (aspect - engine.ui.width(font, word, size) - engine.ui.width(font, digit(w.wave), size)) * 0.5
+        let y = if aspect < 1.2 { 0.28 * k } else { 0.42f32 }
+        let _ = counted(mut out, mut n, font, word, w.wave, x, y + size * 0.07, size, engine.ui.faded(INK, show))
+        let _ = counted(mut out, mut n, font, word, w.wave, x, y, size, engine.ui.faded(PAPER, show))
+    }
+    card(h, CARD_QUICK, font, aspect, mut out, mut n)
+    card(h, CARD_SLOW, font, aspect, mut out, mut n)
+    // The next thing to do, until the first tower stands.
+    let built = false
+    for t in w.towers { if t.kind != tower.rules.NONE { built = true } }
+    if built { return }
+    let text = if h.chosen == tower.rules.NONE { say(h, "Choose a tower", "Bir kule seç") } else { say(h, "Now touch a bright square", "Şimdi parlak bir kareye dokun") }
+    let size = 0.050 * k
+    let wide = engine.ui.width(font, text, size) + 0.08 * k
+    let r = if aspect >= ROOMY {
+        engine.ui.rect(aspect * 0.5 + 0.24 - wide * 0.5, 0.235, wide, 0.09)
+    } else { engine.ui.rect((aspect - wide) * 0.5, 1.0 - 0.345 * k, wide, 0.09 * k) }
+    engine.ui.plate(mut out, mut n, r, r.high, NIGHT)
+    engine.ui.line(mut out, mut n, font, text, r.x + r.wide * 0.5, r.y + r.high * 0.5, size, engine.ui.MIDDLE, PAPER)
+}
+
+/// How hurt an enemy is, above its head. `x` and `y` are where that is on the screen.
+pub fn health(mut out: [engine.ui.Quad], mut n: u64, x: f32, y: f32, left: f32, aspect: f32) {
+    let k = unit(aspect)
+    let r = engine.ui.rect(x - 0.036 * k, y - 0.008 * k, 0.072 * k, 0.016 * k)
+    engine.ui.plate(mut out, mut n, engine.ui.grown(r, 0.004 * k), r.high, INK)
+    engine.ui.plate(mut out, mut n, engine.ui.rect(r.x, r.y, r.wide * left, r.high), r.high, PINK)
+}
+
+pub fn draw(h: Hud, w: tower.rules.World, font: [engine.font.Glyph], aspect: f32, mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(aspect)
+    let middle = aspect * 0.5
+    if h.phase == PLAY {
+        playing(h, w, font, aspect, mut out, mut n)
+        return
+    }
+    if h.phase == TITLE {
+        bold(mut out, mut n, font, say(h, "Crystal", "Kristal"), middle, 0.5 - 0.30 * k, 0.21 * k, h.show)
+        bold(mut out, mut n, font, say(h, "Towers", "Kuleleri"), middle, 0.5 - 0.13 * k, 0.21 * k, h.show)
+        button(h, FIRST, font, say(h, "Play", "Oyna"), aspect, mut out, mut n)
+        return
+    }
+    engine.ui.plate(mut out, mut n, engine.ui.rect(0.0, 0.0, aspect, 1.0), 0.0, engine.ui.faded(DUSK, h.show))
+    let p = panel(h, aspect)
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(p.x, p.y + 0.025 * k, p.wide, p.high), 0.07 * k, 0.05 * k, engine.ui.faded(NIGHT, h.show * 0.7))
+    engine.ui.plate(mut out, mut n, p, 0.07 * k, PAPER)
+    let title = if h.phase == PAUSED { say(h, "Paused", "Mola") } else if h.phase == WON { say(h, "You held!", "Dayandın!") } else { say(h, "They got through", "Geçtiler") }
+    engine.ui.line(mut out, mut n, font, title, middle, p.y + 0.11 * k, 0.092 * k, engine.ui.MIDDLE, INK)
+    if h.phase == PAUSED {
+        let word = say(h, "Wave ", "Dalga ")
+        let number = if w.wave == 0 { 1u32 } else { w.wave }
+        let x = middle - (engine.ui.width(font, word, 0.05 * k) + engine.ui.width(font, digit(number), 0.05 * k)) * 0.5
+        let _ = counted(mut out, mut n, font, word, number, x, p.y + 0.20 * k, 0.05 * k, engine.ui.faded(INK, 0.80))
+    } else {
+        let word = say(h, "Stopped ", "Durdurulan ")
+        let size = 0.05 * k
+        let x = middle - (engine.ui.width(font, word, size) + engine.ui.width(font, "8/8", size)) * 0.5
+        let end = counted(mut out, mut n, font, word, w.stopped, x, p.y + 0.20 * k, size, engine.ui.faded(INK, 0.80))
+        let _ = counted(mut out, mut n, font, "/", tower.rules.GOAL, end, p.y + 0.20 * k, size, engine.ui.faded(INK, 0.80))
+    }
+    button(h, FIRST, font, if h.phase == PAUSED { say(h, "Go on", "Devam et") } else { say(h, "Play again", "Yeniden oyna") }, aspect, mut out, mut n)
+    let r = place(h, SECOND, aspect)
+    if h.held == SECOND { engine.ui.plate(mut out, mut n, r, 0.04 * k, engine.ui.faded(EDGE, 0.5)) }
+    engine.ui.line(mut out, mut n, font, say(h, "Main menu", "Ana menü"), middle, r.y + r.high * 0.5, 0.054 * k, engine.ui.MIDDLE, INK)
+}
+
+priv fn touch(mut h: Hud, part: u32, aspect: f32) -> u32 {
+    let r = place(h, part, aspect)
+    let (a, _) = pointer(mut h, 3, 0, r.x + r.wide * 0.5, r.y + r.high * 0.5, aspect)
+    let (b, asked) = pointer(mut h, 3, 2, r.x + r.wide * 0.5, r.y + r.high * 0.5, aspect)
+    assert a && b
+    asked
+}
+
+test "every phase has the choices of the first game, on wide and tall screens" {
+    for aspect in [2.2f32, 1.5, 0.45] {
+        let h = start(false)
+        assert touch(mut h, FIRST, aspect) == START
+        change(mut h, PLAY)
+        assert touch(mut h, CARD_QUICK, aspect) == 0 && h.chosen == tower.rules.QUICK
+        assert touch(mut h, CARD_SLOW, aspect) == 0 && h.chosen == tower.rules.SLOW
+        assert touch(mut h, CARD_SLOW, aspect) == 0 && h.chosen == tower.rules.NONE
+        assert touch(mut h, PAUSE, aspect) == STOP
+        change(mut h, PAUSED)
+        assert touch(mut h, FIRST, aspect) == GO_ON && touch(mut h, SECOND, aspect) == LEAVE
+        change(mut h, LOST)
+        assert touch(mut h, FIRST, aspect) == START && touch(mut h, SECOND, aspect) == LEAVE
+    }
+}
+
+test "the level gets the fingers only while playing, and only beside the cards" {
+    let h = start(true)
+    let (taken, _) = pointer(mut h, 0, 0, 0.1, 0.5, 2.0)
+    assert taken
+    change(mut h, PLAY)
+    let (taken, _) = pointer(mut h, 0, 0, 0.1, 0.5, 2.0)
+    assert !taken
+}
+
+test "every part lies on the screen" {
+    for aspect in [2.2f32, 1.33, 0.7, 0.45] {
+        for phase in [TITLE, PLAY, PAUSED] {
+            let h = start(false)
+            change(mut h, phase)
+            for part in [PAUSE, FIRST, SECOND, CARD_QUICK, CARD_SLOW] {
+                let r = place(h, part, aspect)
+                assert r.x < -1.0 || (r.x > 0.0 && r.y > 0.0 && r.x + r.wide < aspect && r.y + r.high < 1.0)
+            }
+        }
+    }
+}

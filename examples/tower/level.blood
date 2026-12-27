@@ -1,0 +1,243 @@
+// Made from main.glb by tools/convert. Import again instead of changing it by hand.
+/// The things of a level and where they stand.
+namespace tower.level;
+
+pub const MODELS: u32 = 19
+const FILES: [str; 19] = [
+    "level_cube.glb",
+    "level_tile.glb",
+    "level_tile_endroundspawn.glb",
+    "level_tile_straight.glb",
+    "level_tile_cornersquare.glb",
+    "level_tile_2.glb",
+    "level_tile_hill.glb",
+    "level_rocks.glb",
+    "level_tile_hill_2.glb",
+    "level_rocks_2.glb",
+    "level_detail_dirtlarge.glb",
+    "level_crystal.glb",
+    "level_crystal_2.glb",
+    "level_crystal_3.glb",
+    "level_rocks_3.glb",
+    "level_detail_treelarge.glb",
+    "level_detail_treelarge_2.glb",
+    "level_detail_treelarge_3.glb",
+    "level_detail_treelarge_4.glb",
+]
+pub const THINGS: [engine.level.Thing; 177] = [
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 0.0001, angle: 0.0, size: 2.5198 }, // node
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 0.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 5.0001, angle: 0.0, size: 2.5198 }, // node_1
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 5.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -5.0, y: 0.0, z: 0.0001, angle: 0.0, size: 2.5198 }, // node_2
+    engine.level.Thing { model: 1, x: -5.0, y: -0.55, z: 0.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 10.0001, angle: 0.0, size: 2.5198 }, // node_4
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 10.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 15.0001, angle: 0.0, size: 2.5198 }, // node_5
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 15.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -5.0, y: 0.0, z: 10.0001, angle: 0.0, size: 2.5198 }, // node_6
+    engine.level.Thing { model: 1, x: -5.0, y: -0.55, z: 10.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -5.0, y: 0.0, z: 15.0001, angle: 0.0, size: 2.5198 }, // node_7
+    engine.level.Thing { model: 1, x: -5.0, y: -0.55, z: 15.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -10.0, y: 0.0, z: 0.0001, angle: 0.0, size: 2.5198 }, // node_8
+    engine.level.Thing { model: 1, x: -10.0, y: -0.55, z: 0.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -15.0, y: 0.0, z: 0.0001, angle: 0.0, size: 2.5198 }, // node_10
+    engine.level.Thing { model: 1, x: -15.0, y: -0.55, z: 0.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -10.0, y: 0.0, z: 10.0001, angle: 0.0, size: 2.5198 }, // node_12
+    engine.level.Thing { model: 1, x: -10.0, y: -0.55, z: 10.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -10.0, y: 0.0, z: 15.0001, angle: 0.0, size: 2.5198 }, // node_13
+    engine.level.Thing { model: 1, x: -10.0, y: -0.55, z: 15.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 20.0001, angle: 0.0, size: 2.5198 }, // node_16
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 20.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 25.0001, angle: 0.0, size: 2.5198 }, // node_17
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 25.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 30.0001, angle: 0.0, size: 2.5198 }, // node_20
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 30.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: 0.0, y: 0.0, z: 35.0001, angle: 0.0, size: 2.5198 }, // node_21
+    engine.level.Thing { model: 1, x: 0.0, y: -0.55, z: 35.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -5.0, y: 0.0, z: 35.0001, angle: 0.0, size: 2.5198 }, // node_23
+    engine.level.Thing { model: 1, x: -5.0, y: -0.55, z: 35.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -10.0, y: 0.0, z: 25.0001, angle: 0.0, size: 2.5198 }, // node_25
+    engine.level.Thing { model: 1, x: -10.0, y: -0.55, z: 25.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -15.0, y: 0.0, z: 25.0001, angle: 0.0, size: 2.5198 }, // node_27
+    engine.level.Thing { model: 1, x: -15.0, y: -0.55, z: 25.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -10.0, y: 0.0, z: 35.0001, angle: 0.0, size: 2.5198 }, // node_29
+    engine.level.Thing { model: 1, x: -10.0, y: -0.55, z: 35.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -15.0, y: 0.0, z: 35.0001, angle: 0.0, size: 2.5198 }, // node_31
+    engine.level.Thing { model: 1, x: -15.0, y: -0.55, z: 35.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 0.0001, angle: 0.0, size: 2.5198 }, // node_32
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 0.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 5.0001, angle: 0.0, size: 2.5198 }, // node_33
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 5.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 10.0001, angle: 0.0, size: 2.5198 }, // node_34
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 10.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 15.0001, angle: 0.0, size: 2.5198 }, // node_35
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 15.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 20.0001, angle: 0.0, size: 2.5198 }, // node_36
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 20.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 25.0001, angle: 0.0, size: 2.5198 }, // node_37
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 25.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 30.0001, angle: 0.0, size: 2.5198 }, // node_38
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 30.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 0, x: -20.0, y: 0.0, z: 35.0001, angle: 0.0, size: 2.5198 }, // node_39
+    engine.level.Thing { model: 1, x: -20.0, y: -0.55, z: 35.0001, angle: 0.0, size: 5.0 }, // tile
+    engine.level.Thing { model: 2, x: -5.0337, y: -0.5494, z: 4.9983, angle: -1.5708, size: 5.0664 }, // tile_endroundspawn
+    engine.level.Thing { model: 3, x: -9.9567, y: -0.5494, z: 4.9993, angle: -1.5708, size: 5.0664 }, // tile_straight
+    engine.level.Thing { model: 4, x: -14.9537, y: -0.5494, z: 4.9993, angle: 0.0, size: 5.0665 }, // tile_cornersquare
+    engine.level.Thing { model: 3, x: -14.9537, y: -0.5494, z: 9.9993, angle: 0.0, size: 5.0664 }, // tile_straight_1
+    engine.level.Thing { model: 3, x: -14.9537, y: -0.5494, z: 14.9993, angle: 0.0, size: 5.0664 }, // tile_straight_2
+    engine.level.Thing { model: 3, x: -4.9537, y: -0.5495, z: 24.9993, angle: 0.0, size: 5.0664 }, // tile_straight_3
+    engine.level.Thing { model: 3, x: -9.9537, y: -0.5495, z: 19.9993, angle: -1.5708, size: 5.0664 }, // tile_straight_4
+    engine.level.Thing { model: 3, x: -9.9537, y: -0.5495, z: 29.9993, angle: -1.5708, size: 5.0664 }, // tile_straight_5
+    engine.level.Thing { model: 2, x: -15.0337, y: -0.5495, z: 29.9993, angle: 1.5708, size: 5.0664 }, // tile_endroundspawn_1
+    engine.level.Thing { model: 4, x: -14.9537, y: -0.5495, z: 19.9993, angle: 1.5708, size: 5.0665 }, // tile_cornersquare_1
+    engine.level.Thing { model: 4, x: -4.9537, y: -0.5495, z: 19.9993, angle: -1.5708, size: 5.0665 }, // tile_cornersquare_2
+    engine.level.Thing { model: 4, x: -4.9537, y: -0.5495, z: 29.9993, angle: 3.1416, size: 5.0665 }, // tile_cornersquare_3
+    engine.level.Thing { model: 5, x: 5.1, y: -0.35, z: -22.0, angle: 0.0, size: 21.2532 }, // tile
+    engine.level.Thing { model: 5, x: 5.1, y: -0.35, z: 57.0, angle: 0.0, size: 21.2532 }, // tile_1
+    engine.level.Thing { model: 5, x: 31.1, y: -0.35, z: 18.0, angle: 0.0, size: 21.2532 }, // tile_2
+    engine.level.Thing { model: 5, x: -51.9, y: -0.35, z: 18.0, angle: 0.0, size: 21.2532 }, // tile_3
+    engine.level.Thing { model: 6, x: 9.0, y: -7.0, z: -4.0, angle: 0.0, size: 12.5992 }, // tile_hill
+    engine.level.Thing { model: 7, x: 9.0, y: -3.0, z: -4.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 8, x: 4.0, y: -2.0, z: -10.0, angle: 0.0, size: 10.0 }, // tile_hill_1
+    engine.level.Thing { model: 9, x: 4.0, y: 0.0, z: -10.0, angle: 0.0, size: 10.2584 }, // rocks
+    engine.level.Thing { model: 6, x: 9.4, y: -4.0, z: -12.0, angle: 0.0, size: 12.5992 }, // tile_hill_2
+    engine.level.Thing { model: 7, x: 9.4, y: 0.0, z: -12.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 14.4, y: -4.0, z: -6.0, angle: 0.0, size: 12.5992 }, // tile_hill_3
+    engine.level.Thing { model: 7, x: 14.4, y: 0.0, z: -6.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 15.4, y: -4.0, z: 0.0, angle: 0.0, size: 12.5992 }, // tile_hill_4
+    engine.level.Thing { model: 7, x: 15.4, y: 0.0, z: 0.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 20.4, y: -4.0, z: 6.0, angle: 0.0, size: 12.5992 }, // tile_hill_5
+    engine.level.Thing { model: 7, x: 20.4, y: 0.0, z: 6.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 6.4, y: -4.0, z: -17.0, angle: 0.0, size: 12.5992 }, // tile_hill_6
+    engine.level.Thing { model: 7, x: 6.4, y: 0.0, z: -17.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 11.4, y: -4.0, z: -10.0, angle: 0.0, size: 12.5992 }, // tile_hill_7
+    engine.level.Thing { model: 7, x: 11.4, y: 0.0, z: -10.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 11.4, y: -3.8, z: -17.0, angle: 0.0, size: 12.5992 }, // tile_hill_8
+    engine.level.Thing { model: 7, x: 11.4, y: 0.2, z: -17.0, angle: 0.0, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 8, x: 0.0, y: -2.0, z: -17.0, angle: 0.0, size: 10.0 }, // tile_hill_9
+    engine.level.Thing { model: 9, x: 0.0, y: 0.0, z: -17.0, angle: 0.0, size: 10.2584 }, // rocks
+    engine.level.Thing { model: 6, x: 12.8, y: -4.0, z: -20.4, angle: 0.8264, size: 12.5992 }, // tile_hill_10
+    engine.level.Thing { model: 7, x: 12.8, y: 0.0, z: -20.4, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: -0.091, y: -4.0, z: -24.1176, angle: 0.8264, size: 12.5992 }, // tile_hill_11
+    engine.level.Thing { model: 7, x: -0.091, y: 0.0, z: -24.1176, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 7.7096, y: -4.0, z: -23.7298, angle: 0.8264, size: 12.5992 }, // tile_hill_12
+    engine.level.Thing { model: 7, x: 7.7096, y: 0.0, z: -23.7298, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: 20.6006, y: -4.0, z: -20.0121, angle: 0.8264, size: 12.5992 }, // tile_hill_13
+    engine.level.Thing { model: 7, x: 20.6006, y: 0.0, z: -20.0121, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: -5.8011, y: -4.0, z: -25.2989, angle: 0.8264, size: 12.5992 }, // tile_hill_14
+    engine.level.Thing { model: 7, x: -5.8011, y: 0.0, z: -25.2989, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 6, x: -2.4134, y: -3.8, z: -28.9763, angle: 0.8264, size: 12.5992 }, // tile_hill_15
+    engine.level.Thing { model: 7, x: -2.4134, y: 0.2, z: -28.9763, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 8, x: -10.1374, y: -2.0, z: -20.5918, angle: 0.8264, size: 10.0 }, // tile_hill_16
+    engine.level.Thing { model: 9, x: -10.1374, y: 0.0, z: -20.5918, angle: 0.8264, size: 10.2584 }, // rocks
+    engine.level.Thing { model: 6, x: 8.0, y: -4.0, z: -31.9, angle: 0.8264, size: 12.5992 }, // tile_hill_17
+    engine.level.Thing { model: 7, x: 8.0, y: 0.0, z: -31.9, angle: 0.8264, size: 12.9248 }, // rocks
+    engine.level.Thing { model: 10, x: 12.3, y: 0.18, z: 38.2, angle: 0.0, size: 10.4004 }, // detail_dirtlarge
+    engine.level.Thing { model: 11, x: 12.2902, y: 0.4538, z: 31.0036, angle: 1.1815, size: 2.04 }, // crystal
+    engine.level.Thing { model: 12, x: 11.4493, y: 0.2524, z: 31.4724, angle: 1.1815, size: 1.5708 }, // crystal_1
+    engine.level.Thing { model: 13, x: 12.1339, y: 0.2158, z: 31.6898, angle: 2.11, size: 3.0 }, // crystal_2
+    engine.level.Thing { model: 14, x: 12.0, y: 0.2, z: 31.1, angle: 1.1815, size: 3.0775 }, // rocks
+    engine.level.Thing { model: 15, x: -6.96, y: 0.5, z: 49.4, angle: 0.0, size: 4.3089 }, // detail_treelarge
+    engine.level.Thing { model: 16, x: -12.21, y: 0.5, z: 45.63, angle: 0.0, size: 3.3019 }, // detail_treelarge_1
+    engine.level.Thing { model: 15, x: -9.58, y: 0.5, z: 43.18, angle: 0.0, size: 4.3089 }, // detail_treelarge_2
+    engine.level.Thing { model: 15, x: -7.2837, y: 0.5, z: 42.95, angle: 0.0, size: 4.3089 }, // detail_treelarge_3
+    engine.level.Thing { model: 15, x: -14.1365, y: 0.5, z: 46.0156, angle: 0.4973, size: 4.3089 }, // detail_treelarge_4
+    engine.level.Thing { model: 15, x: -9.82, y: 0.5, z: 47.01, angle: 0.4973, size: 4.3089 }, // detail_treelarge_5
+    engine.level.Thing { model: 15, x: -6.11, y: 0.5, z: 46.79, angle: 0.4973, size: 4.3089 }, // detail_treelarge_6
+    engine.level.Thing { model: 15, x: -0.8111, y: 0.5, z: 44.2617, angle: 0.4973, size: 4.3089 }, // detail_treelarge_7
+    engine.level.Thing { model: 16, x: -11.18, y: 0.5, z: 50.7, angle: 0.0, size: 3.3019 }, // detail_treelarge_8
+    engine.level.Thing { model: 16, x: -5.11, y: 0.5, z: 42.19, angle: 0.0, size: 3.3019 }, // detail_treelarge_9
+    engine.level.Thing { model: 17, x: -3.8115, y: 0.36, z: 53.837, angle: 0.9829, size: 4.652 }, // detail_treelarge_10
+    engine.level.Thing { model: 18, x: -1.1121, y: 0.36, z: 50.274, angle: 0.9829, size: 3.5648 }, // detail_treelarge_11
+    engine.level.Thing { model: 17, x: -1.5462, y: 0.36, z: 46.508, angle: 0.9829, size: 4.652 }, // detail_treelarge_12
+    engine.level.Thing { model: 17, x: 3.94, y: 0.36, z: 43.56, angle: 0.9829, size: 4.652 }, // detail_treelarge_13
+    engine.level.Thing { model: 17, x: 2.3101, y: 0.36, z: 51.532, angle: 1.4802, size: 4.652 }, // detail_treelarge_14
+    engine.level.Thing { model: 17, x: 5.771, y: 0.36, z: 48.133, angle: 1.4802, size: 4.652 }, // detail_treelarge_15
+    engine.level.Thing { model: 17, x: 7.8514, y: 0.36, z: 44.615, angle: 1.4802, size: 4.652 }, // detail_treelarge_16
+    engine.level.Thing { model: 17, x: 17.9, y: 0.36, z: 44.0, angle: 1.4802, size: 4.652 }, // detail_treelarge_17
+    engine.level.Thing { model: 18, x: 2.17, y: 0.36, z: 55.18, angle: 0.9829, size: 3.5648 }, // detail_treelarge_18
+    engine.level.Thing { model: 18, x: 0.3571, y: 0.36, z: 41.867, angle: 0.9829, size: 3.5648 }, // detail_treelarge_19
+    engine.level.Thing { model: 17, x: 5.0871, y: 0.36, z: 60.222, angle: 0.9829, size: 4.652 }, // detail_treelarge_20
+    engine.level.Thing { model: 18, x: 7.7865, y: 0.36, z: 56.659, angle: 0.9829, size: 3.5648 }, // detail_treelarge_21
+    engine.level.Thing { model: 17, x: 7.3524, y: 0.36, z: 52.893, angle: 0.9829, size: 4.652 }, // detail_treelarge_22
+    engine.level.Thing { model: 17, x: 12.8386, y: 0.36, z: 49.945, angle: 0.9829, size: 4.652 }, // detail_treelarge_23
+    engine.level.Thing { model: 17, x: 11.2087, y: 0.36, z: 57.917, angle: 1.4802, size: 4.652 }, // detail_treelarge_24
+    engine.level.Thing { model: 17, x: 14.6696, y: 0.36, z: 54.518, angle: 1.4802, size: 4.652 }, // detail_treelarge_25
+    engine.level.Thing { model: 17, x: 16.75, y: 0.36, z: 51.0, angle: 1.4802, size: 4.652 }, // detail_treelarge_26
+    engine.level.Thing { model: 17, x: 13.6023, y: 0.36, z: 45.466, angle: 1.4802, size: 4.652 }, // detail_treelarge_27
+    engine.level.Thing { model: 18, x: 16.9103, y: 0.36, z: 57.809, angle: 0.9829, size: 3.5648 }, // detail_treelarge_28
+    engine.level.Thing { model: 18, x: 9.2557, y: 0.36, z: 48.252, angle: 0.9829, size: 3.5648 }, // detail_treelarge_29
+    engine.level.Thing { model: 17, x: -7.65, y: 0.36, z: 53.35, angle: 0.9829, size: 4.652 }, // detail_treelarge_30
+    engine.level.Thing { model: 17, x: -5.11, y: 0.36, z: 55.45, angle: 1.4802, size: 4.652 }, // detail_treelarge_31
+    engine.level.Thing { model: 18, x: -5.2501, y: 0.36, z: 59.098, angle: 0.9829, size: 3.5648 }, // detail_treelarge_32
+    engine.level.Thing { model: 17, x: -2.333, y: 0.36, z: 64.14, angle: 0.9829, size: 4.652 }, // detail_treelarge_33
+    engine.level.Thing { model: 18, x: 0.3664, y: 0.36, z: 60.577, angle: 0.9829, size: 3.5648 }, // detail_treelarge_34
+    engine.level.Thing { model: 17, x: -0.0677, y: 0.36, z: 56.811, angle: 0.9829, size: 4.652 }, // detail_treelarge_35
+    engine.level.Thing { model: 17, x: 3.7886, y: 0.36, z: 61.835, angle: 1.4802, size: 4.652 }, // detail_treelarge_36
+    engine.level.Thing { model: 17, x: 7.2495, y: 0.36, z: 58.436, angle: 1.4802, size: 4.652 }, // detail_treelarge_37
+    engine.level.Thing { model: 18, x: 9.4902, y: 0.36, z: 61.727, angle: 0.9829, size: 3.5648 }, // detail_treelarge_38
+    engine.level.Thing { model: 17, x: 9.0738, y: 0.36, z: 66.218, angle: 0.9829, size: 4.652 }, // detail_treelarge_39
+    engine.level.Thing { model: 17, x: 14.56, y: 0.36, z: 63.27, angle: 0.9829, size: 4.652 }, // detail_treelarge_40
+    engine.level.Thing { model: 17, x: 12.9301, y: 0.36, z: 71.242, angle: 1.4802, size: 4.652 }, // detail_treelarge_41
+    engine.level.Thing { model: 17, x: 16.391, y: 0.36, z: 67.843, angle: 1.4802, size: 4.652 }, // detail_treelarge_42
+    engine.level.Thing { model: 17, x: 18.4714, y: 0.36, z: 64.325, angle: 1.4802, size: 4.652 }, // detail_treelarge_43
+    engine.level.Thing { model: 17, x: 19.79, y: 0.36, z: 59.2, angle: 1.4802, size: 4.652 }, // detail_treelarge_44
+    engine.level.Thing { model: 17, x: 14.79, y: 0.36, z: 59.66, angle: -0.3795, size: 4.652 }, // detail_treelarge_45
+    engine.level.Thing { model: 17, x: 20.1197, y: 0.36, z: 67.7022, angle: -0.3795, size: 4.652 }, // detail_treelarge_46
+    engine.level.Thing { model: 17, x: 10.59, y: 0.36, z: 65.81, angle: 0.1178, size: 4.652 }, // detail_treelarge_47
+    engine.level.Thing { model: 17, x: 16.0246, y: 0.36, z: 70.4399, angle: 0.1178, size: 4.652 }, // detail_treelarge_48
+    engine.level.Thing { model: 17, x: 19.897, y: 0.36, z: 71.7472, angle: 0.1178, size: 4.652 }, // detail_treelarge_49
+    engine.level.Thing { model: 17, x: 25.1839, y: 0.36, z: 71.9767, angle: 0.1178, size: 4.652 }, // detail_treelarge_50
+    engine.level.Thing { model: 11, x: 6.2993, y: 0.4538, z: -0.6681, angle: 0.0, size: 2.04 }, // crystal
+    engine.level.Thing { model: 12, x: 5.5464, y: 0.2524, z: -1.2681, angle: 0.0, size: 1.5708 }, // crystal_1
+    engine.level.Thing { model: 13, x: 5.6052, y: 0.2158, z: -0.5523, angle: 0.9285, size: 3.0 }, // crystal_2
+    engine.level.Thing { model: 14, x: 6.1, y: 0.2, z: -0.9, angle: 0.0, size: 3.0775 }, // rocks
+    engine.level.Thing { model: 11, x: -0.5807, y: 0.4538, z: -4.3881, angle: 0.0, size: 2.04 }, // crystal
+    engine.level.Thing { model: 12, x: -1.3336, y: 0.2524, z: -4.9881, angle: 0.0, size: 1.5708 }, // crystal_1
+    engine.level.Thing { model: 13, x: -1.2748, y: 0.2158, z: -4.2723, angle: 0.9285, size: 3.0 }, // crystal_2
+    engine.level.Thing { model: 14, x: -0.78, y: 0.2, z: -4.62, angle: 0.0, size: 3.0775 }, // rocks
+    engine.level.Thing { model: 11, x: -16.8807, y: 0.4538, z: 28.1819, angle: 0.0, size: 2.04 }, // crystal
+    engine.level.Thing { model: 12, x: -17.6336, y: 0.2524, z: 27.5819, angle: 0.0, size: 1.5708 }, // crystal_1
+    engine.level.Thing { model: 13, x: -17.5748, y: 0.2158, z: 28.2977, angle: 0.9285, size: 3.0 }, // crystal_2
+    engine.level.Thing { model: 14, x: -17.08, y: 0.2, z: 27.95, angle: 0.0, size: 3.0775 }, // rocks
+    engine.level.Thing { model: 10, x: 17.5, y: 0.18, z: 10.9, angle: 0.0, size: 10.4004 }, // detail_dirtlarge_1
+]
+
+/// The camera of the scene: where it stands, a point ahead of it, and its angle from bottom to top.
+pub const EYE: engine.space.V3 = engine.space.V3 { x: -25.7, y: 20.9, z: 17.6001 }
+pub const AHEAD: engine.space.V3 = engine.space.V3 { x: -19.5755, y: 12.9949, z: 17.6001 }
+pub const ANGLE: f32 = 1.0472
+
+/// The direction towards the sun.
+pub const SUN: engine.space.V3 = engine.space.V3 { x: -0.3575, y: 0.8129, z: 0.4597 }
+
+/// The empty objects of the scene, such as starting places and paths.
+pub const MARKS: [engine.level.Mark; 20] = [
+    engine.level.Mark { x: 0.0, y: 0.0, z: 0.0001, angle: 0.0 }, // gamemanager
+    engine.level.Mark { x: -10.0, y: 0.0, z: 5.0001, angle: 0.0 }, // ground
+    engine.level.Mark { x: -5.0, y: 0.0, z: 25.0001, angle: -1.5708 }, // ground_2
+    engine.level.Mark { x: -12.0, y: 0.0, z: 30.0001, angle: 0.0 }, // ground_3
+    engine.level.Mark { x: -15.0, y: 0.0, z: 14.5001, angle: -1.5708 }, // ground_4
+    engine.level.Mark { x: -10.0, y: 0.0, z: 20.0001, angle: 0.0 }, // ground_5
+    engine.level.Mark { x: -5.4137, y: -2.1895, z: 18.6193, angle: 0.0 }, // groundplane
+    engine.level.Mark { x: -5.0, y: 2.5, z: 5.0001, angle: 0.0 }, // spawner
+    engine.level.Mark { x: -15.0, y: 2.5, z: 30.0001, angle: 0.0 }, // finish
+    engine.level.Mark { x: -15.0, y: 1.5, z: 5.0001, angle: 0.0 }, // waypoint
+    engine.level.Mark { x: -15.0, y: 1.5, z: 20.0001, angle: 0.0 }, // waypoint_1
+    engine.level.Mark { x: -5.0, y: 1.5, z: 20.0001, angle: 0.0 }, // waypoint_2
+    engine.level.Mark { x: -5.0, y: 1.5, z: 30.0001, angle: 0.0 }, // waypoint_3
+    engine.level.Mark { x: -15.0, y: 1.5, z: 30.0001, angle: 0.0 }, // waypoint_4
+    engine.level.Mark { x: -320.0, y: 417.0652, z: 0.0, angle: 0.0 }, // waveannouncer
+    engine.level.Mark { x: 113.54, y: -25.99, z: -13.0, angle: 0.0 }, // text
+    engine.level.Mark { x: 113.615, y: -25.99, z: -13.0, angle: 0.0 }, // text
+    engine.level.Mark { x: -451.0, y: 414.7, z: 0.0, angle: 0.0 }, // lives
+    engine.level.Mark { x: -538.0, y: 411.0, z: 0.0, angle: 0.0 }, // heart
+    engine.level.Mark { x: 0.0, y: 0.0, z: 0.0001, angle: 0.0 }, // eventsystem
+]
+
+/// Model files of the level; an empty name ends the list.
+pub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { "" } }
+
+/// Adds the level to `out` from place `from` on. `first` is the number of its first model.
+pub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }

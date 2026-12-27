@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MPL-2.0
+Package {
+    name: "tower"
+    entry: "tower.exports"
+    caps: []
+    deps: [Dep { name: "engine", caps: [] }]
+    ffi: Ffi { symbols: ["engine_*"] }
+}

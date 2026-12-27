@@ -102,7 +102,7 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         images.push("$comma{\"mimeType\":\"image/png\",\"bufferView\":${n + i}}")
         textures.push("$comma{\"source\":$i}")
     }
-    let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"blood-engine\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[$primitives]}],\"materials\":[$materials],"
+    let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"marrow\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[$primitives]}],\"materials\":[$materials],"
     if pictures.len() > 0 { json.push("\"images\":[$images],\"textures\":[$textures],") }
     json.push("\"accessors\":[$accessors],\"bufferViews\":[$views],\"buffers\":[{\"byteLength\":${bin.len()}}]}")
     let text = std.bytes.Bytes.new()

@@ -1,5 +1,5 @@
 {
-    "name": "ExportForBlood",
+    "name": "ExportForMarrow",
     "references": ["glTFast", "glTFast.Export"],
     "includePlatforms": ["Editor"]
 }

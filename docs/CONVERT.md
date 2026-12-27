@@ -1,4 +1,4 @@
-# Moving a game to blood-engine
+# Moving a game to Marrow
 
 This is the guide an AI assistant gets from the engine's MCP server, and it reads just as well for people.
 
@@ -15,13 +15,14 @@ what is left out. Never pretend something came over that did not.
 5. `add_file` for characters, single objects, sounds and the font. `check_file` explains any refusal.
 6. Write the rules in `scene.blood`, one at a time. Run `blood check` after each.
 7. Build and **look at the picture**: `scripts/windows.sh NAME --shot` writes `build/windows/shot.bmp`.
+   `host.exe --play steps.txt` also plays: a list of taps, waits and pictures.
 
 ## Getting a `.glb`
 
 | From | How |
 |---|---|
 | Blender | Export glTF Binary (`.glb`), with +Y up |
-| Unity | Add the free package `com.unity.cloud.gltfast`, copy the folder `tools/unity` into `Assets/`, open the scene and choose Tools > Export scene for blood-engine. `ExportForBlood.cs` also says how to do it without a window. Things that scripts create while the game runs are not in the scene: export their models one by one |
+| Unity | Add the free package `com.unity.cloud.gltfast`, copy the folder `tools/unity` into `Assets/`, open the scene and choose Tools > Export scene for Marrow. `ExportForMarrow.cs` also says how to do it without a window. Things that scripts create while the game runs are not in the scene: export their models one by one |
 | Godot 4 | Scene > Export As > glTF 2.0 Scene, as `.glb` |
 | Unreal | The glTF Exporter plugin, as `.glb` |
 | `.fbx`, `.obj`, `.blend`, `.usd`, `.stl`, `.ply` | `blender --background --factory-startup --python tools/to_glb.py -- in.fbx out.glb` |
@@ -38,6 +39,9 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | There | Here |
 |---|---|
 | Scene, level | `level.blood`, made by `import_scene`: a list of models and places |
+| Empty object used as a marker | `MARKS` in `level.blood`: spawn points, paths |
+| Raycast from the mouse to the ground | `engine.draw.ground`; `engine.draw.on_screen` goes the other way |
+| `Instantiate`, `Destroy` | A fixed list in `State` with a flag for each place in it |
 | Prefab, packed scene | A model and a small Blood function that places it |
 | GameObject, node, actor with a script | A struct in `State`, and a function that `step` calls |
 | `Start`, `_ready`, `BeginPlay` | `open` |
@@ -54,9 +58,9 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | Coroutine, timer | A number in `State` that `step` counts down |
 | Event, signal | A plain function call, or a value in `State` that the next step reads |
 
-Unity counts z forward and to the left hand, the engine counts z **towards** the player, like Blender's export. The exporters
-above already turn the models. Turn numbers you copy from scripts by hand: `z` becomes `-z`, and a heading in degrees becomes
-`-degrees * 3.14159 / 180`.
+**Numbers from scripts.** Unity is left-handed and the engine is not. `tools/unity` already mirrors the scene along x, so a place in a
+script changes in the same way: Unity's `(x, y, z)` is `(-x, y, z)` here, and a heading in degrees becomes `-degrees * 3.14159 / 180`.
+Forward stays `+z`. Sizes, speeds and times stay as they are. Check with one object you can find in both lists.
 
 ## What the engine cannot do yet
 
@@ -74,3 +78,6 @@ above already turn the models. Turn numbers you copy from scripts by hand: `z` b
 Read `blood guide` and `AGENTS.md` first; the language is young and changes. `let` makes a variable that may change, `const` a
 fixed one. There are no classes, no inheritance and no null: use structs, functions, `Option` and `match`. A number's type
 never changes by itself: write `n.to_f32()`. Copy what `examples/farm/scene.blood` does before inventing something.
+
+`examples/tower` is a whole game moved this way: `level.blood` came from the converter, `rules.blood` holds what the Unity scripts
+did, with tests and without a screen, and `scene.blood` joins the two.

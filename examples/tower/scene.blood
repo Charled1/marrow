@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: MPL-2.0
+/// A Unity tower-defence game moved to Marrow: the level comes from the converter, the rules are in
+/// `rules.blood` and the signs in `hud.blood`. This file joins them: camera, fingers and drawing.
+namespace tower.scene;
+
+/// Everything the scene remembers. `aim` is one more than the spot under the finger, `finger` who holds it.
+@repr(C)
+pub struct State { world: tower.rules.World, hud: tower.hud.Hud, clock: engine.clock.Clock, aspect: f32, aim: u32, finger: u32, holding: u32 }
+
+pub const NAME: str = "tower"
+const LEVEL: u32 = engine.draw.MODELS + 6
+const ENEMY: u32 = engine.draw.MODELS + 0
+const BULLET: u32 = engine.draw.MODELS + 1
+/// The base and the head of the quick tower, then of the slow one.
+const TOWERS: u32 = engine.draw.MODELS + 2
+/// The slabs to build on are the things of the level with this model.
+const SPOT: u32 = 0
+/// The marks of the level where the path begins; the last one is the finish.
+const SPAWNER: u64 = 7
+const FINISH: u64 = 8
+const BENDS: u64 = 9
+const WORLD_RADIUS: f32 = 45.0
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+fn mark(i: u64) -> engine.space.V3 {
+    let m = tower.level.MARKS[i]
+    v3(m.x, m.y, m.z)
+}
+
+/// A new game on the level the converter wrote.
+fn fresh() -> tower.rules.World {
+    let spots = [v3(0.0, 0.0, 0.0); 28]
+    let n = 0u64
+    for t in tower.level.THINGS {
+        if t.model != SPOT || n >= tower.rules.SPOTS { continue }
+        spots[n] = v3(t.x, t.y + 0.5, t.z)
+        n += 1
+    }
+    let path = [mark(SPAWNER); 7]
+    for i in 0..5 { path[i + 1] = mark(BENDS + i) }
+    path[6] = mark(FINISH)
+    tower.rules.start(spots, path)
+}
+
+/// Behind the title the game plays itself.
+fn demo() -> tower.rules.World {
+    let w = fresh()
+    for (spot, kind) in [(9u64, tower.rules.QUICK), (12, tower.rules.SLOW), (17, tower.rules.QUICK)] { let _ = tower.rules.build(mut w, spot, kind) }
+    w
+}
+
+pub fn open(mut s: State, _: u32, language: u32) {
+    s = State { world: demo(), hud: tower.hud.start(language == 0x7472), clock: engine.clock.start(), aspect: 1.0, aim: 0, finger: 0, holding: 0 }
+}
+
+fn let_go(mut s: State) {
+    s.aim = 0
+    s.holding = 0
+}
+
+/// The window is gone, so the game waits.
+pub fn release(mut s: State) {
+    let_go(mut s)
+    s.hud.held = tower.hud.NOTHING
+    if s.hud.phase == tower.hud.PLAY { tower.hud.change(mut s.hud, tower.hud.PAUSED) }
+}
+
+@derive(Copy)
+struct Camera { eye: engine.space.V3, target: engine.space.V3, lens: engine.draw.Lens }
+
+/// The camera of the first game on a wide screen. A narrower one sees the same width, and a tall one
+/// looks along the level instead of across it.
+fn camera(aspect: f32) -> Camera {
+    if aspect < 1.0 {
+        // Even the thinnest phone sees both sides of the level.
+        return Camera { eye: v3(-10.0, 60.0, 42.0), target: v3(-10.0, 0.0, 19.0), lens: engine.draw.Lens { angle: 0.44, far: 300.0, haze: 250.0 } }
+    }
+    let angle = tower.level.ANGLE
+    let target = tower.level.AHEAD
+    if aspect < tower.hud.ROOMY {
+        angle = 2.0 * ((angle * 0.5).tan() * tower.hud.ROOMY / aspect).atan()
+        // Looking lower leaves the bottom of the screen to the cards.
+        target.y = target.y - 1.6
+    }
+    Camera { eye: tower.level.EYE, target, lens: engine.draw.Lens { angle, far: 300.0, haze: 250.0 } }
+}
+
+/// One more than the spot at a point of the screen, or zero.
+fn spot_at(s: State, x: f32, y: f32) -> u32 {
+    let c = camera(s.aspect)
+    let .Some(p) = engine.draw.ground(c.lens, c.eye, c.target, s.aspect, x, y, 0.5) else { return 0 }
+    for i in 0..tower.rules.SPOTS {
+        let t = s.world.spots[i]
+        // The slabs are 4 wide with paths of 1 between them, so a finger always means the nearest.
+        if (t.x - p.x).abs() <= 2.5 && (t.z - p.z).abs() <= 2.5 { return i.to_u32() + 1 }
+    }
+    0
+}
+
+fn answer(mut s: State, asked: u32) {
+    if asked == 0 { return }
+    let_go(mut s)
+    if asked == tower.hud.START {
+        s.world = fresh()
+        tower.hud.change(mut s.hud, tower.hud.PLAY)
+        s.hud.chosen = tower.rules.NONE
+    } else if asked == tower.hud.LEAVE {
+        s.world = demo()
+        tower.hud.change(mut s.hud, tower.hud.TITLE)
+    } else { tower.hud.change(mut s.hud, if asked == tower.hud.STOP { tower.hud.PAUSED } else { tower.hud.PLAY }) }
+}
+
+/// While a tower is chosen, the slab under the finger lights up and letting go builds there.
+pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    let (taken, asked) = tower.hud.pointer(mut s.hud, id, phase, x, y, s.aspect)
+    answer(mut s, asked)
+    if taken || s.hud.chosen == tower.rules.NONE { return }
+    if phase == engine.orbit.DOWN && s.holding == 0 {
+        s.holding = 1
+        s.finger = id
+    }
+    if s.holding == 0 || s.finger != id { return }
+    s.aim = spot_at(s, x, y)
+    if phase != engine.orbit.UP { return }
+    if s.aim > 0 { let _ = tower.rules.build(mut s.world, s.aim.to_u64() - 1, s.hud.chosen) }
+    let_go(mut s)
+}
+
+/// Back pauses and goes on, leaves an ended game for the title, and leaves the game from there.
+pub fn back(mut s: State) -> bool {
+    if s.hud.phase == tower.hud.TITLE { return false }
+    answer(mut s, match s.hud.phase { tower.hud.PLAY => tower.hud.STOP, tower.hud.PAUSED => tower.hud.GO_ON, _ => tower.hud.LEAVE })
+    true
+}
+
+fn step(mut s: State) {
+    let lives = s.world.lives
+    let wave = s.world.wave
+    tower.rules.step(mut s.world, engine.clock.STEP)
+    if s.world.lives < lives { s.hud.hurt = 1.0 }
+    if s.world.wave > wave { s.hud.news = 1.0 }
+    let over = tower.rules.won(s.world) || tower.rules.lost(s.world)
+    if !over { return }
+    if s.hud.phase == tower.hud.TITLE {
+        s.world = demo()
+        return
+    }
+    // The last burst is seen before the sign comes.
+    for b in s.world.bursts { if b.live == 1 { return } }
+    let_go(mut s)
+    tower.hud.change(mut s.hud, if tower.rules.won(s.world) { tower.hud.WON } else { tower.hud.LOST })
+}
+
+fn between(a: engine.space.V3, b: engine.space.V3, t: f32) -> engine.space.V3 { engine.space.add(a, engine.space.scale(engine.space.sub(b, a), t)) }
+
+fn put(mut out: [engine.draw.Draw], mut n: u64, move d: engine.draw.Draw) {
+    if n >= out.len() { return }
+    out[n] = d
+    n += 1
+}
+
+fn grey(v: f32) -> engine.space.V3 { v3(v, v, v) }
+
+/// Small cubes that fly apart and fall. Nothing is remembered: a burst's age says where each is.
+fn sparks(b: tower.rules.Burst, mut out: [engine.draw.Draw], mut n: u64) {
+    let death = b.kind == tower.rules.DEATH
+    let count = if death { 14u32 } else { 6 }
+    let left = 1.0 - b.age / tower.rules.BURST[b.kind.to_u64()]
+    for i in 0..count {
+        let a = i.to_f32() * 2.39996
+        let pace = (if death { 5.0f32 } else { 4.0 }) + (i % 4).to_f32() * 1.3
+        let rise = (if death { 7.0f32 } else { 3.0 }) + (i % 3).to_f32() * 2.0
+        let at = engine.space.add(b.at, v3(a.sin() * pace * b.age, rise * b.age - 11.0 * b.age * b.age, a.cos() * pace * b.age))
+        let tint = if i % 3 == 0 { v3(0.93, 0.36, 0.55) } else if death { v3(0.89, 0.89, 0.32) } else { v3(1.0, 0.95, 0.85) }
+        put(mut out, mut n, move engine.draw.box(at, a + b.age * 6.0, (if death { 0.75f32 } else { 0.35 }) * left, tint))
+    }
+}
+
+/// A ring of stones as far as the tower would shoot.
+fn ring(at: engine.space.V3, reach: f32, mut out: [engine.draw.Draw], mut n: u64) {
+    for i in 0..48 {
+        let a = i.to_f32() * 6.2831855 / 48.0
+        put(mut out, mut n, move engine.draw.box(v3(at.x + a.sin() * reach, 0.75, at.z + a.cos() * reach), a, 0.34, v3(1.0, 0.96, 0.88)))
+    }
+}
+
+fn stand(kind: u32, at: engine.space.V3, angle: f32, size: f32, mut out: [engine.draw.Draw], mut n: u64) {
+    let first = TOWERS + (kind - tower.rules.QUICK) * 2
+    put(mut out, mut n, move engine.draw.thing(first, at, 0.0, size))
+    put(mut out, mut n, move engine.draw.thing(first + 1, at, angle, size))
+}
+
+/// Runs the steps that are due, then writes the camera, the things to draw and the signs.
+pub fn frame(
+    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
+) -> u32 {
+    s.aspect = aspect
+    tower.hud.step(mut s.hud, dt)
+    let runs = s.hud.phase == tower.hud.TITLE || s.hud.phase == tower.hud.PLAY
+    for _ in 0..(if runs { engine.clock.advance(mut s.clock, dt) } else { 0u32 }) { step(mut s) }
+    let t = engine.clock.part(s.clock)
+    let c = camera(aspect)
+    view = engine.draw.view_through(c.lens, c.eye, c.target, aspect, tower.level.SUN, v3(0.0, 0.0, 17.0), WORLD_RADIUS)
+
+    let n = tower.level.draw(LEVEL, mut out, 0).to_u64()
+    // More of the same grass, so no camera sees where the level ends.
+    put(mut out, mut n, move engine.draw.box(v3(0.0, -301.0, 17.0), 0.0, 600.0, v3(0.267, 0.709, 0.553)))
+    let choosing = s.hud.phase == tower.hud.PLAY && s.hud.chosen != tower.rules.NONE
+    if choosing {
+        let spot = 0u64
+        for i in 0..n {
+            if out[i].mesh != LEVEL + SPOT || spot >= tower.rules.SPOTS { continue }
+            if s.world.towers[spot].kind == tower.rules.NONE { out[i].tint = if s.aim.to_u64() == spot + 1 { v3(2.6, 3.3, 2.0) } else { v3(1.4, 2.6, 1.5) } }
+            spot += 1
+        }
+        if s.aim > 0 && s.world.towers[s.aim.to_u64() - 1].kind == tower.rules.NONE {
+            let at = s.world.spots[s.aim.to_u64() - 1]
+            stand(s.hud.chosen, at, 0.0, 1.0, mut out, mut n)
+            ring(at, tower.rules.kind(s.hud.chosen).reach, mut out, mut n)
+        }
+    }
+    for i in 0..tower.rules.SPOTS {
+        let w = s.world.towers[i]
+        if w.kind == tower.rules.NONE { continue }
+        // A new tower grows a little too big, then settles.
+        let a = if w.age < 0.3 { w.age / 0.3 } else { 1.0f32 }
+        let size = a * (1.0 + 0.6 * (1.0 - a))
+        stand(w.kind, s.world.spots[i], w.was + (w.angle - w.was) * t, 0.2 + 0.8 * size, mut out, mut n)
+    }
+    let q = 0u64
+    for e in s.world.enemies {
+        if e.serial == 0 { continue }
+        let at = between(e.was, e.at, t)
+        let to = engine.space.sub(s.world.path[e.next.to_u64()], e.at)
+        // Hopping is only for the eye; the rules walk straight.
+        let hop = (at.x * 0.9).sin() * (at.z * 0.9).sin()
+        put(mut out, mut n, move engine.draw.thing(ENEMY, v3(at.x, at.y + 0.25 * hop.abs(), at.z), to.x.atan2(to.z), 1.0))
+        if e.health < 100.0 && engine.draw.on_screen(view, aspect, v3(at.x, at.y + 2.4, at.z)) is .Some((x, y)) {
+            tower.hud.health(mut flat, mut q, x, y, e.health / 100.0, aspect)
+        }
+    }
+    for b in s.world.shots { if b.target != 0 { put(mut out, mut n, move engine.draw.thing(BULLET, between(b.was, b.at, t), 0.0, 1.6)) } }
+    for b in s.world.bursts { if b.live == 1 { sparks(b, mut out, mut n) } }
+    tower.hud.draw(s.hud, s.world, font, aspect, mut flat, mut q)
+    view.quads = q.to_u32()
+    n.to_u32()
+}
+
+/// Our own models, then the level's.
+pub fn model_name(id: u32) -> str {
+    match id {
+        0 => "enemy.glb", 1 => "bullet.glb", 2 => "quick_base.glb", 3 => "quick_head.glb", 4 => "slow_base.glb", 5 => "slow_head.glb",
+        _ => tower.level.model_name(id - 6),
+    }
+}
+
+pub fn font_name() -> str { "baloo2-bold.ttf" }
+
+/// The first game had neither sound nor a save, and its camera stood still.
+pub fn sound_name(_: u32) -> str { "" }
+pub fn keys(mut _: State, _: f32, _: f32) {}
+pub fn zoom(mut _: State, _: f32) {}
+pub fn save(_: State, mut _: [u8]) -> u32 { 0 }
+pub fn load(mut _: State, _: [u8]) {}
+pub fn save_due(mut _: State) -> bool { false }
+pub fn volume(_: State) -> f32 { 1.0 }
+pub fn loops(_: u32) -> bool { false }
+pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
+pub fn cues(mut _: State, mut _: [engine.sound.Cue]) -> u32 { 0 }
+
+test "the level has every spot, and a path that leads from the start to the finish" {
+    let w = fresh()
+    for a in 0..tower.rules.SPOTS { for b in 0..a { assert (w.spots[a].x - w.spots[b].x).abs() + (w.spots[a].z - w.spots[b].z).abs() > 4.0 } }
+    assert w.path[0].x == -5.0 && w.path[6].x == -15.0 && w.path[6].z > 29.0
+    let long = 0.0f32
+    for i in 0..6 {
+        let d = engine.space.sub(w.path[i + 1], w.path[i])
+        long = long + engine.space.dot(d, d).sqrt()
+    }
+    assert long > 54.0 && long < 58.0
+}
+
+test "a finger on a slab builds there, on wide and tall screens" {
+    for aspect in [2.2f32, 1.2, 0.45] {
+        let s = State { world: fresh(), hud: tower.hud.start(false), clock: engine.clock.start(), aspect, aim: 0, finger: 0, holding: 0 }
+        answer(mut s, tower.hud.START)
+        s.hud.chosen = tower.rules.QUICK
+        let c = camera(aspect)
+        let view = engine.draw.view_through(c.lens, c.eye, c.target, aspect, tower.level.SUN, v3(0.0, 0.0, 17.0), WORLD_RADIUS)
+        let i = 13u64
+        let .Some((x, y)) = engine.draw.on_screen(view, aspect, s.world.spots[i]) else { assert false; return }
+        assert x > 0.0 && x < aspect && y > 0.0 && y < 1.0
+        pointer(mut s, 0, 0, x, y)
+        assert s.aim == i.to_u32() + 1 && s.world.towers[i].kind == tower.rules.NONE
+        pointer(mut s, 0, 2, x, y)
+        assert s.world.towers[i].kind == tower.rules.QUICK && s.aim == 0
+    }
+}
+
+test "back pauses, goes on, and leaves from the title; losing the window pauses" {
+    let s = State { world: fresh(), hud: tower.hud.start(false), clock: engine.clock.start(), aspect: 2.0, aim: 0, finger: 0, holding: 0 }
+    assert !back(mut s)
+    answer(mut s, tower.hud.START)
+    assert back(mut s) && s.hud.phase == tower.hud.PAUSED
+    assert back(mut s) && s.hud.phase == tower.hud.PLAY
+    release(mut s)
+    assert s.hud.phase == tower.hud.PAUSED
+    answer(mut s, tower.hud.LEAVE)
+    assert s.hud.phase == tower.hud.TITLE
+}

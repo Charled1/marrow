@@ -27,7 +27,7 @@ jobs:
           blood lint
           blood test --engine vm
           # The exports are the same in every example, except for its name.
-          diff <(sed 's/farm/NAME/g' examples/farm/exports.blood) <(sed 's/cube/NAME/g' examples/cube/exports.blood)
+          for e in farm tower; do diff <(sed "s/$e/NAME/g" examples/$e/exports.blood) <(sed 's/cube/NAME/g' examples/cube/exports.blood); done
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp.sh && BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp-check.sh
   android:
     runs-on: ubuntu-24.04
@@ -37,6 +37,7 @@ jobs:
       - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
       - run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;36.0.0" > /dev/null
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh cube
+      - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh tower
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh farm
       - uses: actions/upload-artifact@v7
         with:
@@ -53,4 +54,5 @@ jobs:
       # Builds, then runs the thread and damaged-model checks. The runner has no OpenGL 3.3, so no picture.
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh cube
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/mcp.sh && BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" scripts/mcp-check.sh
+      - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh tower
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh farm

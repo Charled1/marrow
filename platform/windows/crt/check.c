@@ -165,6 +165,7 @@ static int check_save(const char *folder) {
     int bad = 0;
 #define EXPECT(what) do { if (!(what)) { printf("save: %s\n", #what); bad++; } } while (0)
     EXPECT(!save_load(s, error, sizeof error) && !error[0]); // nothing there yet
+    if (!engine_save(s, now, sizeof now)) { printf("saves: this game has none\n"); free(s); return bad != 0; }
     EXPECT(save_now(s, error, sizeof error));
     size_t first = get(current, one);
     // Something that ends up in the save changes.
