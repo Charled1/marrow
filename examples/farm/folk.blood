@@ -41,12 +41,13 @@ fn chance(mut luck: u32) -> f32 {
 }
 
 /// One step of the game. `near` is the farmer. Returns whether somebody greeted them just now.
-pub fn step(mut f: Folk, villager: engine.rig.Rig, hen: engine.rig.Rig, near: engine.walker.Walker, dt: f32) -> bool {
+pub fn step(mut f: Folk, villager: engine.rig.Rig, hen: engine.rig.Rig, near: engine.walker.Walker, land: engine.land.Land, dt: f32) -> bool {
     let greeted = false
     for i in 0..MANY {
         f.before[i] = f.now[i]
         let a = f.now[i]
         if i < VILLAGERS { if stroll(mut a, mut f.luck, villager, near, dt) { greeted = true } } else { scratch(mut a, mut f.luck, hen, near, dt) }
+        engine.land.climb(mut a.walker, f.before[i].walker, land)
         // Nobody walks through anybody.
         for k in 0..MANY { if k != i { engine.walker.avoid_post(mut a.walker, engine.walker.Post { x: f.now[k].walker.x, z: f.now[k].walker.z, radius: if k < VILLAGERS { 0.2 } else { 0.0 } }) } }
         f.now[i] = a
@@ -143,10 +144,11 @@ fn scratch(mut a: Soul, mut luck: u32, rig: engine.rig.Rig, near: engine.walker.
 }
 
 /// Keeps everybody out of the things of the farm.
-pub fn avoid(mut f: Folk, things: [engine.level.Thing], solids: [engine.level.Solid], world: engine.body.World, half: f32) {
+pub fn avoid(mut f: Folk, things: [engine.level.Thing], solids: [engine.level.Solid], world: engine.body.World, land: engine.land.Land, half: f32) {
     for i in 0..MANY {
-        engine.shove.clear(mut f.now[i].walker, world, 0.0)
-        engine.level.avoid(mut f.now[i].walker, things, solids, 0.0)
+        let floor = engine.land.height(land, f.now[i].walker.x, f.now[i].walker.z)
+        engine.shove.clear(mut f.now[i].walker, world, floor)
+        engine.level.avoid(mut f.now[i].walker, things, solids, floor)
         engine.walker.stay_within(mut f.now[i].walker, half)
     }
 }
@@ -158,14 +160,14 @@ pub fn meet(f: Folk, mut w: engine.walker.Walker) {
 
 /// Adds everybody to the draw list from `n` on, `t` of the way between the last two steps.
 pub fn draw(
-    f: Folk, t: f32, villager: u32, hen: u32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4],
+    f: Folk, land: engine.land.Land, t: f32, villager: u32, hen: u32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4],
     mut joints: [engine.space.Mat4], mut used: u32, mut out: [engine.draw.Draw], mut n: u64,
 ) {
     for i in 0..MANY {
         let mesh = if i < VILLAGERS { villager } else { hen }
         let w = engine.walker.between(f.before[i].walker, f.now[i].walker, t)
         let a = engine.act.between(f.before[i].act, f.now[i].act, t)
-        out[n] = engine.draw.thing(mesh, engine.space.v3(w.x, 0.0, w.z), w.facing, if i < VILLAGERS { 0.97 } else { 1.0 + (i % 3).to_f32() * 0.12 })
+        out[n] = engine.draw.thing(mesh, engine.space.v3(w.x, engine.land.height(land, w.x, w.z), w.z), w.facing, if i < VILLAGERS { 0.97 } else { 1.0 + (i % 3).to_f32() * 0.12 })
         out[n].skinned = engine.act.pose(a, rigs[mesh.to_u64()], baked, mut joints, mut used)
         // Same model, other clothes and feathers.
         out[n].tint = if i == 1 { engine.space.v3(1.0, 0.86, 0.80) } else if i == 4 { engine.space.v3(0.72, 0.50, 0.38) } else if i == 6 { engine.space.v3(0.50, 0.46, 0.46) } else { engine.space.v3(1.0, 1.0, 1.0) }
@@ -191,7 +193,7 @@ test "a villager waves once when the farmer comes near, and hens keep away" {
     far.x = 100.0
     let moved = false
     for _ in 0..900 {
-        assert !step(mut f, villager, hen, far, 1.0 / 60.0)
+        assert !step(mut f, villager, hen, far, engine.land.FLAT, 1.0 / 60.0)
         let (x, z) = HOMES[3]
         if (f.now[3].walker.x - x).abs() + (f.now[3].walker.z - z).abs() > 0.5 { moved = true }
     }
@@ -199,11 +201,11 @@ test "a villager waves once when the farmer comes near, and hens keep away" {
     let near = f.now[0].walker
     near.x = near.x + 1.0
     let waves = 0i32
-    for _ in 0..240 { if step(mut f, villager, hen, near, 1.0 / 60.0) { waves += 1 } }
+    for _ in 0..240 { if step(mut f, villager, hen, near, engine.land.FLAT, 1.0 / 60.0) { waves += 1 } }
     assert waves >= 1 && waves <= VILLAGERS.to_i32()
     // Stand on a hen's place: soon it is somewhere else.
     near = f.now[5].walker
-    for _ in 0..90 { let _ = step(mut f, villager, hen, near, 1.0 / 60.0) }
+    for _ in 0..90 { let _ = step(mut f, villager, hen, near, engine.land.FLAT, 1.0 / 60.0) }
     let x = f.now[5].walker.x - near.x
     let z = f.now[5].walker.z - near.z
     assert x * x + z * z > 2.0

@@ -53,7 +53,8 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | Point and spot lights | `import_scene` keeps them as `LAMPS` with place, colour, reach and cone, but not how bright they are; `engine.draw.shine` in `frame`, where they may also flicker or go out |
 | Emissive colour | Comes over by itself, but not from a picture; `glow` of an `engine.draw.Draw` turns it up and down |
 | Input, touch, mouse | `pointer` and `keys`; `engine.hands` gives a walking thumb and a looking thumb |
-| Character controller | `engine.walker`: walks on flat ground, and `avoid` in `level.blood` lets it slide along the level's things |
+| Character controller | `engine.walker` walks, `engine.land.climb` fits each step to uneven ground, and `avoid` in `level.blood` lets it slide along the level's things |
+| Terrain | Export it as a mesh. `import_scene` reads the height of uneven ground into `LAND` when other things stand on it: `engine.land.height` for feet, `engine.body.step_on` for loose things, `engine.land.over` for the camera |
 | Animator | Every clip in the character's `.glb`, by name: `engine.act.play` for what repeats, `once` for what does not, `go` for standing, walking and running by speed. States and transitions are plain code |
 | Audio source | `cues`, with loudness for left and right, and pitch |
 | Canvas, control nodes | `engine.ui` plates, buttons and text |
@@ -105,11 +106,11 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 
 ## What the engine cannot do yet
 
-- Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it, on flat ground, and pushes loose bodies through `engine.shove` (Unity: `CharacterController` with `OnControllerColliderHit` and `AddForce`). `engine.body.press` is a force for one step.
+- Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it and pushes loose bodies through `engine.shove` (Unity: `CharacterController` with `OnControllerColliderHit` and `AddForce`). `engine.body.press` is a force for one step.
 - Characters with more than 72 bones or 24 clips, two moves at once on different parts of the body, feet that fit the ground, shape keys.
 - Shadows of lamps, more than eight lamps on one thing, normal maps, metal, custom shaders. Materials that blend or cut come over by themselves; glass bends nothing, and only its front is drawn.
 - Particle systems do not come over, but `engine.puff` has smoke, dust, sparks and flames to start from (Unity: `ParticleSystem.Emit`). No pictures on particles and no collision.
-- Terrain tools, level of detail. The camera sees 80 m, with haze
+- Painting terrain, more than one terrain or caves and bridges in it, level of detail. The camera sees 80 m, with haze
   from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.
 - One model holds 21,845 triangles, 16 pictures of up to 2048 x 2048, and always repeats them. `import_scene` splits larger
   meshes by itself. A game holds 255 models and 1,024 things on screen.

@@ -180,6 +180,7 @@ fn import_scene(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } 
     for m in level.models { if m.solid.wide > 0.0 { solid += 1 } }
     s.push("$solid of the ${level.models.len()} models are solid, each measured between 0.3 and 0.6 m above its lowest point, so a tree is as wide as its trunk. See `SOLIDS`; the guide says how to change one.\n")
     if level.ground.len() > 0 { s.push("Taken for ground or a room, and not solid, because other things stand in it: ${std.text.join(level.ground, ", ")}.\n") }
+    if level.land is .Some(_) { s.push("The ground is uneven, and its shape is `LAND`, ${engine.land.SIDE} x ${engine.land.SIDE} heights. Right after `engine.walker.step`, call\n    engine.land.climb(mut s.walker, before, ${a.game}.level.LAND)\nwhere `before` is the walker as it was, and use engine.land.height(${a.game}.level.LAND, x, z) as the height of the feet, in the picture too.\n") }
     s.push("Places for the game's rules, such as where the player starts, are in `THINGS`, with the object's name beside each.\n")
     if level.camera is .Some(_) { s.push("\nThe scene's own camera is `EYE`, `AHEAD` and `ANGLE` in level.blood, for\n    engine.draw.view_through(engine.draw.Lens { angle: ${a.game}.level.ANGLE, far: 200.0, haze: 150.0 }, ${a.game}.level.EYE, ${a.game}.level.AHEAD, aspect, light, around, reach)\nwhere shadows are drawn within `reach` of `around`.\n") }
     if level.marks.len() > 0 { s.push("\n${level.marks.len()} empty objects, such as starting places and the bends of a path, are in `MARKS`.\n") }

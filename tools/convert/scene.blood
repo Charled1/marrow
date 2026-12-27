@@ -22,8 +22,9 @@ pub struct Model { name: str, file: Vec<u8>, triangles: u64, solid: engine.level
 
 pub struct Placed { name: str, thing: engine.level.Thing }
 
-/// `ground` names the models that others stand in, so they do not block the way.
-pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, ground: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked>, lamps: Vec<Lit> }
+/// `ground` names the models that others stand in, so they do not block the way, and `land` is their shape if it is
+/// not flat.
+pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, ground: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked>, lamps: Vec<Lit>, land: Option<engine.land.Land> }
 
 pub struct Marked { name: str, mark: engine.level.Mark }
 
@@ -239,7 +240,9 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut seen, 0, mut visits)? }
 
     let kinds: Vec<Kind> = []
-    let out = Level { models: [], things: [], skinned: [], flat: [], ground: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [], lamps: std.mem.take(mut seen.lamps) }
+    // The triangles of every large model, in case it is the ground.
+    let skins: Vec<Vec<engine.space.V3>> = []
+    let out = Level { models: [], things: [], skinned: [], flat: [], ground: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [], lamps: std.mem.take(mut seen.lamps), land: .None }
     // The bones of a skeleton are empty objects too, but no places.
     if doc.opt_field("skins")? is .None { out.marks = std.mem.take(mut seen.marks) }
     for f in seen.found {
@@ -272,6 +275,9 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
                 let to = reach(all, from)
                 let own = unused(out.models, name)
                 out.models.push(model(file, all[from..to], move own, engine.level.measure(all[from..to], low.y, high.y, size))?)
+                let skin: Vec<engine.space.V3> = []
+                if engine.level.wide(out.models[out.models.len() - 1].solid, size) { for v in all[from..to] { skin.push(v.at) } }
+                skins.push(skin)
                 if out.models.len() > MODELS { fail Refused { why: "it has more than $MODELS different models. Join small ones that never move apart" } }
                 from = to
             }
@@ -295,13 +301,19 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     }
     let all: Vec<engine.level.Thing> = []
     for p in out.things { all.push(p.thing) }
+    let floor: Vec<engine.space.V3> = []
     for t in all {
         let own = t.model.to_u64()
         if engine.level.ground(t, out.models[own].solid, all) {
             out.models[own].solid = engine.level.open()
             out.ground.push(out.models[own].name.clone())
         }
+        // Skins are only kept of what may be ground.
+        if out.models[own].solid.wide > 0.0 || skins[own].len() == 0 { continue }
+        let stand = engine.space.place(engine.space.v3(t.x, t.y, t.z), t.angle, t.size)
+        for p in skins[own] { floor.push(axis(engine.space.apply(stand, engine.space.v4(p.x, p.y, p.z, 1.0)))) }
     }
+    out.land = engine.land.measure(floor)
     out
 }
 
@@ -366,6 +378,11 @@ pub fn source(level: Level, game: str, from: str) -> str {
             s.push(" }, // ${l.name}\n")
         }
         s.push("]\n")
+    }
+    if level.land is .Some(l) {
+        s.push("\n/// The shape of the ground, for `engine.land`.\npub const LAND: engine.land.Land = ")
+        engine.land.write(mut s, l)
+        s.push("\n")
     }
     if level.marks.len() > 0 {
         s.push("\n/// The empty objects of the scene, such as starting places and paths.\npub const MARKS: [engine.level.Mark; ${level.marks.len()}] = [\n")

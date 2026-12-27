@@ -11,7 +11,7 @@ pub struct State {
     orbit: engine.orbit.Orbit, hands: engine.hands.Hands, clock: engine.clock.Clock,
     walker: engine.walker.Walker, before: engine.walker.Walker, act: engine.act.Act, act_before: engine.act.Act, folk: farm.folk.Folk,
     world: engine.body.World, bodies: [engine.body.Body; 64], strain: f32, strain_before: f32, dragged: f32,
-    cloud: engine.puff.Cloud, smoke: f32, dust: f32, faded: [f32; 18], hour: f32, flame: f32,
+    cloud: engine.puff.Cloud, smoke: f32, dust: f32, faded: [f32; 24], hour: f32, flame: f32,
     time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, ear: Ear, menu: farm.menu.Menu, unsaved: f32,
 }
 
@@ -21,7 +21,7 @@ pub struct Ear { cues: [engine.sound.Cue; 8], count: u32, luck: u32, quiet: f32 
 
 pub const NAME: str = "farm"
 const TURN: f32 = 6.2831855
-const HALF: f32 = 12.0
+const HALF: f32 = 19.0
 /// Up to this part of the stick the farmer walks; beyond it they run.
 const EASY: f32 = 0.75
 const SHADE_RADIUS: f32 = 13.0
@@ -47,22 +47,24 @@ const CRICKET: u32 = 9
 /// A day lasts five minutes.
 const HOURS: f32 = 24.0 / 300.0
 /// Everything that stands still, each in one line: where it is drawn is also where it is solid.
-const THINGS: [engine.level.Thing; 18] = [
+const THINGS: [engine.level.Thing; 24] = [
     still(GROUND, 0.0, 0.0, 0.0, 1.0),
     still(HOUSE, 0.0, -1.0, 0.35, 1.25), still(POND, 1.6, 8.4, 0.0, 1.0),
     still(LAMP, 2.1, 1.9, 0.35, 1.0), still(LAMP, -3.9, 6.6, 0.2, 1.0), still(LAMP, 3.9, 6.9, 0.6, 1.0), still(FIRE, -2.6, 9.0, 0.0, 1.0),
     still(TREE, -4.6, -3.4, 0.2, 1.25), still(TREE, -2.4, -5.0, 1.1, 1.0), still(TREE, 0.8, -5.4, 2.0, 1.35), still(TREE, 4.2, -4.6, 0.7, 1.1),
     still(TREE, 5.6, -1.6, 2.6, 1.3), still(TREE, 5.2, 2.6, 0.1, 0.95), still(TREE, -5.6, 0.4, 1.7, 1.05), still(TREE, -5.0, 3.8, 0.9, 1.4),
     still(TREE, -8.0, -7.0, 0.4, 1.5), still(TREE, 8.4, 6.2, 1.4, 1.2), still(TREE, 7.6, -7.8, 2.2, 1.45),
+    still(TREE, -12.4, 1.6, 0.3, 1.2), still(TREE, 13.5, -3.0, 1.9, 1.3), still(TREE, 14.6, 1.2, 0.8, 1.1), still(TREE, -9.5, 12.6, 2.8, 1.4),
+    still(TREE, 5.0, 15.2, 1.2, 1.25), still(TREE, -3.4, -14.2, 0.5, 1.5),
 ]
 /// The trees are the last of the things.
 const WOODS: u64 = 7
-/// Crates the farmer can push: x, height above the grass, z, angle and size.
+/// Crates the farmer can push: x, height above the ground, z, angle and size.
 const CRATES: [[f32; 5]; 5] = [
     [2.9, 0.0, 3.4, 0.3, 0.9], [-2.9, 0.0, 2.8, 0.7, 0.75], [5.9, 0.0, 7.8, 0.0, 0.7], [6.65, 0.0, 7.8, 0.0, 0.7], [6.28, 0.7, 7.8, 0.1, 0.7],
 ]
 /// In the world they come after the grass, the fixed things and the four sides of the farm.
-const FIRST: u64 = 22
+const FIRST: u64 = 28
 /// Over the chimney of the house.
 const CHIMNEY: engine.space.V3 = engine.space.V3 { x: 0.88, y: 4.2, z: -2.05 }
 /// What each model is to someone walking, at size one and in the order of `model_name`. A tree is its trunk.
@@ -73,24 +75,29 @@ const SOLIDS: [engine.level.Solid; 10] = [
 ]
 
 fn still(model: u32, x: f32, z: f32, angle: f32, size: f32) -> engine.level.Thing {
-    engine.level.Thing { model: model - engine.draw.MODELS, x, y: 0.0, z, angle, size }
+    // A little into the ground, or a trunk on a slope would show its foot.
+    let y = if model == TREE { height(x, z) - 0.08 } else if model == GROUND { 0.0 } else { height(x, z) }
+    engine.level.Thing { model: model - engine.draw.MODELS, x, y, z, angle, size }
 }
+
+/// How high the ground is.
+fn height(x: f32, z: f32) -> f32 { engine.land.height(farm.land.LAND, x, z) }
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
 /// The farm as physics sees it.
 fn build() -> engine.body.World {
     let w = engine.body.empty()
-    let _ = engine.body.add(mut w, engine.body.box(v3(0.0, -2.0, 0.0), v3(40.0, 2.0, 40.0), 0.0))
+    let _ = engine.body.add(mut w, engine.body.land())
     let _ = engine.shove.fix(mut w, THINGS, SOLIDS)
     for side in [-1.0f32, 1.0] {
-        let _ = engine.body.add(mut w, engine.body.box(v3(side * (HALF + 1.0), 2.0, 0.0), v3(1.0, 2.0, HALF), 0.0))
-        let _ = engine.body.add(mut w, engine.body.box(v3(0.0, 2.0, side * (HALF + 1.0)), v3(HALF, 2.0, 1.0), 0.0))
+        let _ = engine.body.add(mut w, engine.body.box(v3(side * (HALF + 1.0), 5.0, 0.0), v3(1.0, 8.0, HALF), 0.0))
+        let _ = engine.body.add(mut w, engine.body.box(v3(0.0, 5.0, side * (HALF + 1.0)), v3(HALF, 8.0, 1.0), 0.0))
     }
     for c in CRATES {
         let half = c[4] * 0.5
         // Hollow, so sixty kilograms for a cube of one metre.
-        let b = engine.body.box(v3(c[0], c[1] + half, c[2]), v3(half, half, half), 60.0 * c[4] * c[4] * c[4])
+        let b = engine.body.box(v3(c[0], height(c[0], c[2]) + c[1] + half, c[2]), v3(half, half, half), 60.0 * c[4] * c[4] * c[4])
         let _ = engine.body.add(mut w, engine.body.turned(b, c[3]))
     }
     w
@@ -103,7 +110,7 @@ fn start(touch: u32, turkish: bool) -> State {
         orbit: engine.orbit.start(), hands: engine.hands.start(), clock: engine.clock.start(),
         walker: engine.walker.start(), before: engine.walker.start(), act: engine.act.start(), act_before: engine.act.start(), folk: farm.folk.start(),
         world, bodies, strain: 0.0, strain_before: 0.0, dragged: 0.0,
-        cloud: engine.puff.start(), smoke: 0.0, dust: 0.0, faded: [1.0f32; 18], hour: 15.0, flame: 0.0,
+        cloud: engine.puff.start(), smoke: 0.0, dust: 0.0, faded: [1.0f32; 24], hour: 15.0, flame: 0.0,
         time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0,
         ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
         menu: farm.menu.start(touch, turkish), unsaved: 0.0,
@@ -250,7 +257,7 @@ pub fn load(mut s: State, file: [u8]) {
     s.hour = engine.save.read_number(file, HOUR, s.hour, 0.0, 24.0)
     for i in 0..CRATES.len() {
         let p = [0.0f32; 7]
-        for k in 0..7 { p[k] = engine.save.read_number_at(file, HEAP, i * 7 + k, 9.0e9, if k == 1 { 0.0 } else { -HALF }, HALF) }
+        for k in 0..7 { p[k] = engine.save.read_number_at(file, HEAP, i * 7 + k, 9.0e9, -HALF, HALF) }
         let size = (p[3] * p[3] + p[4] * p[4] + p[5] * p[5] + p[6] * p[6]).sqrt()
         // One bad number, and the crate stays where the game puts it.
         if (size - 1.0).abs() > 0.01 || p[0] > HALF || p[1] > HALF || p[2] > HALF { continue }
@@ -316,13 +323,16 @@ fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
     }
     let sin = s.orbit.yaw.sin()
     let cos = s.orbit.yaw.cos()
+    let from = s.walker
     engine.walker.step(mut s.walker, x * cos + y * sin, y * cos - x * sin, fast, dt)
+    engine.land.climb(mut s.walker, from, farm.land.LAND)
     farm.folk.meet(s.folk, mut s.walker)
     s.bodies = s.world.bodies
-    let shove = engine.shove.lean(mut s.world, mut s.walker, 0.0, engine.shove.STRONG, dt)
-    engine.body.step(mut s.world, dt)
-    engine.shove.clear(mut s.walker, s.world, 0.0)
-    engine.level.avoid(mut s.walker, THINGS, SOLIDS, 0.0)
+    let floor = height(s.walker.x, s.walker.z)
+    let shove = engine.shove.lean(mut s.world, mut s.walker, floor, engine.shove.STRONG, dt)
+    engine.body.step_on(mut s.world, farm.land.LAND, dt)
+    engine.shove.clear(mut s.walker, s.world, floor)
+    engine.level.avoid(mut s.walker, THINGS, SOLIDS, floor)
     engine.walker.stay_within(mut s.walker, HALF)
     s.act_before = s.act
     s.strain_before = s.strain
@@ -338,7 +348,7 @@ fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
         let which = STEP + (chance(mut s.ear) * 3.0).to_u32()
         let loud = (0.30 + 0.12 * chance(mut s.ear)) * (0.5 + 0.5 * engine.walker.pace(s.walker))
         hear(mut s.ear, which, loud, loud, 0.92 + 0.16 * chance(mut s.ear))
-        if engine.walker.speed(s.walker) > 3.2 { engine.puff.many(mut s.cloud, engine.puff.DUST, v3(s.walker.x, 0.06, s.walker.z), v3(0.0, 0.3, 0.0), 3) }
+        if engine.walker.speed(s.walker) > 3.2 { engine.puff.many(mut s.cloud, engine.puff.DUST, v3(s.walker.x, height(s.walker.x, s.walker.z) + 0.06, s.walker.z), v3(0.0, 0.3, 0.0), 3) }
     }
 }
 
@@ -356,14 +366,14 @@ fn puffs(mut s: State, shove: engine.shove.Shove, dt: f32) {
         s.flame = 0.035
         let f = THINGS[WOODS - 1]
         let (x, z) = (chance(mut s.ear) - 0.5, chance(mut s.ear) - 0.5)
-        engine.puff.one(mut s.cloud, engine.puff.FLAME, v3(f.x + x * 0.35, 0.22, f.z + z * 0.35), v3(-x * 0.4, 0.75, -z * 0.4))
+        engine.puff.one(mut s.cloud, engine.puff.FLAME, v3(f.x + x * 0.35, f.y + 0.22, f.z + z * 0.35), v3(-x * 0.4, 0.75, -z * 0.4))
     }
     s.dust = s.dust - dt
     if shove.on == 1 && shove.speed > 0.4 && s.dust <= 0.0 {
         s.dust = 0.05
         let side = chance(mut s.ear) * 0.9 - 0.45
         let (x, z) = (s.walker.facing.sin(), s.walker.facing.cos())
-        engine.puff.one(mut s.cloud, engine.puff.DUST, v3(s.walker.x + x * 0.35 + z * side, 0.05, s.walker.z + z * 0.35 - x * side), v3(0.0, 0.25, 0.0))
+        engine.puff.one(mut s.cloud, engine.puff.DUST, v3(s.walker.x + x * 0.35 + z * side, height(s.walker.x, s.walker.z) + 0.05, s.walker.z + z * 0.35 - x * side), v3(0.0, 0.25, 0.0))
     }
     if s.world.knock > 1.5 {
         let at = s.world.knock_at
@@ -394,7 +404,7 @@ fn lamps(s: State, dark: f32, mut view: engine.draw.View) {
         let bright = if fire { (0.35 + 0.65 * dark) * (2.3 + 0.14 * (s.time * 11.0).sin() + 0.10 * (s.time * 17.3).sin()) } else { dark * 2.3 }
         if bright <= 0.0 { continue }
         let color = if fire { v3(1.0, 0.52, 0.20) } else { v3(1.0, 0.74, 0.42) }
-        let _ = engine.draw.shine(mut view, engine.draw.lamp(v3(t.x, if fire { 0.7 } else { 2.05 }, t.z), engine.space.scale(color, bright), if fire { 6.5 } else { 6.0 }))
+        let _ = engine.draw.shine(mut view, engine.draw.lamp(v3(t.x, t.y + (if fire { 0.7 } else { 2.05 }), t.z), engine.space.scale(color, bright), if fire { 6.5 } else { 6.0 }))
     }
     // What falls out of the windows onto the grass before the house.
     if dark > 0.0 { let _ = engine.draw.shine(mut view, engine.draw.lamp(v3(0.8, 1.3, 1.2), v3(0.75 * dark, 0.50 * dark, 0.24 * dark), 3.2)) }
@@ -415,9 +425,9 @@ fn birds(mut s: State, dt: f32) {
     hear(mut s.ear, if engine.day.at(s.hour).dark > 0.5 { CRICKET } else { who }, loud * (1.0 - 0.6 * side), loud * (1.0 + 0.6 * side), 0.9 + 0.2 * chance(mut s.ear))
 }
 
-/// Where the camera is. It keeps its distance; what gets in the way fades, see `hides`.
+/// Where the camera is. It keeps its distance, but rises over a hill in its way; what gets in the way fades, see `hides`.
 fn camera(s: State, target: engine.space.V3) -> engine.space.V3 {
-    engine.space.add(target, engine.space.scale(engine.orbit.away(s.orbit), s.orbit.distance))
+    engine.land.over(farm.land.LAND, engine.space.add(target, engine.space.scale(engine.orbit.away(s.orbit), s.orbit.distance)), target, 0.4)
 }
 
 /// Whether a tree or the house hides the character from the camera.
@@ -441,8 +451,8 @@ pub fn frame(
     for _ in 0..(if s.menu.open == 1 { 0 } else { engine.clock.advance(mut s.clock, dt) }) {
         s.before = s.walker
         walk(mut s, engine.clock.STEP, rigs[PLAYER.to_u64()])
-        if farm.folk.step(mut s.folk, rigs[VILLAGER.to_u64()], rigs[HEN.to_u64()], s.walker, engine.clock.STEP) { hear(mut s.ear, POP, 0.18, 0.18, 1.5) }
-        farm.folk.avoid(mut s.folk, THINGS, SOLIDS, s.world, HALF)
+        if farm.folk.step(mut s.folk, rigs[VILLAGER.to_u64()], rigs[HEN.to_u64()], s.walker, farm.land.LAND, engine.clock.STEP) { hear(mut s.ear, POP, 0.18, 0.18, 1.5) }
+        farm.folk.avoid(mut s.folk, THINGS, SOLIDS, s.world, farm.land.LAND, HALF)
         birds(mut s, engine.clock.STEP)
         s.time = s.time + engine.clock.STEP
         s.hour = (s.hour + engine.clock.STEP * HOURS) % 24.0
@@ -450,10 +460,11 @@ pub fn frame(
     }
     let w = engine.walker.between(s.before, s.walker, engine.clock.part(s.clock))
 
-    let target = v3(w.x, 1.15, w.z)
+    let floor = height(w.x, w.z)
+    let target = v3(w.x, floor + 1.15, w.z)
     let eye = camera(s, target)
     let day = engine.day.at(s.hour)
-    view = engine.draw.view(eye, target, aspect, day.way, v3(w.x, 0.0, w.z), SHADE_RADIUS)
+    view = engine.draw.view(eye, target, aspect, day.way, v3(w.x, floor, w.z), SHADE_RADIUS)
     engine.day.dress(mut view, day)
     lamps(s, day.dark, mut view)
 
@@ -465,7 +476,7 @@ pub fn frame(
     out[0].alpha = 0.6
     // Outstretched arms need room between the body and the crate.
     let back = (s.strain_before + (s.strain - s.strain_before) * t) * 0.22
-    out[1] = engine.draw.thing(PLAYER, v3(w.x - w.facing.sin() * back, 0.0, w.z - w.facing.cos() * back), w.facing, 1.0)
+    out[1] = engine.draw.thing(PLAYER, v3(w.x - w.facing.sin() * back, floor, w.z - w.facing.cos() * back), w.facing, 1.0)
     let used = 0u32
     out[1].skinned = engine.act.pose(engine.act.between(s.act_before, s.act, t), rigs[PLAYER.to_u64()], baked, mut joints, mut used)
     let first = 2u64
@@ -476,7 +487,7 @@ pub fn frame(
         out[first] = engine.draw.placed(CRATE, engine.space.mul(engine.body.place(b), down), v3(1.0, 1.0, 1.0))
         first += 1
     }
-    farm.folk.draw(s.folk, t, VILLAGER, HEN, rigs, baked, mut joints, mut used, mut out, mut first)
+    farm.folk.draw(s.folk, farm.land.LAND, t, VILLAGER, HEN, rigs, baked, mut joints, mut used, mut out, mut first)
     let n = engine.level.draw(THINGS, engine.draw.MODELS, mut out, first.to_u32())
     for i in 0..THINGS.len() {
         let goal = if hides(THINGS[i], eye, target) { 0.22f32 } else { 1.0 }
@@ -548,17 +559,17 @@ test "nothing stands between the camera and the farmer" {
             w.x = t.x - s.orbit.yaw.sin() * 0.6 * t.size
             w.z = t.z - s.orbit.yaw.cos() * 0.6 * t.size
             engine.level.avoid(mut w, THINGS, SOLIDS, 0.0)
-            let target = v3(w.x, 1.15, w.z)
+            let target = v3(w.x, height(w.x, w.z) + 1.15, w.z)
             if !hides(t, camera(s, target), target) { continue }
             if t.model + engine.draw.MODELS == TREE { trees += 1 } else { houses += 1 }
         }
     }
     // Every tree from every side; the ground and the crates never.
-    assert trees == 11 * 12 && houses > 0
+    assert trees == 17 * 12 && houses > 0
     // On open grass, and at the front door seen from the front, everything is there.
     s.orbit.yaw = 0.35
     for (x, z) in [(0.6f32, 3.4f32), (0.0, 1.1)] {
-        let target = v3(x, 1.15, z)
+        let target = v3(x, height(x, z) + 1.15, z)
         for t in THINGS { assert !hides(t, camera(s, target), target) }
     }
 }
@@ -648,4 +659,23 @@ test "a saved game comes back, and the player's language wins over the phone's" 
     size = save(s, mut out).to_u64()
     load(mut t, out[0..size])
     assert t.menu.turkish == 0 && t.menu.picked == 1
+}
+
+test "the farmer climbs the hill in the west, and stands on the ground all the way" {
+    let s = start(0, false)
+    s.walker.x = -6.8
+    s.walker.z = 1.0
+    s.orbit.yaw = 0.0
+    s.key_x = -1.0
+    let low = height(s.walker.x, s.walker.z)
+    for _ in 0..200 { walk(mut s, 1.0 / 60.0, engine.rig.none()) }
+    assert height(s.walker.x, s.walker.z) > low + 1.0
+    // What stands on the farm is level with the ground, and nobody looks at it from below.
+    for t in THINGS { assert t.model == GROUND - engine.draw.MODELS || (t.y - height(t.x, t.z)).abs() < 0.1 }
+    s.orbit.pitch = engine.orbit.LOW
+    for turn in 0..12 {
+        s.orbit.yaw = turn.to_f32() * TURN / 12.0
+        let eye = camera(s, v3(s.walker.x, height(s.walker.x, s.walker.z) + 1.15, s.walker.z))
+        assert eye.y > height(eye.x, eye.z) + 0.3
+    }
 }

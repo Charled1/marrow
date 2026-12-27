@@ -8,6 +8,7 @@ import os
 import sys
 
 import bpy
+import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -106,10 +107,67 @@ box("window", (1.45, -0.3, 0.85), (1.55, 0.3, 1.4), (0.55, 0.78, 0.90), glow=LIT
 box("stone", (0.75, 0.35, 2.3), (1.15, 0.75, 3.35), WHITE, stone, 1.0)
 save("house.glb")
 
+# The ground: level where something stands, a little uneven around that, and hills on every side.
 clear()
-solid("grass", [(-12, -12, 0), (12, -12, 0), (12, 12, 0), (-12, 12, 0)], [(0, 1, 2, 3)], WHITE,
-      pictures.image("grass", pictures.grass()), 4.0)
+SIDE, CELL = 65, 0.625  # as in core/land.blood
+soft = lambda x: x * x * (3 - 2 * x)
+part = lambda x, low, high: soft(np.clip((x - low) / (high - low), 0, 1))
+x, z = np.meshgrid((np.arange(SIDE) - 32) * CELL, (np.arange(SIDE) - 32) * CELL)
+
+
+def waves(size, seed):
+    """Smooth chance numbers from -1 to 1 that change every `size` metres."""
+    points = np.random.default_rng(seed).uniform(-1, 1, (64, 64))
+    u, v = x / size + 32, z / size + 32
+    i, k = u.astype(int), v.astype(int)
+    u, v = soft(u - i), soft(v - k)
+    return (points[k, i] * (1 - u) + points[k, i + 1] * u) * (1 - v) + (points[k + 1, i] * (1 - u) + points[k + 1, i + 1] * u) * v
+
+
+away = np.hypot(x, z)
+high = 0.22 * waves(3.5, 1) + 0.12
+for at_x, at_z, near in [(0, -1, 3.0), (1.6, 8.4, 2.0), (-2.6, 9.0, 0.8), (0.6, 3.4, 0.6), (2.9, 3.4, 0.9), (-2.9, 2.8, 0.8), (6.3, 7.8, 1.0)]:
+    high = high * part(np.hypot(x - at_x, z - at_z), near, near + 1.8)
+high = high + part(away, 10.5, 20) * (3.0 + 1.5 * waves(7, 2)) + 2.2 * part(5.5 - np.hypot(x + 13, z - 1), 0, 5.5) + 0.25 * part(away, 12, 16) * waves(2.5, 3)
+high = np.round(high, 3)
+
+mesh = bpy.data.meshes.new("ground")
+faces = []
+for k in range(SIDE - 1):
+    for i in range(SIDE - 1):
+        a = k * SIDE + i
+        # Both share the line from a to its far corner; the game reads the heights the same way.
+        faces += [(a, a + SIDE + 1, a + 1), (a, a + SIDE, a + SIDE + 1)]
+points = [(a, -b, c) for a, b, c in zip(x.ravel().tolist(), z.ravel().tolist(), high.ravel().tolist())]
+# Past the edge it goes on into the haze, where nobody can walk.
+last = SIDE - 1
+rim = [i for i in range(last)] + [k * SIDE + last for k in range(last)] + [last * SIDE + i for i in range(last, 0, -1)] + [k * SIDE for k in range(last, 0, -1)]
+for n, a in enumerate(rim):
+    b, out = rim[(n + 1) % len(rim)], SIDE * SIDE + n
+    faces += [(a, b, out), (b, SIDE * SIDE + (n + 1) % len(rim), out)]
+points += [(points[a][0] * 3.2, points[a][1] * 3.2, points[a][2]) for a in rim]
+mesh.from_pydata(points, [], faces)
+mesh.shade_smooth()
+ground = bpy.data.objects.new("ground", mesh)
+bpy.context.collection.objects.link(ground)
+layer = mesh.uv_layers.new()
+for loop in mesh.loops:
+    p = mesh.vertices[loop.vertex_index].co
+    layer.data[loop.index].uv = (p.x / 4, p.y / 4)
+paint(ground, "grass", WHITE, picture=pictures.image("grass", pictures.grass()))
 save("ground.glb")
+rows = "".join("       " + "".join(f" {v + 0.0:.3f}," for v in row) + "\n" for row in high.tolist())
+with open(os.path.join(HERE, "..", "land.blood"), "w", encoding="utf-8", newline="\n") as f:
+    f.write(f"""// SPDX-License-Identifier: MPL-2.0
+/// The shape of the ground. Made by models/make.py together with ground.glb; change it there.
+namespace farm.land;
+
+pub const LAND: engine.land.Land = engine.land.Land {{
+    x: 0.0, z: 0.0, cell: {CELL},
+    heights: [
+{rows}    ],
+}}
+""")
 
 clear()
 wood = pictures.image("wood", pictures.planks((0.70, 0.51, 0.33), 5, 17))

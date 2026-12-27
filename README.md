@@ -46,6 +46,8 @@ Blood: [`examples/tower`](examples/tower/NOTICE.md).
 
 ![The same farm at night: lit windows, lanterns that light the grass around them, and a campfire between stones](docs/night.png)
 
+![The farmer pushes a crate up a grassy hill among trees; other crates lie tilted on the slope](docs/hills.png)
+
 ![A farmer in a straw hat leaning into a wooden crate and pushing it over the grass](docs/push.png)
 
 ![A red ball flying into a pyramid of wooden crates on a stone, the crates tumbling apart](docs/topple.png)
@@ -58,7 +60,7 @@ The crates above are held up and knocked over by [`core/body.blood`](core/body.b
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Many animated characters move at once, and they can push crates around. Glass, water, cut-out leaves, smoke, fire and sparks are in, and lamps light the night. Next comes uneven terrain.
+A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Many animated characters move at once, and they can push crates around. Glass, water, cut-out leaves, smoke, fire and sparks are in, lamps light the night, and the farm lies among hills. Next come weaker phones.
 
 ## What works in detail
 
@@ -72,7 +74,8 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | See-through | Glass and water from a material that blends, leaves from one that cuts; any thing can fade as a whole. Glass does not bend what is behind it, and water lies still |
 | Particles | Up to 1,024 round ones in a picture: smoke, dust, sparks, flames or your own. They do not bump into anything |
 | Skeletal animation | Many characters at once, each up to 72 bones and 24 named clips, blending from one move to the next. No separate moves for upper and lower body, no feet fitted to the ground |
-| Walking | Touch stick or WASD; slides along whatever stands in the way, on flat ground |
+| Walking | Touch stick or WASD; slides along whatever stands in the way, climbs hills and turns aside where they are too steep |
+| Terrain | One ground of 65 x 65 heights, made in Blender or taken from an imported level; characters, crates, balls and the camera follow it. No caves or bridges in it, no painting tool |
 | Collision | A thing placed in a level is solid as well: one circle or box for each model, measured by the converter and the editor or written by hand |
 | Camera | Follows the character; drag to turn, pinch or wheel to zoom; a game leaves out what blocks the view, and its shadow stays |
 | Light and shadow | One sun or moon with a time of day, sky light, distance haze; soft-edged shadows within 13 m of the character. Up to 32 lamps in a picture, round or as a cone, of which the eight nearest to the camera light each thing. Lamps cast no shadows, so they shine through walls |

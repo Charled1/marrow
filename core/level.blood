@@ -193,10 +193,13 @@ pub fn measure(all: [engine.draw.Vertex], low: f32, high: f32, size: f32) -> Sol
     if 3.1416 * far < 4.0 * wide * deep { Solid { round: true, x, z, wide: r, deep: r, low, high } } else { Solid { round: false, x, z, wide, deep, low, high } }
 }
 
+/// Whether a shape is so large that it may be ground.
+pub fn wide(s: Solid, size: f32) -> bool { 4.0 * s.wide * s.deep * size * size >= WIDE }
+
 /// Whether a thing is hilly ground or a room rather than an obstacle, because something else stands inside
 /// its large shape.
 pub fn ground(t: Thing, s: Solid, others: [Thing]) -> bool {
-    if 4.0 * s.wide * s.deep * t.size * t.size < WIDE { return false }
+    if !wide(s, t.size) { return false }
     let (sin, cos) = (t.angle.sin(), t.angle.cos())
     for o in others {
         // The pieces of one large object share a place.

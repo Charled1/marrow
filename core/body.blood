@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// Things that fall, tip over, slide, bounce and come to rest: boxes and balls, fixed or loose.
-/// Call `step` with `engine.clock.STEP`. The same start and the same pushes give the same end.
+/// Call `step` with `engine.clock.STEP`, or `step_on` for a world on uneven ground. The same start and the same pushes give the same end.
 namespace engine.body;
 
 /// The arrays below spell these two numbers out, as the compiler asks.
@@ -22,6 +22,11 @@ const SLIVER: f32 = 0.002
 /// Slower than this for half a second, and a thing falls asleep until something moves it.
 const CALM: f32 = 0.06
 const PATIENCE: f32 = 0.5
+
+/// What `ball` says of a box, a ball and the ground.
+const BOX: u32 = 0
+const BALL: u32 = 1
+const LAND: u32 = 2
 
 /// `turn` is a unit quaternion. `half` holds the half sizes of a box, or a ball's radius three times.
 /// `light` is one over the mass and zero for a fixed thing; `ease` says the same about turning, along the
@@ -75,6 +80,9 @@ pub fn ball(at: engine.space.V3, radius: f32, mass: f32) -> Body {
     let e = 1.0 / (0.4 * mass * radius * radius)
     made(at, v3(radius, radius, radius), mass, v3(e, e, e), 1)
 }
+
+/// Uneven ground, as a fixed body. Its shape is what `step_on` is given.
+pub fn land() -> Body { made(zero(), zero(), 0.0, zero(), LAND) }
 
 /// Turns a new body by `angle` around the up axis.
 pub fn turned(b: Body, angle: f32) -> Body {
@@ -370,10 +378,48 @@ fn box_box(a: Body, b: Body) -> Found {
     single(engine.space.scale(engine.space.add(on_a, on_b), 0.5), n, least)
 }
 
+/// `out` points up from the ground to the body.
+fn on_land(l: engine.land.Land, b: Body) -> Found {
+    if b.ball == BALL {
+        let n = engine.land.normal(l, b.at.x, b.at.z)
+        let depth = b.half.x - (b.at.y - engine.land.height(l, b.at.x, b.at.z)) * n.y
+        return if depth <= -CLOSE { nothing() } else { single(along(b.at, n, depth * 0.5 - b.half.x), n, depth) }
+    }
+    let r = axes(b)
+    let h = sizes(b)
+    let s = Shape { points: [zero(); 8], count: 0 }
+    let depths = [0.0f32; 8]
+    let up = zero()
+    let deepest = -CLOSE
+    // First the corners. The middles of edges and sides only count where a crest reaches in between them.
+    for rounds in 0u32..2 {
+        let least = if rounds == 0 { -CLOSE } else { deepest + SLACK }
+        for i in 0i32..27 {
+            let (x, y, z) = (i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1)
+            if (x * y * z != 0) != (rounds == 0) || s.count == 8 { continue }
+            let p = along(along(along(b.at, r[0], h[0] * x.to_f32()), r[1], h[1] * y.to_f32()), r[2], h[2] * z.to_f32())
+            let n = engine.land.normal(l, p.x, p.z)
+            let depth = (engine.land.height(l, p.x, p.z) - p.y) * n.y
+            if depth <= least { continue }
+            if depth > deepest { deepest = depth }
+            s.points[s.count] = along(p, n, depth * 0.5)
+            depths[s.count] = depth
+            s.count += 1
+            up = engine.space.add(up, n)
+        }
+    }
+    if s.count == 0 { return nothing() }
+    let n = engine.space.unit(up)
+    let f = keep_four(s, depths, n)
+    f.out = n
+    f
+}
+
 fn find(a: Body, b: Body) -> Found {
-    if a.ball == 1 && b.ball == 1 { return ball_ball(a, b) }
-    if a.ball == 0 && b.ball == 0 { return box_box(a, b) }
-    if a.ball == 0 { return box_ball(a, b) }
+    if a.ball == LAND || b.ball == LAND { return nothing() }
+    if a.ball == BALL && b.ball == BALL { return ball_ball(a, b) }
+    if a.ball == BOX && b.ball == BOX { return box_box(a, b) }
+    if a.ball == BOX { return box_ball(a, b) }
     let f = box_ball(b, a)
     f.out = engine.space.scale(f.out, -1.0)
     f
@@ -394,7 +440,7 @@ fn rouse(mut b: Body) {
 }
 
 /// Lists what touches what. A touch that was there in the last step keeps its forces.
-fn touch_all(mut w: World) {
+fn touch_all(mut w: World, l: engine.land.Land) {
     let old = w.touches
     let olds = w.touching.to_u64()
     let from = 0u64
@@ -413,8 +459,8 @@ fn touch_all(mut w: World) {
             }
             let d = engine.space.sub(b.at, a.at)
             let far = reach(a) + reach(b) + CLOSE
-            if engine.space.dot(d, d) >= far * far { continue }
-            let f = find(a, b)
+            let f = if a.ball == LAND { on_land(l, b) } else if b.ball == LAND { on_land(l, a) } else if engine.space.dot(d, d) >= far * far { continue } else { find(a, b) }
+            if b.ball == LAND { f.out = engine.space.scale(f.out, -1.0) }
             if f.count > 0 {
                 rouse(mut w.bodies[i])
                 rouse(mut w.bodies[j])
@@ -596,16 +642,19 @@ fn rest(mut w: World, dt: f32) {
 }
 
 /// Moves the world on by `dt` seconds.
-pub fn step(mut w: World, dt: f32) {
+pub fn step(mut w: World, dt: f32) { step_on(mut w, engine.land.FLAT, dt) }
+
+/// Like `step`, where the body made by `land` has the shape of `l`.
+pub fn step_on(mut w: World, l: engine.land.Land, dt: f32) {
     if resting(w) { return }
-    for _ in 0..PARTS { part(mut w, dt / PARTS.to_f32()) }
+    for _ in 0..PARTS { part(mut w, l, dt / PARTS.to_f32()) }
     for i in 0..w.count.to_u64() {
         w.bodies[i].force = zero()
         w.bodies[i].twist = zero()
     }
 }
 
-fn part(mut w: World, dt: f32) {
+fn part(mut w: World, l: engine.land.Land, dt: f32) {
     for i in 0..w.count.to_u64() {
         if !loose(w.bodies[i]) { continue }
         let b = w.bodies[i]
@@ -617,7 +666,7 @@ fn part(mut w: World, dt: f32) {
         b.spin = engine.space.scale(b.spin, 1.0 - (if b.ball == 1 { 1.2 } else { 0.3 }) * dt)
         w.bodies[i] = b
     }
-    touch_all(mut w)
+    touch_all(mut w, l)
     solve(mut w, dt)
     rest(mut w, dt)
 }
@@ -678,6 +727,30 @@ test "friction decides whether a crate stays on a slope" {
             let want = 0.5 * GRAVITY * ((half * 2.0).sin() - 0.2 * (half * 2.0).cos())
             assert (slid - want).abs() < 0.15
         }
+    }
+}
+
+test "on a hill a crate stays, a ball rolls away and nothing sinks in" {
+    let l = engine.land.FLAT
+    // A ridge along z, a slope of 0.3 on both sides of it.
+    for i in 0..l.heights.len() { l.heights[i] = 4.0 - ((i % engine.land.SIDE).to_f32() - 32.0).abs() * 0.3 }
+    for first in [true, false] {
+        let w = empty()
+        if first { let _ = add(mut w, land()) }
+        for (x, y) in [(6.0f32, 2.9f32), (0.0, 4.6), (-5.0, 3.0)] { let _ = add(mut w, box(v3(x, y, 0.2), v3(0.45, 0.45, 0.45), 40.0)) }
+        let _ = add(mut w, ball(v3(8.0, 2.0, 3.0), 0.3, 2.0))
+        if !first { let _ = add(mut w, land()) }
+        for _ in 0..150 { step_on(mut w, l, TICK) }
+        let at = if first { 1u64 } else { 0 }
+        for (i, x) in [(0u64, 6.0f32), (1, 0.0), (2, -5.0)] {
+            let b = w.bodies[at + i]
+            assert (b.at.x - x).abs() < 0.3 && quick(b) < 0.1
+            // Its lowest side lies on the slope.
+            let high = (b.at.y - engine.land.height(l, b.at.x, b.at.z))
+            assert high > 0.40 && high < 0.50
+        }
+        let b = w.bodies[at + 3]
+        assert b.at.x > 11.0 && (b.at.y - engine.land.height(l, b.at.x, b.at.z) - 0.313).abs() < 0.03
     }
 }
 
