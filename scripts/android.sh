@@ -9,8 +9,13 @@ blood pkg fetch > /dev/null # the packages of tools/convert, once
 EXAMPLE=farm; FLAG=
 for a in "$@"; do case "$a" in --*) FLAG=$a;; *) EXAMPLE=$a;; esac; done
 [ -f "examples/$EXAMPLE/scene.blood" ] || { echo "no examples/$EXAMPLE"; exit 1; }
+unset BLOOD_CC LIB # left by windows-link.sh, for another linker
 shopt -s nullglob
 FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf)
+for d in "ndk/$NDK_VERSION" platforms/android-36 build-tools/36.0.0; do
+    [ -d "$ANDROID_HOME/$d" ] || lack "$ANDROID_HOME/$d" "Install it with: sdkmanager \"${d//\//;}\", or set ANDROID_HOME."
+done
+command -v jar > /dev/null || lack "jar" "Install a JDK and add its bin folder to PATH."
 SDK="$(cygpath -m "$ANDROID_HOME" 2>/dev/null || echo "$ANDROID_HOME")"
 LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin)"
 TOOLS="$SDK/build-tools/36.0.0"

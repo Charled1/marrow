@@ -5,7 +5,8 @@ namespace engine.body;
 
 /// The arrays below spell these two numbers out, as the compiler asks.
 pub const MOST: u64 = 64
-const TOUCHES: u64 = 512
+/// Enough for a block of 64 boxes without a gap. What did not fit would sink into its neighbour.
+const TOUCHES: u64 = 1024
 const GRAVITY: f32 = 9.81
 /// Nothing goes faster, so that a small ball does not jump over a thin board.
 const FASTEST: f32 = 30.0
@@ -16,6 +17,8 @@ const ROUNDS: u32 = 4
 const SLACK: f32 = 0.005
 /// Corners this close count as touching already. A rocking crate would lose its hold at every corner otherwise.
 const CLOSE: f32 = 0.02
+/// A narrower strip between two sides does not count.
+const SLIVER: f32 = 0.002
 /// Slower than this for half a second, and a thing falls asleep until something moves it.
 const CALM: f32 = 0.06
 const PATIENCE: f32 = 0.5
@@ -39,14 +42,14 @@ struct Touch {
 /// `knock` is the speed of the hardest new contact since the game last set it to zero, and `knock_at` its
 /// place. For sounds.
 @repr(C)
-pub struct World { bodies: [Body; 64], count: u32, touches: [Touch; 512], touching: u32, knock: f32, knock_at: engine.space.V3 }
+pub struct World { bodies: [Body; 64], count: u32, touches: [Touch; 1024], touching: u32, knock: f32, knock_at: engine.space.V3 }
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 fn zero() -> engine.space.V3 { v3(0.0, 0.0, 0.0) }
 
 pub fn empty() -> World {
     let t = Touch { a: 0, b: 0, at: zero(), out: zero(), depth: 0.0, press: 0.0, rub: 0.0, drag: 0.0 }
-    World { bodies: [box(zero(), zero(), 0.0); 64], count: 0, touches: [t; 512], touching: 0, knock: 0.0, knock_at: zero() }
+    World { bodies: [box(zero(), zero(), 0.0); 64], count: 0, touches: [t; 1024], touching: 0, knock: 0.0, knock_at: zero() }
 }
 
 fn made(at: engine.space.V3, half: engine.space.V3, mass: f32, ease: engine.space.V3, ball: u32) -> Body {
@@ -239,6 +242,18 @@ fn keep_four(s: Shape, depths: [f32; 8], n: engine.space.V3) -> Found {
     f
 }
 
+/// How far a shape reaches along `n`, from end to end.
+fn width(s: Shape, n: engine.space.V3) -> f32 {
+    let low = 1000000.0f32
+    let high = -1000000.0f32
+    for i in 0..s.count {
+        let x = engine.space.dot(s.points[i], n)
+        if x < low { low = x }
+        if x > high { high = x }
+    }
+    high - low
+}
+
 /// One face of box `a`, whose side `side` looks along `n`, against the face of `b` that looks back most.
 fn face(a: Body, r: [engine.space.V3; 3], h: [f32; 3], side: u64, n: engine.space.V3, b: Body, q: [engine.space.V3; 3], k: [f32; 3]) -> Found {
     let back = 0u64
@@ -257,6 +272,8 @@ fn face(a: Body, r: [engine.space.V3; 3], h: [f32; 3], side: u64, n: engine.spac
         let at = engine.space.dot(a.at, r[e])
         s = cut(s, r[e], at + h[e])
         s = cut(s, engine.space.scale(r[e], -1.0), h[e] - at)
+        // Two boxes that share no more than an edge, as in a wall, hold nothing up there.
+        if width(s, r[e]) < SLIVER { return nothing() }
     }
     let top = engine.space.dot(a.at, n) + h[side]
     let low = Shape { points: [zero(); 8], count: 0 }
@@ -428,9 +445,9 @@ fn pull(mut a: Body, mut b: Body, r: Rope, by: f32) {
 /// there to undo overlaps. Left in, that speed would rock a stack for ever.
 fn solve(mut w: World, dt: f32) {
     let none = Rope { way: zero(), arm_a: zero(), arm_b: zero(), spin_a: zero(), spin_b: zero(), weight: 0.0 }
-    let ropes = [[none; 3]; 512]
-    let wish = [0.0f32; 512]
-    let after = [0.0f32; 512]
+    let ropes = [[none; 3]; 1024]
+    let wish = [0.0f32; 1024]
+    let after = [0.0f32; 1024]
     for i in 0..w.touching.to_u64() {
         let t = w.touches[i]
         let a = w.bodies[t.a.to_u64()]
@@ -706,6 +723,19 @@ test "a fast ball does not pass through a plank" {
     b.speed = v3(0.0, 1.0, -100.0)
     let _ = add(mut w, b)
     for _ in 0..60 { step(mut w, TICK); assert w.bodies[1].at.z > 0.0 }
+}
+
+@tag("slow")
+test "a block of boxes without a gap stays a block" {
+    let w = grounded()
+    for i in 0..63u32 {
+        let _ = add(mut w, box(v3((i % 4).to_f32() * 0.5, 0.25 + (i / 16).to_f32() * 0.5, (i / 4 % 4).to_f32() * 0.5), v3(0.25, 0.25, 0.25), 8.0))
+    }
+    run(mut w, 5.0)
+    assert resting(w)
+    for i in 1..64 {
+        for j in (i + 1)..64 { assert length(engine.space.sub(w.bodies[i].at, w.bodies[j].at)) > 0.48 }
+    }
 }
 
 test "a full world refuses more" {

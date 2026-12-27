@@ -79,11 +79,14 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 
 ## Quick start
 
-You need [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), Git Bash, the Android SDK
+You need Git Bash, the Android SDK
 (platform 36, build-tools 36.0.0) with NDK 28.2.13676358, a JDK, and MinGW-w64 GCC with the UCRT runtime (such as WinLibs). The NDK is needed
-for Windows builds too, because its Clang and linker are used. Set your paths in [`scripts/env.sh`](scripts/env.sh).
+for Windows builds too, because its Clang and linker are used. The scripts name what is
+missing and look for the SDK in `ANDROID_HOME`, or in `Android/Sdk` in your home folder. A Blood you already have is used through `BLOOD_HOME`.
 
 ```sh
+git clone https://github.com/Charled1/marrow && cd marrow
+scripts/install-blood.sh            # downloads Blood into build/blood and checks it
 scripts/windows.sh cube             # the smallest example; then run build/windows/host.exe
 scripts/windows.sh farm             # the picture above
 scripts/windows.sh topple           # throw balls at crates

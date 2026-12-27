@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Lets Blood link Windows programs without Visual Studio: Clang and LLD come from the Android NDK, the
 # import libraries from MinGW-w64 (WinLibs, UCRT). Sourced by the other scripts, after env.sh.
+[ -d "$NDK" ] || lack "the Android NDK in $NDK" "Install it with: sdkmanager \"ndk;$NDK_VERSION\", or set ANDROID_HOME. Windows builds use its Clang."
+command -v gcc > /dev/null || lack "gcc" "Install MinGW-w64 with UCRT and add its bin folder to PATH, for example: winget install BrechtSanders.WinLibs.POSIX.UCRT"
 LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/windows-x86_64/bin)"
 : "${MINGW_LIB:=$(gcc -print-file-name=libkernel32.a | xargs dirname)}"
 LINK=build/windows/link
