@@ -21,7 +21,7 @@ touch, and the engine core declares *nothing*: the compiler refuses any file, ne
 the rules of a game testable without a screen.
 
 **What works today?** This whole chain, on one Android phone and on Windows: window, touch or keyboard, a game loop with a
-fixed step, animated characters, textures, shadows, sound, text, a menu and saving, plus a scene editor on Windows. There is **no** physics engine yet,
+fixed step, animated characters, textures, shadows, sound, text, a menu, saving, and crates that fall and tumble, plus a scene editor on Windows. It is young:
 interfaces change without notice, and Blood itself is pre-alpha.
 
 Marrow is where blood is made. The project was called blood-engine until December 2026, and has nothing to do with the 1997 game *Blood*, its Build engine, or the Minecraft mod loader named Marrow.
@@ -32,6 +32,11 @@ The level above was taken out of a real Unity game by the converter in this repo
 Blood: [`examples/tower`](examples/tower/NOTICE.md).
 
 ![The pause menu of the farm example, a wooden sign on two ropes](docs/menu.png)
+
+![A red ball flying into a pyramid of wooden crates on a stone, the crates tumbling apart](docs/topple.png)
+
+The crates above are held up and knocked over by [`core/body.blood`](core/body.blood), the engine's own physics, in
+[`examples/topple`](examples/topple/scene.blood).
 
 ## Where it is going
 
@@ -60,7 +65,7 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
 | Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
 | Scene editor | Windows only. Places models and markers; colours, sounds and rules are still written in Blood |
-| Physics | Not yet |
+| Physics | Up to 64 boxes and balls that fall, tip, slide, bounce and stack, and sleep when they rest. No other shapes, joints or springs yet, and the walking character does not push them |
 | Linux, macOS, iOS, web | Not supported |
 
 ## Quick start
@@ -72,6 +77,7 @@ for Windows builds too, because its Clang and linker are used. Set your paths in
 ```sh
 scripts/windows.sh cube             # the smallest example; then run build/windows/host.exe
 scripts/windows.sh farm             # the picture above
+scripts/windows.sh topple           # throw balls at crates
 scripts/windows.sh tower            # the tower-defence game moved from Unity
 scripts/android.sh farm --install   # build, install and start on the connected phone
 ```
@@ -152,7 +158,8 @@ Compressed meshes, outside buffers and shapes other than triangles are refused w
 GitHub runs the core tests, builds the examples for both systems and feeds them damaged files on every pull request. By hand:
 
 ```sh
-blood pkg fetch && blood check && blood lint && blood test --engine vm
+blood pkg fetch && blood check && blood lint && blood test --engine vm --skip-tag slow
+blood test --tag slow --engine native --release # long physics tests; on Windows, run `. scripts/env.sh; . scripts/windows-link.sh` first
 scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pictures and their sound in build/windows
 scripts/edit.sh tower --play steps.txt # works in the editor by such a list, on a copy of the level
 build/windows/host.exe --play steps.txt # plays a game by a list of taps and saves pictures; see platform/windows/host.c

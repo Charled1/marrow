@@ -25,9 +25,10 @@ jobs:
           blood pkg fetch
           blood check
           blood lint
-          blood test --engine vm
+          blood test --engine vm --skip-tag slow
+          blood test --tag slow --engine native --release
           # The exports are the same in every example, except for its name.
-          for e in farm tower; do diff <(sed "s/$e/NAME/g" examples/$e/exports.blood) <(sed 's/cube/NAME/g' examples/cube/exports.blood); done
+          for e in farm tower topple; do diff <(sed "s/$e/NAME/g" examples/$e/exports.blood) <(sed 's/cube/NAME/g' examples/cube/exports.blood); done
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp.sh && BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp-check.sh
   android:
     runs-on: ubuntu-24.04
@@ -38,6 +39,7 @@ jobs:
       - run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;36.0.0" > /dev/null
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh cube
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh tower
+      - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh topple
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/android.sh farm
       - uses: actions/upload-artifact@v7
         with:
@@ -55,5 +57,6 @@ jobs:
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh cube
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/mcp.sh && BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" scripts/mcp-check.sh
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh tower
+      - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh topple
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh farm
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/edit.sh tower --build

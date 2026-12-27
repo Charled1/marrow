@@ -7,6 +7,7 @@
 - A new `need` check gets its own number, and words for people in `core/why.blood`.
 - Blood only exports functions from the game's own package, so every example carries the same `exports.blood`. Change all copies together; CI compares them.
 - Game rules run in fixed steps (`engine.clock`). Never move things by the raw frame time.
+- Tests that simulate many seconds carry `@tag("slow")` and run natively, because the VM gives up on them. A change to `core/body.blood` must keep a tower of ten crates standing.
 - `engine_mix` runs on the audio thread: no allocation, no shared state.
 - `blood pkg fetch` once after cloning; the MCP server uses packages that come with Blood. The engine and the games use none.
 - Run one `blood` command at a time in this folder; two at once can fail with "query engine is unavailable".

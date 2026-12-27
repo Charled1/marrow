@@ -103,7 +103,7 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 
 ## What the engine cannot do yet
 
-- Physics: no falling, pushing, joints or slopes. Walking is on flat ground.
+- Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it, on flat ground, and pushes nothing.
 - More than one animated character, more than 32 bones, or clips other than `idle` and `walk`.
 - Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
 - Terrain tools, level of detail. The camera sees 80 m, with haze

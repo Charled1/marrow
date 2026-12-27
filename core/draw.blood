@@ -28,7 +28,8 @@ pub const SHADE_SIZE: u32 = 2048
 
 /// The built-in meshes. A game's model files are numbered from `MODELS` on.
 pub const CUBE: u32 = 0
-pub const MODELS: u32 = 1
+pub const BALL: u32 = 1
+pub const MODELS: u32 = 2
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
@@ -68,9 +69,30 @@ fn cube(mut out: [Vertex]) -> u64 {
     square(mut out, n, engine.space.scale(z, -1.0), y, x, white)
 }
 
+const AROUND: u64 = 20
+const RINGS: u64 = 12
+
+/// A ball one metre wide, with a darker band that shows how it rolls.
+fn ball(mut out: [Vertex]) -> u64 {
+    let n = 0u64
+    for i in 0..RINGS {
+        for k in 0..AROUND {
+            for (down, side) in [(0u64, 0u64), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)] {
+                let a = (i + down).to_f32() * 3.1415927 / RINGS.to_f32()
+                let b = (k + side).to_f32() * 6.2831855 / AROUND.to_f32()
+                let normal = v3(a.sin() * b.sin(), a.cos(), a.sin() * b.cos())
+                out[n] = corner(engine.space.scale(normal, 0.5), normal, if i == 5 || i == 6 { v3(0.55, 0.55, 0.55) } else { v3(1.0, 1.0, 1.0) })
+                n += 1
+            }
+        }
+    }
+    n
+}
+
 /// Writes built-in mesh `id` and returns its vertex count, or zero past the last one or if `out` is short.
 pub fn mesh(id: u32, mut out: [Vertex]) -> u32 {
     if id == CUBE && out.len() >= 36 { return cube(mut out).to_u32() }
+    if id == BALL && out.len() >= RINGS * AROUND * 6 { return ball(mut out).to_u32() }
     0
 }
 
@@ -155,6 +177,18 @@ test "every cube face points outwards and winds counter-clockwise" {
         let turn = engine.space.cross(engine.space.sub(out[i + 1].at, at), engine.space.sub(out[i + 2].at, at))
         assert engine.space.dot(turn, out[i].normal) > 0.0
         assert engine.space.dot(at, out[i].normal) > 0.0
+    }
+}
+
+test "a ball is round and looks outwards" {
+    let out: Vec<Vertex> = []
+    for _ in 0..1440 { out.push(blank()) }
+    assert mesh(BALL, mut out) == 1440
+    for t in 0..480 {
+        let i = t * 3
+        assert (engine.space.dot(out[i].at, out[i].at) - 0.25).abs() < 0.0001
+        // At the poles one of the two triangles has no surface.
+        assert engine.space.dot(engine.space.cross(engine.space.sub(out[i + 1].at, out[i].at), engine.space.sub(out[i + 2].at, out[i].at)), out[i].normal) > -0.00001
     }
 }
 

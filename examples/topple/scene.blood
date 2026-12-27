@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Throw balls at crates until none is left on the stone. Shows `engine.body`: the crates fall, tip and
+/// knock each other over by themselves, and this file only says how the game is won.
+namespace topple.scene;
+
+/// `before` holds the bodies one step earlier, to draw smoothly between the two. `wait` is how long the
+/// level has been over or the last ball away.
+@repr(C)
+pub struct State {
+    world: engine.body.World, before: [engine.body.Body; 64], orbit: engine.orbit.Orbit, clock: engine.clock.Clock,
+    aspect: f32, level: u32, pieces: u32, balls: u32, phase: u32, wait: f32, show: f32, held: u32, finger: u32,
+    thrown: u32, turkish: u32, cues: [engine.sound.Cue; 4], count: u32, unsaved: u32, push: f32,
+}
+
+pub const NAME: str = "topple"
+const PLAY: u32 = 0
+const WON: u32 = 1
+const LOST: u32 = 2
+
+const CRATE: u32 = engine.draw.MODELS + 0
+const TREE: u32 = engine.draw.MODELS + 1
+const GROUND: u32 = engine.draw.MODELS + 2
+const KNOCK: u32 = 0
+const THROW: u32 = 1
+
+const LEVELS: u32 = 3
+const BALLS: [u32; 3] = [5, 5, 7]
+/// The lawn and the stone come first in the world, then the pieces, then the balls.
+const FIRST: u64 = 2
+const TOP: f32 = 1.0
+const RADIUS: f32 = 0.22
+const SPEED: f32 = 17.0
+const TREES: [[f32; 4]; 9] = [
+    [-9.6, -3.4, 0.2, 1.25], [-6.4, -8.6, 1.1, 1.0], [-1.2, -10.4, 2.0, 1.35], [4.8, -9.6, 0.7, 1.1], [9.4, -5.0, 2.6, 1.3],
+    [10.4, 2.6, 0.1, 0.95], [-10.4, 4.4, 1.7, 1.05], [-5.0, 9.8, 0.9, 1.4], [5.4, 9.6, 1.4, 1.2],
+]
+
+/// Colours by the job they do. The action is as red as the balls.
+const INK: engine.space.V4 = engine.space.V4 { x: 0.23, y: 0.16, z: 0.12, w: 1.0 }
+const PAPER: engine.space.V4 = engine.space.V4 { x: 1.0, y: 0.95, z: 0.86, w: 1.0 }
+const ACTION: engine.space.V4 = engine.space.V4 { x: 0.78, y: 0.20, z: 0.16, w: 1.0 }
+const ACTION_EDGE: engine.space.V4 = engine.space.V4 { x: 0.53, y: 0.11, z: 0.09, w: 1.0 }
+const DUSK: engine.space.V4 = engine.space.V4 { x: 0.16, y: 0.12, z: 0.10, w: 0.72 }
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+/// A piece by its middle over the stone, the height it stands on, and its half sizes.
+fn piece(mut w: engine.body.World, x: f32, low: f32, z: f32, half: engine.space.V3, angle: f32) {
+    // Under eight kilograms for a crate, because it is hollow.
+    let b = engine.body.box(v3(x, TOP + low + half.y, z), half, half.x * half.y * half.z * 8.0 * 60.0)
+    b.grip = 0.55
+    let _ = engine.body.add(mut w, engine.body.turned(b, angle))
+}
+
+fn crate(mut w: engine.body.World, x: f32, low: f32, z: f32, angle: f32) { piece(mut w, x, low, z, v3(0.25, 0.25, 0.25), angle) }
+
+/// Two posts and the plank they carry, 0.6 high.
+fn gate(mut w: engine.body.World, x: f32, low: f32) {
+    for side in [-0.55f32, 0.55] { piece(mut w, x + side, low, 0.0, v3(0.09, 0.25, 0.2), 0.0) }
+    piece(mut w, x, low + 0.5, 0.0, v3(0.75, 0.05, 0.25), 0.0)
+}
+
+/// The stone and what stands on it.
+fn build(level: u32) -> engine.body.World {
+    let w = engine.body.empty()
+    let _ = engine.body.add(mut w, engine.body.box(v3(0.0, -2.0, 0.0), v3(60.0, 2.0, 60.0), 0.0))
+    let _ = engine.body.add(mut w, engine.body.box(v3(0.0, TOP * 0.5, 0.0), v3(1.7, TOP * 0.5, 0.5), 0.0))
+    if level == 0 {
+        for row in 0..4u32 {
+            for i in 0..(4 - row) { crate(mut w, (i.to_f32() - (3 - row).to_f32() * 0.5) * 0.56, row.to_f32() * 0.5, 0.0, 0.0) }
+        }
+    } else if level == 1 {
+        for floor in 0..3u32 { gate(mut w, 0.0, floor.to_f32() * 0.6) }
+        for floor in 0..3u32 { crate(mut w, 0.0, floor.to_f32() * 0.6, 0.0, 0.2) }
+        crate(mut w, -0.4, 1.8, 0.0, 0.1)
+        crate(mut w, 0.4, 1.8, 0.0, -0.1)
+        crate(mut w, 0.0, 2.3, 0.0, 0.4)
+    } else {
+        for side in [-1.15f32, 1.15] { for i in 0..4u32 { crate(mut w, side, i.to_f32() * 0.5, 0.0, i.to_f32() * 0.12) } }
+        // The bridge between the towers rests on a gate, and carries a small pyramid.
+        gate(mut w, 0.0, 0.0)
+        for i in 0..3u32 { crate(mut w, (i.to_f32() - 1.0) * 0.52, 0.6, 0.0, 0.0) }
+        for i in 0..2u32 { crate(mut w, (i.to_f32() - 0.5) * 0.52, 1.1, 0.0, 0.0) }
+        piece(mut w, 0.0, 1.6, 0.0, v3(0.75, 0.05, 0.25), 0.0)
+        crate(mut w, 0.0, 1.7, 0.0, 0.3)
+    }
+    w
+}
+
+fn begin(mut s: State, level: u32) {
+    s.world = build(level)
+    s.before = s.world.bodies
+    s.level = level
+    s.pieces = s.world.count - FIRST.to_u32()
+    s.balls = BALLS[level.to_u64()]
+    s.phase = PLAY
+    s.wait = 0.0
+    s.show = 0.0
+    s.held = 0
+}
+
+pub fn open(mut s: State, _: u32, language: u32) {
+    let o = engine.orbit.start()
+    o.yaw = 0.0
+    o.pitch = 0.2
+    o.distance = 6.8
+    let world = engine.body.empty()
+    let before = world.bodies
+    s = State {
+        world, before, orbit: o, clock: engine.clock.start(), aspect: 1.0, level: 0, pieces: 0, balls: 0,
+        phase: PLAY, wait: 0.0, show: 0.0, held: 0, finger: 0, thrown: 0, turkish: if language == 0x7472 { 1 } else { 0 },
+        cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 4], count: 0, unsaved: 0, push: 0.0,
+    }
+    begin(mut s, 0)
+}
+
+pub fn release(mut s: State) {
+    engine.orbit.release(mut s.orbit)
+    s.held = 0
+    s.push = 0.0
+}
+
+/// How many pieces are still up on the stone.
+fn left(s: State) -> u32 {
+    let n = 0u32
+    for i in FIRST..(FIRST + s.pieces.to_u64()) { if s.world.bodies[i].at.y > TOP { n += 1 } }
+    n
+}
+
+@derive(Copy)
+struct Camera { eye: engine.space.V3, target: engine.space.V3 }
+
+fn camera(s: State) -> Camera {
+    let target = v3(0.0, 1.75, 0.0)
+    Camera { eye: engine.space.add(target, engine.space.scale(engine.orbit.away(s.orbit), s.orbit.distance)), target }
+}
+
+/// Throws a ball so that it passes the place under the finger, over the middle of the stone. It flies in
+/// a bow, so it starts a little upwards.
+fn throw(mut s: State, x: f32, y: f32) {
+    if s.balls == 0 { return }
+    let c = camera(s)
+    let way = engine.draw.through(engine.draw.NEARBY, c.eye, c.target, s.aspect, x, y)
+    let ahead = engine.space.unit(engine.space.sub(c.target, c.eye))
+    let aim = engine.space.add(c.eye, engine.space.scale(way, s.orbit.distance / engine.space.dot(way, ahead)))
+    // From below the eye, so it is seen as it flies off.
+    let from = engine.space.add(engine.space.add(c.eye, engine.space.scale(way, 0.9)), v3(0.0, -0.35, 0.0))
+    if from.y < RADIUS { from.y = RADIUS }
+    let path = engine.space.sub(aim, from)
+    let time = engine.space.dot(path, path).sqrt() / SPEED
+    let b = engine.body.ball(from, RADIUS, 20.0)
+    b.speed = engine.space.add(engine.space.scale(path, 1.0 / time), v3(0.0, 0.5 * 9.81 * time, 0.0))
+    b.grip = 0.7
+    b.bounce = 0.25
+    if !engine.body.add(mut s.world, b) { return }
+    s.before[s.world.count.to_u64() - 1] = b
+    s.balls -= 1
+    s.thrown = 1
+    s.wait = 0.0
+    hear(mut s, THROW, 0.35, 0.7)
+}
+
+fn hear(mut s: State, id: u32, loud: f32, pitch: f32) {
+    if s.count >= 4 { return }
+    s.cues[s.count.to_u64()] = engine.sound.cue(id, loud, loud, pitch)
+    s.count += 1
+}
+
+/// Sizes are for a wide screen; a tall one shrinks them all.
+fn unit(aspect: f32) -> f32 { if aspect < 0.8 { aspect / 0.8 } else { 1.0 } }
+
+/// The parts that can be touched.
+const AGAIN: u32 = 1
+const ON: u32 = 2
+
+fn place(part: u32, aspect: f32) -> engine.ui.Rect {
+    let k = unit(aspect)
+    if part == AGAIN { return engine.ui.rect(aspect - 0.27 * k, 0.05 * k, 0.23 * k, 0.10 * k) }
+    engine.ui.rect(aspect * 0.5 - 0.25 * k, 0.5 + 0.055 * k, 0.50 * k, 0.13 * k)
+}
+
+fn part_at(s: State, x: f32, y: f32) -> u32 {
+    if s.phase == PLAY { return if engine.ui.holds(engine.ui.grown(place(AGAIN, s.aspect), 0.01), x, y) { AGAIN } else { 0 } }
+    if engine.ui.holds(engine.ui.grown(place(ON, s.aspect), 0.02), x, y) { ON } else { 0 }
+}
+
+/// A tap throws, a drag walks around the stone.
+pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    if s.held != 0 {
+        if id != s.finger || phase != engine.orbit.UP { return }
+        let part = s.held
+        s.held = 0
+        // Sliding off before letting go takes the touch back.
+        if part_at(s, x, y) != part { return }
+        hear(mut s, THROW, 0.3, 1.1)
+        if part == ON && s.phase == WON {
+            begin(mut s, (s.level + 1) % LEVELS)
+            s.unsaved = 1
+        } else {
+            let level = s.level
+            begin(mut s, level)
+        }
+        return
+    }
+    if phase == engine.orbit.DOWN {
+        s.held = part_at(s, x, y)
+        s.finger = id
+        if s.held != 0 { return }
+    }
+    let tapped = engine.orbit.pointer(mut s.orbit, id, phase, x, y)
+    // Not from under the grass, and not from straight above.
+    if s.orbit.pitch > 0.9 { s.orbit.pitch = 0.9 }
+    if tapped && s.phase == PLAY { throw(mut s, x, y) }
+}
+
+/// Left and right walk around the stone too.
+pub fn keys(mut s: State, x: f32, _: f32) { s.push = x }
+
+pub fn zoom(mut s: State, factor: f32) {
+    engine.orbit.zoom(mut s.orbit, factor)
+    if s.orbit.distance < 4.5 { s.orbit.distance = 4.5 }
+    if s.orbit.distance > 9.0 { s.orbit.distance = 9.0 }
+}
+
+/// One step of the game's rules.
+fn step(mut s: State) {
+    s.before = s.world.bodies
+    engine.body.step(mut s.world, engine.clock.STEP)
+    if s.world.knock > 0.9 {
+        let hard = if s.world.knock > 9.0 { 1.0 } else { s.world.knock / 9.0 }
+        // A light knock sounds higher, like a small box.
+        hear(mut s, KNOCK, 0.12 + 0.6 * hard, 1.35 - 0.4 * hard)
+        s.world.knock = 0.0
+    }
+    if s.phase != PLAY { return }
+    if left(s) == 0 {
+        s.wait = s.wait + engine.clock.STEP
+        // The last crate may land before the sign comes.
+        if s.wait > 0.7 { s.phase = WON }
+    } else if s.balls == 0 {
+        s.wait = s.wait + engine.clock.STEP
+        if engine.body.resting(s.world) || s.wait > 7.0 { s.phase = LOST }
+    }
+}
+
+fn say(s: State, move english: str, move turkish: str) -> str { if s.turkish == 1 { turkish } else { english } }
+
+fn digit(n: u32) -> str {
+    match n % 10 { 0 => "0", 1 => "1", 2 => "2", 3 => "3", 4 => "4", 5 => "5", 6 => "6", 7 => "7", 8 => "8", _ => "9" }
+}
+
+/// A number up to 99 and a word after it, around `x`.
+fn counted(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], number: u32, word: str, x: f32, y: f32, size: f32, c: engine.space.V4) {
+    let text = if number >= 10 { digit(number / 10) } else { "" }
+    text.push(digit(number))
+    text.push(word)
+    engine.ui.line(mut out, mut n, font, text, x, y, size, engine.ui.MIDDLE, c)
+}
+
+fn button(s: State, part: u32, font: [engine.font.Glyph], text: str, mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(s.aspect)
+    let r = place(part, s.aspect)
+    let push = if s.held == part { 0.010 * k } else { 0.0f32 }
+    let face = engine.ui.rect(r.x, r.y + push, r.wide, r.high - 0.012 * k)
+    engine.ui.plate(mut out, mut n, r, 0.035 * k, if part == ON { ACTION_EDGE } else { engine.ui.color(0.78, 0.68, 0.55, 1.0) })
+    engine.ui.plate(mut out, mut n, face, 0.035 * k, if part == ON { ACTION } else { PAPER })
+    engine.ui.line(mut out, mut n, font, text, r.x + r.wide * 0.5, face.y + face.high * 0.5, (if part == ON { 0.06 } else { 0.048 }) * k, engine.ui.MIDDLE, if part == ON { PAPER } else { INK })
+}
+
+fn signs(s: State, font: [engine.font.Glyph], mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(s.aspect)
+    let middle = s.aspect * 0.5
+    // The balls that are left, and the ones that are gone as holes.
+    let most = BALLS[s.level.to_u64()]
+    engine.ui.plate(mut out, mut n, engine.ui.rect(0.04 * k, 0.05 * k, (0.05 + 0.068 * most.to_f32()) * k, 0.10 * k), 0.05 * k, DUSK)
+    for i in 0..most {
+        let x = (0.099 + 0.068 * i.to_f32()) * k
+        if i < s.balls {
+            engine.ui.circle(mut out, mut n, x, 0.10 * k, 0.026 * k, ACTION)
+            engine.ui.circle(mut out, mut n, x - 0.008 * k, 0.092 * k, 0.007 * k, engine.ui.color(1.0, 0.75, 0.68, 1.0))
+        } else { engine.ui.circle(mut out, mut n, x, 0.10 * k, 0.020 * k, engine.ui.color(1.0, 1.0, 1.0, 0.16)) }
+    }
+    if s.phase == PLAY {
+        button(s, AGAIN, font, say(s, "Restart", "Baştan"), mut out, mut n)
+        if s.thrown == 0 {
+            let text = say(s, "Tap a crate to throw, drag to look around", "Atmak için sandığa dokun, bakmak için sürükle")
+            let size = 0.046 * k
+            let most = s.aspect * 0.84
+            let lines = engine.ui.lines(font, text, size, most)
+            let wide = if lines == 1 { engine.ui.width(font, text, size) } else { most }
+            let high = engine.ui.height(lines, size)
+            let r = engine.ui.rect(middle - wide * 0.5 - 0.04 * k, 0.94 - high - 0.05 * k, wide + 0.08 * k, high + 0.05 * k)
+            engine.ui.plate(mut out, mut n, r, 0.05 * k, DUSK)
+            engine.ui.block(mut out, mut n, font, text, middle, r.y + 0.025 * k, size, most, PAPER)
+        }
+        return
+    }
+    let rest = 1.0 - s.show
+    let p = engine.ui.rect(middle - 0.36 * k, 0.5 - 0.23 * k + rest * rest * 0.06 * k, 0.72 * k, 0.47 * k)
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(p.x, p.y + 0.02 * k, p.wide, p.high), 0.06 * k, 0.05 * k, engine.ui.faded(DUSK, s.show))
+    engine.ui.plate(mut out, mut n, p, 0.06 * k, PAPER)
+    let last = s.level + 1 == LEVELS
+    let title = if s.phase == LOST { say(s, "Out of balls", "Topların bitti") } else if last { say(s, "You did it!", "Başardın!") } else { say(s, "All down!", "Hepsi devrildi!") }
+    engine.ui.line(mut out, mut n, font, title, middle, p.y + 0.10 * k, 0.082 * k, engine.ui.MIDDLE, INK)
+    let soft = engine.ui.faded(INK, 0.78)
+    if s.phase == LOST {
+        counted(mut out, mut n, font, left(s), say(s, " still standing", " parça ayakta kaldı"), middle, p.y + 0.195 * k, 0.048 * k, soft)
+    } else if s.balls == 0 {
+        engine.ui.line(mut out, mut n, font, say(s, "with your very last ball", "hem de son topunla"), middle, p.y + 0.195 * k, 0.048 * k, engine.ui.MIDDLE, soft)
+    } else {
+        counted(mut out, mut n, font, s.balls, if s.balls == 1 { say(s, " ball to spare", " top elinde kaldı") } else { say(s, " balls to spare", " top elinde kaldı") }, middle, p.y + 0.195 * k, 0.048 * k, soft)
+    }
+    button(s, ON, font, if s.phase == LOST { say(s, "Try again", "Yeniden dene") } else if last { say(s, "From the start", "Baştan oyna") } else { say(s, "Next", "Sonraki") }, mut out, mut n)
+}
+
+fn put(mut out: [engine.draw.Draw], mut n: u64, move d: engine.draw.Draw) {
+    if n >= out.len() { return }
+    out[n] = d
+    n += 1
+}
+
+/// The built-in cube, stretched.
+fn slab(at: engine.space.V3, wide: engine.space.V3, tint: engine.space.V3) -> engine.draw.Draw {
+    engine.draw.Draw { model: engine.space.compose(at, engine.space.v4(0.0, 0.0, 0.0, 1.0), wide), tint, mesh: engine.draw.CUBE, skinned: 0 }
+}
+
+/// Runs the steps that are due, then writes the camera, the things to draw and the signs.
+pub fn frame(
+    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
+) -> u32 {
+    s.aspect = aspect
+    for _ in 0..engine.clock.advance(mut s.clock, dt) { step(mut s) }
+    s.orbit.yaw = s.orbit.yaw + s.push * 1.2 * dt
+    if s.phase != PLAY { s.show = if s.show + dt / 0.3 > 1.0 { 1.0 } else { s.show + dt / 0.3 } }
+    let t = engine.clock.part(s.clock)
+    let c = camera(s)
+    view = engine.draw.view(c.eye, c.target, aspect, engine.space.unit(v3(0.55, 1.0, 0.6)), v3(0.0, 0.0, 0.0), 11.0)
+
+    let n = 0u64
+    put(mut out, mut n, move engine.draw.thing(GROUND, v3(0.0, 0.0, 0.0), 0.0, 1.6))
+    for a in TREES { put(mut out, mut n, move engine.draw.thing(TREE, v3(a[0], 0.0, a[1]), a[2], a[3])) }
+    put(mut out, mut n, move slab(v3(0.0, 0.42, 0.0), v3(3.1, 0.84, 0.7), v3(0.50, 0.49, 0.47)))
+    put(mut out, mut n, move slab(v3(0.0, 0.92, 0.0), v3(3.4, 0.16, 1.0), v3(0.68, 0.66, 0.62)))
+    for i in FIRST..s.world.count.to_u64() {
+        let b = engine.body.between(s.before[i], s.world.bodies[i], t)
+        if b.ball == 1 {
+            put(mut out, mut n, move engine.draw.Draw { model: engine.body.place(b), tint: v3(0.86, 0.17, 0.13), mesh: engine.draw.BALL, skinned: 0 })
+        } else if b.half.x == b.half.y {
+            // The crate's file stands on its own floor instead of around its middle.
+            let down = engine.space.compose(v3(0.0, -0.5, 0.0), engine.space.v4(0.0, 0.0, 0.0, 1.0), v3(1.0, 1.0, 1.0))
+            put(mut out, mut n, move engine.draw.Draw { model: engine.space.mul(engine.body.place(b), down), tint: v3(1.0, 1.0, 1.0), mesh: CRATE, skinned: 0 })
+        } else {
+            let tint = if b.half.y < 0.1 { v3(0.80, 0.56, 0.32) } else { v3(0.62, 0.38, 0.20) }
+            put(mut out, mut n, move engine.draw.Draw { model: engine.body.place(b), tint, mesh: engine.draw.CUBE, skinned: 0 })
+        }
+    }
+    let q = 0u64
+    signs(s, font, mut flat, mut q)
+    view.quads = q.to_u32()
+    n.to_u32()
+}
+
+pub fn cues(mut s: State, mut out: [engine.sound.Cue]) -> u32 {
+    let n = if s.count.to_u64() < out.len() { s.count.to_u64() } else { out.len() }
+    for i in 0..n { out[i] = s.cues[i] }
+    s.count = 0
+    n.to_u32()
+}
+
+/// Field numbers of the save: the level the player has come to, and from where they look at it.
+const LEVEL: u32 = 1
+const YAW: u32 = 2
+
+pub fn save(s: State, mut out: [u8]) -> u32 {
+    let n = engine.save.begin()
+    engine.save.whole(mut out, mut n, LEVEL, s.level)
+    engine.save.number(mut out, mut n, YAW, s.orbit.yaw)
+    engine.save.finish(mut out, n)
+}
+
+pub fn load(mut s: State, file: [u8]) {
+    begin(mut s, engine.save.read_whole(file, LEVEL, 0, LEVELS - 1))
+    s.orbit.yaw = engine.save.read_number(file, YAW, s.orbit.yaw, -1000.0, 1000.0) % 6.2831855
+}
+
+pub fn save_due(mut s: State) -> bool {
+    let due = s.unsaved == 1
+    s.unsaved = 0
+    due
+}
+
+pub fn model_name(id: u32) -> str { match id { 0 => "crate.glb", 1 => "tree.glb", 2 => "ground.glb", _ => "" } }
+pub fn sound_name(id: u32) -> str { match id { KNOCK => "knock.wav", THROW => "throw.wav", _ => "" } }
+pub fn font_name() -> str { "baloo2-bold.ttf" }
+pub fn back(mut _: State) -> bool { false }
+pub fn volume(_: State) -> f32 { 1.0 }
+pub fn loops(_: u32) -> bool { false }
+pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
+
+priv fn started(level: u32) -> State {
+    let o = engine.orbit.start()
+    let world = engine.body.empty()
+    let before = world.bodies
+    let s = State {
+        world, before, orbit: o, clock: engine.clock.start(), aspect: 1.0, level: 0, pieces: 0, balls: 0, phase: PLAY, wait: 0.0,
+        show: 0.0, held: 0, finger: 0, thrown: 0, turkish: 0, cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 4], count: 0, unsaved: 0, push: 0.0,
+    }
+    open(mut s, 0, 0)
+    s.aspect = 1.6
+    begin(mut s, level)
+    s
+}
+
+@tag("slow")
+test "every level stands by itself until something hits it" {
+    for level in 0..LEVELS {
+        let s = started(level)
+        for _ in 0..600 { step(mut s) }
+        assert left(s) == s.pieces && engine.body.resting(s.world) && s.phase == PLAY
+        for i in FIRST..s.world.count.to_u64() {
+            let gap = engine.space.sub(s.world.bodies[i].at, build(level).bodies[i].at)
+            assert engine.space.dot(gap, gap) < 0.0009
+        }
+    }
+}
+
+@tag("slow")
+test "every level can be won by throwing at the lowest piece that stands" {
+    for level in 0..LEVELS {
+        let s = started(level)
+        while s.phase == PLAY {
+            let low = 100.0f32
+            let at = v3(0.0, 0.0, 0.0)
+            for i in FIRST..(FIRST + s.pieces.to_u64()) {
+                let b = s.world.bodies[i]
+                if b.at.y > TOP && b.at.y < low { low = b.at.y; at = b.at }
+            }
+            let c = camera(s)
+            let v = engine.draw.view(c.eye, c.target, s.aspect, v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 0.0), 5.0)
+            let .Some((x, y)) = engine.draw.on_screen(v, s.aspect, at) else { assert false; return }
+            throw(mut s, x, y)
+            for _ in 0..240 { step(mut s) }
+        }
+        assert s.phase == WON
+    }
+}
+
+test "a tap throws one ball, a drag throws none, and restarting gives them back" {
+    let s = started(0)
+    pointer(mut s, 0, 0, 0.8, 0.5)
+    pointer(mut s, 0, 2, 0.8, 0.5)
+    assert s.balls == 4 && s.world.bodies[s.world.count.to_u64() - 1].speed.z < -10.0
+    pointer(mut s, 0, 0, 0.8, 0.5)
+    pointer(mut s, 0, 1, 0.6, 0.5)
+    pointer(mut s, 0, 2, 0.6, 0.5)
+    assert s.balls == 4 && s.orbit.yaw > 0.1
+    let r = place(AGAIN, s.aspect)
+    pointer(mut s, 0, 0, r.x + 0.05, r.y + 0.05)
+    pointer(mut s, 0, 2, r.x + 0.05, r.y + 0.05)
+    assert s.balls == 5 && s.world.count == 12
+}
+
+test "a saved game begins at the level it was left in" {
+    let s = started(2)
+    let out = [0u8; 128]
+    let size = save(s, mut out).to_u64()
+    let t = started(0)
+    load(mut t, out[0..size])
+    assert t.level == 2 && t.balls == BALLS[2] && t.pieces == 18
+}
