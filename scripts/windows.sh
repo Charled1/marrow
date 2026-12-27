@@ -36,9 +36,11 @@ import_from legacy_stdio_definitions api-ms-win-crt-private-l1-1-0.dll "_setjmp 
 export LIB="$(cygpath -w "$PWD/$LINK/lib")" BLOOD_CC="$(cygpath -m "$PWD/$LINK/bin/clang.exe")"
 
 blood build "$EXAMPLE.exports" --emit cdylib --emit-header "$OUT/engine.h" -o "$OUT/engine.dll"
-gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I platform/render -I platform/sound platform/windows/host.c platform/render/render.c platform/sound/sound.c "$OUT/engine.lib" -lopengl32 -lgdi32 -lwinmm -o "$OUT/host.exe"
-gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" platform/windows/crt/check.c "$OUT/engine.lib" -o "$OUT/check.exe"
-"$OUT/check.exe" "${FILES[@]}"
+gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I platform/render -I platform/sound -I platform/save platform/windows/host.c platform/render/render.c platform/sound/sound.c platform/save/save.c "$OUT/engine.lib" -lopengl32 -lgdi32 -lwinmm -o "$OUT/host.exe"
+gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" -I platform/render -I platform/save platform/windows/crt/check.c platform/save/save.c platform/render/render.c "$OUT/engine.lib" -lopengl32 -o "$OUT/check.exe"
+mkdir -p "$OUT/saves"
+"$OUT/check.exe" "$OUT/saves/"
+[ ${#FILES[@]} = 0 ] || printf '%s\n' "${FILES[@]}" | xargs -P 4 -n 1 "$OUT/check.exe" -
 if [ "$FLAG" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot.bmp"
     "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50

@@ -34,6 +34,26 @@ pub fn keys(mut s: farm.scene.State, x: f32, y: f32) { farm.scene.keys(mut s, x,
 @export("engine_back")
 pub fn back(mut s: farm.scene.State) -> u32 { if farm.scene.back(mut s) { 1 } else { 0 } }
 
+/// The game's name, for the folder of its save.
+@export("engine_name")
+pub fn name(mut out: [u8]) -> u32 { write_name(farm.scene.NAME, mut out) }
+
+/// Writes what should outlive the game and returns the size, or zero for nothing.
+@export("engine_save")
+pub fn save(s: farm.scene.State, mut out: [u8]) -> u32 { farm.scene.save(s, mut out) }
+
+/// Restores a freshly opened scene. Returns 1, or 0 for a damaged file, which changes nothing.
+@export("engine_load")
+pub fn load(mut s: farm.scene.State, file: [u8]) -> u32 {
+    if !engine.save.good(file) { return 0 }
+    farm.scene.load(mut s, file)
+    1
+}
+
+/// Returns 1 when the game wants to be saved now. The host also saves when the player leaves.
+@export("engine_save_due")
+pub fn save_due(mut s: farm.scene.State) -> u32 { if farm.scene.save_due(mut s) { 1 } else { 0 } }
+
 /// How loud everything should be now, from zero to one.
 @export("engine_volume")
 pub fn volume(s: farm.scene.State) -> f32 { farm.scene.volume(s) }

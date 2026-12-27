@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <mmsystem.h>
+#include "save.h"
 #include "sound.h"
 
 static State *scene;
@@ -49,6 +50,7 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l
     case WM_KILLFOCUS: if (!posing) engine_release(scene); return 0;
     case WM_SIZE: width = LOWORD(l); height = HIWORD(l); return 0;
     case WM_CLOSE: running = 0; return 0;
+    case WM_ENDSESSION: if (w && !posing) save_now(scene, error, sizeof error); return 0;
     }
     return DefWindowProcA(window, message, w, l);
 }
@@ -128,6 +130,26 @@ static int save_wav(const char *path, const float *samples, int count) {
     return ok;
 }
 
+// Saves live in %LOCALAPPDATA%\\BloodEngine\\<game>. Wide names, because a user's name may hold any letter.
+static void open_save(void) {
+    wchar_t path[MAX_PATH + 100];
+    char name[64];
+    uint32_t length = engine_name((uint8_t *)name, sizeof name - 1);
+    name[length] = 0;
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
+    if (!length || !n || n >= MAX_PATH) return;
+    wcscat(path, L"\\BloodEngine");
+    CreateDirectoryW(path, NULL);
+    swprintf(path + wcslen(path), 80, L"\\%hs", name);
+    CreateDirectoryW(path, NULL);
+    if (!SetCurrentDirectoryW(path)) return;
+    save_open("");
+    int loaded = save_load(scene, error, sizeof error);
+    if (error[0]) fprintf(stderr, "%s\n", error);
+    if (!loaded) engine_open(scene, 0, language());
+    error[0] = 0;
+}
+
 int main(int argc, char **argv) {
     const char *shot = argc >= 3 && !strcmp(argv[1], "--shot") ? argv[2] : NULL;
     WNDCLASSA kind = {.style = CS_OWNDC, .lpfnWndProc = on_message, .hInstance = GetModuleHandleA(NULL),
@@ -148,6 +170,7 @@ int main(int argc, char **argv) {
     scene = malloc((size_t)engine_state_size());
     if (!scene) return 1;
     engine_open(scene, 0, language());
+    if (!shot) open_save();
     if (shot && argc >= 9) {
         engine_pointer(scene, 0, 0, 5, 0);
         engine_pointer(scene, 0, 1, 5 + (float)atof(argv[3]), (float)atof(argv[4]));
@@ -181,6 +204,7 @@ int main(int argc, char **argv) {
         last = time;
         if (!render_frame(scene, dt, width, height, error, sizeof error) || !sound_frame(scene, error, sizeof error)) { result = 1; break; }
         if (sound_trap()) { snprintf(error, sizeof error, "trap %d in the sound", sound_trap()); result = 1; break; }
+        if (!shot && !save_frame(scene, error, sizeof error)) { fprintf(stderr, "%s\n", error); error[0] = 0; }
         if (heard) sound_fill(heard + (frame - 1) * 1600, 800);
         if (shot && frame == frames) {
             GLenum gl_error = glGetError();
@@ -193,6 +217,7 @@ int main(int argc, char **argv) {
         SwapBuffers(device);
     }
     playing = 0;
+    if (!shot && !error[0]) save_now(scene, error, sizeof error);
     if (player) { WaitForSingleObject(player, 2000); waveOutClose(speaker); }
     free(heard);
     if (error[0]) fprintf(stderr, "failed: %s\n", error);

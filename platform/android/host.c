@@ -6,9 +6,11 @@
 #include <android/log.h>
 #include <android_native_app_glue.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "save.h"
 #include "sound.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "BloodEngine", __VA_ARGS__)
@@ -156,6 +158,8 @@ static void draw(Host *h) {
         return;
     }
     if (!eglSwapBuffers(h->display, h->surface)) LOG("swap failed: 0x%x", eglGetError());
+    // A full disk must not stop the game.
+    if (!save_frame(h->scene, h->error, sizeof h->error)) { LOG("failed: %s", h->error); h->error[0] = 0; }
     h->frames++;
     if (time - h->report >= 2) {
         LOG("%.1f fps, gl error 0x%x, sound gaps %d, sound trap %d", h->frames / (time - h->report), glGetError(),
@@ -169,10 +173,10 @@ static void on_command(struct android_app *app, int32_t command) {
     Host *h = app->userData;
     if (command == APP_CMD_INIT_WINDOW && app->window) open_window(h);
     if (command == APP_CMD_TERM_WINDOW) close_window(h);
-    size_t size = (size_t)engine_state_size();
-    if (command == APP_CMD_SAVE_STATE && (app->savedState = malloc(size))) {
-        memcpy(app->savedState, h->scene, size);
-        app->savedStateSize = size;
+    // From here on the system may end the app without another word. A scene that failed is not worth keeping.
+    if (command == APP_CMD_PAUSE && !h->error[0]) {
+        if (save_now(h->scene, h->error, sizeof h->error)) LOG("saved");
+        else { LOG("failed: %s", h->error); h->error[0] = 0; }
     }
 }
 
@@ -206,19 +210,22 @@ static int32_t on_input(struct android_app *app, AInputEvent *event) {
 
 void android_main(struct android_app *app) {
     Host h = {.app = app, .display = EGL_NO_DISPLAY, .surface = EGL_NO_SURFACE, .context = EGL_NO_CONTEXT};
-    size_t size = (size_t)engine_state_size();
-    if (!(h.scene = malloc(size))) return;
+    if (!(h.scene = malloc((size_t)engine_state_size()))) return;
     app->userData = &h;
     app->onAppCmd = on_command;
     app->onInputEvent = on_input;
-    if (app->savedState && app->savedStateSize == size) memcpy(h.scene, app->savedState, size);
-    else {
-        char two[3] = "en";
-        AConfiguration_getLanguage(app->config, two);
-        engine_open(h.scene, 1, (uint32_t)(unsigned char)two[0] << 8 | (unsigned char)two[1]);
-    }
-    engine_release(h.scene);
+    char two[3] = "en", folder[1024];
+    AConfiguration_getLanguage(app->config, two);
+    uint32_t language = (uint32_t)(unsigned char)two[0] << 8 | (unsigned char)two[1];
+    engine_open(h.scene, 1, language);
     check(&h, "start");
+    snprintf(folder, sizeof folder, "%s/", app->activity->internalDataPath);
+    save_open(folder);
+    int loaded = save_load(h.scene, h.error, sizeof h.error);
+    if (h.error[0]) LOG("%s", h.error);
+    if (!loaded) engine_open(h.scene, 1, language);
+    h.error[0] = 0;
+    LOG(loaded ? "loaded" : "new game");
     while (!app->destroyRequested) {
         struct android_poll_source *source = NULL;
         int r = ALooper_pollOnce(h.ready ? 0 : -1, NULL, NULL, (void **)&source);

@@ -7,13 +7,14 @@ namespace farm.scene;
 pub struct State {
     orbit: engine.orbit.Orbit, hands: engine.hands.Hands, clock: engine.clock.Clock,
     walker: engine.walker.Walker, before: engine.walker.Walker,
-    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, ear: Ear, menu: farm.menu.Menu,
+    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, ear: Ear, menu: farm.menu.Menu, unsaved: f32,
 }
 
 /// What should be heard next. `luck` feeds the small differences between steps and birds.
 @repr(C)
 pub struct Ear { cues: [engine.sound.Cue; 8], count: u32, luck: u32, quiet: f32 }
 
+pub const NAME: str = "farm"
 const TURN: f32 = 6.2831855
 const HALF: f32 = 12.0
 const SHADE_RADIUS: f32 = 13.0
@@ -43,7 +44,7 @@ fn start(touch: u32, turkish: bool) -> State {
         walker: engine.walker.start(), before: engine.walker.start(),
         time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0,
         ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
-        menu: farm.menu.start(touch, turkish),
+        menu: farm.menu.start(touch, turkish), unsaved: 0.0,
     }
 }
 
@@ -116,6 +117,59 @@ pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
 pub fn keys(mut s: State, x: f32, y: f32) {
     s.key_x = x
     s.key_y = y
+}
+
+/// Field numbers of the save. A number that was used once keeps its meaning for ever.
+const AT_X: u32 = 1
+const AT_Z: u32 = 2
+const FACING: u32 = 3
+const YAW: u32 = 4
+const PITCH: u32 = 5
+const DISTANCE: u32 = 6
+const TAPS: u32 = 7
+const SOUND: u32 = 8
+const LANGUAGE: u32 = 9
+const HINT: u32 = 10
+
+pub fn save(s: State, mut out: [u8]) -> u32 {
+    let n = engine.save.begin()
+    engine.save.number(mut out, mut n, AT_X, s.walker.x)
+    engine.save.number(mut out, mut n, AT_Z, s.walker.z)
+    engine.save.number(mut out, mut n, FACING, s.walker.facing)
+    engine.save.number(mut out, mut n, YAW, s.orbit.yaw)
+    engine.save.number(mut out, mut n, PITCH, s.orbit.pitch)
+    engine.save.number(mut out, mut n, DISTANCE, s.orbit.distance)
+    engine.save.whole(mut out, mut n, TAPS, s.taps)
+    engine.save.number(mut out, mut n, SOUND, s.menu.volume)
+    if s.menu.picked == 1 { engine.save.whole(mut out, mut n, LANGUAGE, s.menu.turkish) }
+    engine.save.number(mut out, mut n, HINT, s.menu.hint)
+    engine.save.finish(mut out, n)
+}
+
+/// Everything is checked against what the game allows, and what is missing stays as it was.
+pub fn load(mut s: State, file: [u8]) {
+    s.walker.x = engine.save.read_number(file, AT_X, s.walker.x, -HALF, HALF)
+    s.walker.z = engine.save.read_number(file, AT_Z, s.walker.z, -HALF, HALF)
+    s.walker.facing = engine.save.read_number(file, FACING, s.walker.facing, -3.2, 3.2)
+    s.before = s.walker
+    // Any number of turns is the same view, but a huge one would lose its fine steps.
+    s.orbit.yaw = engine.save.read_number(file, YAW, s.orbit.yaw, -1000.0, 1000.0) % TURN
+    s.orbit.pitch = engine.save.read_number(file, PITCH, s.orbit.pitch, engine.orbit.LOW, engine.orbit.HIGH)
+    s.orbit.distance = engine.save.read_number(file, DISTANCE, s.orbit.distance, engine.orbit.NEAR, engine.orbit.FAR)
+    s.taps = engine.save.read_whole(file, TAPS, s.taps, 2)
+    s.menu.volume = engine.save.read_number(file, SOUND, s.menu.volume, 0.0, 1.0)
+    if engine.save.count(file, LANGUAGE) == 1 {
+        s.menu.turkish = engine.save.read_whole(file, LANGUAGE, s.menu.turkish, 1)
+        s.menu.picked = 1
+    }
+    s.menu.hint = engine.save.read_number(file, HINT, s.menu.hint, -1.0, 1.0)
+}
+
+/// Twice a minute, in case the phone runs out of power.
+pub fn save_due(mut s: State) -> bool {
+    if s.unsaved < 30.0 { return false }
+    s.unsaved = 0.0
+    true
 }
 
 /// Back opens the menu, and closes it again.
@@ -211,6 +265,7 @@ pub fn frame(
     if out.len() < TREES.len() + 8 { return 0 }
     s.aspect = aspect
     farm.menu.step(mut s.menu, dt, engine.walker.pace(s.walker) > 0.3)
+    s.unsaved = s.unsaved + dt
     // The world stands still behind the sign.
     for _ in 0..(if s.menu.open == 1 { 0 } else { engine.clock.advance(mut s.clock, dt) }) {
         s.before = s.walker
@@ -313,4 +368,25 @@ test "the world waits while the menu is open" {
     assert back(mut s)
     pointer(mut s, 0, 0, 0.3, 0.9)
     assert engine.hands.steering(s.hands)
+}
+
+test "a saved game comes back, and the player's language wins over the phone's" {
+    let s = start(1, false)
+    s.walker.x = 4.25
+    s.walker.z = -6.5
+    s.orbit.yaw = 1.5
+    s.taps = 2
+    s.menu.volume = 0.25
+    let out = [0u8; 512]
+    let size = save(s, mut out).to_u64()
+    assert size > 0 && engine.save.good(out[0..size])
+    let t = start(1, true)
+    load(mut t, out[0..size])
+    assert t.walker.x == 4.25 && t.before.z == -6.5 && t.orbit.yaw == 1.5 && t.taps == 2 && t.menu.volume == 0.25
+    // Nobody picked a language yet, so the phone decides.
+    assert t.menu.turkish == 1
+    s.menu.picked = 1
+    size = save(s, mut out).to_u64()
+    load(mut t, out[0..size])
+    assert t.menu.turkish == 0 && t.menu.picked == 1
 }

@@ -10,6 +10,7 @@ pub struct State { orbit: engine.orbit.Orbit, clock: engine.clock.Clock, now: Cu
 @repr(C) @derive(Copy)
 pub struct Cube { x: f32, z: f32, turn: f32 }
 
+pub const NAME: str = "cube"
 const SPEED: f32 = 3.0
 const FLOOR: f32 = 5.0
 
@@ -71,6 +72,25 @@ pub fn frame(
     out[1] = engine.draw.box(v3(x, 0.5, z), turn, 1.0, v3(0.95, 0.45, 0.25))
     2
 }
+
+/// Field numbers of the save.
+const X: u32 = 1
+const Z: u32 = 2
+
+pub fn save(s: State, mut out: [u8]) -> u32 {
+    let n = engine.save.begin()
+    engine.save.number(mut out, mut n, X, s.now.x)
+    engine.save.number(mut out, mut n, Z, s.now.z)
+    engine.save.finish(mut out, n)
+}
+
+pub fn load(mut s: State, file: [u8]) {
+    s.now.x = engine.save.read_number(file, X, 0.0, -FLOOR, FLOOR)
+    s.now.z = engine.save.read_number(file, Z, 0.0, -FLOOR, FLOOR)
+    s.before = s.now
+}
+
+pub fn save_due(mut _: State) -> bool { false }
 
 /// No files, sound, text or menu; `examples/farm` shows them.
 pub fn model_name(_: u32) -> str { "" }

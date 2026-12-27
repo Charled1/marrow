@@ -1,7 +1,7 @@
 # Notes for coding agents
 
 - Blood 0.0.24 changes often: trust `blood guide` and the compiler over memory.
-- `core/` is the engine, a library with no capabilities and no C. `examples/` are games. `platform/` is all the C: `render/` and `sound/` are shared, `android/` and `windows/` are hosts.
+- `core/` is the engine, a library with no capabilities and no C. `examples/` are games. `platform/` is all the C: `render/`, `sound/` and `save/` are shared, `android/` and `windows/` are hosts.
 - Blood only exports functions from the game's own package, so every example carries the same `exports.blood`. Change all copies together; CI compares them.
 - Game rules run in fixed steps (`engine.clock`). Never move things by the raw frame time.
 - `engine_mix` runs on the audio thread: no allocation, no shared state.
@@ -13,3 +13,4 @@
 - `platform/windows/crt/crt.c` replaces the Visual C++ runtime. The thread-local start marker must stay in plain `.tls`.
 - Never report a platform as working without running it. The commands are in the README under "Tests".
 - Text on screen needs every language the example has, and a font that holds its letters. Look at a wide and a tall screen.
+- A save field's number keeps its meaning for ever. Read every field with limits and a value for when it is missing.

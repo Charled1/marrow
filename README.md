@@ -13,7 +13,7 @@ A game is one Blood file and a folder of models and sounds. The same code runs o
 ## Three questions first
 
 **Why not Unity or Godot?** If you want to ship a game this year, use them. This is for people who want an engine
-they can read in an afternoon and change without asking anyone: about 3,200 lines of Blood, 1,200 lines of C, no
+they can read in an afternoon and change without asking anyone: about 3,500 lines of Blood, 1,400 lines of C, no
 editor to install, no account, and an Android app under 1 MB.
 
 **Why Blood?** It compiles to native code and has no garbage collector to pause a frame. A package declares what it may
@@ -21,7 +21,7 @@ touch, and the engine core declares *nothing*: the compiler refuses any file, ne
 the rules of a game testable without a screen.
 
 **What works today?** This whole chain, on one Android phone and on Windows: window, touch or keyboard, a game loop with a
-fixed step, animated characters, textures, shadows, sound, text and a menu. There is **no** saving, physics engine or editor yet,
+fixed step, animated characters, textures, shadows, sound, text, a menu and saving. There is **no** physics engine or editor yet,
 interfaces change without notice, and Blood itself is pre-alpha.
 
 The name has nothing to do with the 1997 game *Blood* or its Build engine.
@@ -33,9 +33,8 @@ The name has nothing to do with the 1997 game *Blood* or its Build engine.
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-1. Saving
-2. A small playable game made with the engine
-3. A scene editor, and tools that bring existing 3D projects over
+1. A small playable game made with the engine
+2. A scene editor, and tools that bring existing 3D projects over
 
 ## What works in detail
 
@@ -53,7 +52,8 @@ can build a real 3D phone game with. C stays only where the operating system and
 | Sound | 16-bit `.wav`, 16 at once, with left and right, pitch and loops |
 | Text | Any TrueType font (`.ttf`), sharp at every size; Latin letters with accents, line breaks. No other scripts and no kerning |
 | Interface | Rounded plates, shadows, buttons, a slider and a choice; adapts to wide and tall screens. The example is in English and Turkish |
-| Saving, physics | Not yet |
+| Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
+| Physics | Not yet |
 | Linux, macOS, iOS, web | Not supported |
 
 ## Quick start
@@ -81,7 +81,7 @@ examples/     Blood: one folder per game. scene.blood is the game, exports.blood
 core/         Blood: maths, camera, input, walking, animation, sound mixer, interface, .glb, .png, .wav and .ttf readers.
               Declares no capabilities and imports no C, so a new backend cannot break it.
    ^
-platform/     C: render/ (OpenGL) and sound/ are shared; android/ and windows/ own the window, input and speaker.
+platform/     C: render/ (OpenGL), sound/ and save/ are shared; android/ and windows/ own the window, input and speaker.
 ```
 
 `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
@@ -105,7 +105,7 @@ GitHub runs the core tests, builds both examples for both systems and feeds them
 
 ```sh
 blood check && blood lint && blood test --engine vm
-scripts/windows.sh farm --shot # threads, 100,000 damaged files, three pictures and their sound in build/windows
+scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pictures and their sound in build/windows
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory
 ```
 

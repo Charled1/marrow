@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "engine.h"
+#include "save.h"
 static LONG bad;
 static DWORD WINAPI work(void *unused) {
     (void)unused;
@@ -137,15 +137,101 @@ static int damage(const char *path) {
     return broken || traps;
 }
 
+static int put(const char *path, const unsigned char *bytes, size_t size) {
+    FILE *f = fopen(path, "wb");
+    int ok = f && fwrite(bytes, 1, size, f) == size;
+    if (f) fclose(f);
+    return ok;
+}
+static size_t get(const char *path, unsigned char *bytes) {
+    FILE *f = fopen(path, "rb");
+    size_t size = f ? fread(bytes, 1, 1 << 16, f) : 0;
+    if (f) fclose(f);
+    return size;
+}
+
+// Three saves, then every way a disk may lose them. `folder` must be empty and end with a slash.
+static int check_save(const char *folder) {
+    static unsigned char one[1 << 16], two[1 << 16], now[1 << 16];
+    char current[1024], older[1024], error[512] = "";
+    snprintf(current, sizeof current, "%ssave.bin", folder);
+    snprintf(older, sizeof older, "%ssave.old", folder);
+    remove(current);
+    remove(older);
+    void *s = malloc((size_t)engine_state_size());
+    if (!s) return 1;
+    engine_open(s, 0, 0);
+    save_open(folder);
+    int bad = 0;
+#define EXPECT(what) do { if (!(what)) { printf("save: %s\n", #what); bad++; } } while (0)
+    EXPECT(!save_load(s, error, sizeof error) && !error[0]); // nothing there yet
+    EXPECT(save_now(s, error, sizeof error));
+    size_t first = get(current, one);
+    // Something that ends up in the save changes.
+    engine_load(s, one, first);
+    engine_keys(s, 1, 0);
+    static engine_draw_Draw draws[1024];
+    static engine_ui_Quad quads[1024];
+    engine_draw_View view;
+    engine_rig_Rig rig = {0};
+    engine_space_Mat4 joints[32];
+    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, &rig, NULL, 0, NULL, 0, &view, joints, 32, draws, 1024, quads, 1024);
+    EXPECT(save_now(s, error, sizeof error));
+    size_t second = get(current, two);
+    EXPECT(first && first == second && memcmp(one, two, first));
+    EXPECT(get(older, now) == first && !memcmp(now, one, first));
+#define LOADS(want, size) do { \
+        engine_open(s, 0, 0); save_open(folder); error[0] = 0; \
+        EXPECT(save_load(s, error, sizeof error)); \
+        EXPECT(engine_save(s, now, sizeof now) == size && !memcmp(now, want, size)); \
+    } while (0)
+    LOADS(two, second);
+    put(current, two, second / 2); // cut off in the middle
+    LOADS(one, first);
+    EXPECT(error[0]);
+    EXPECT(save_now(s, error, sizeof error)); // the damaged file must not replace the good old one
+    EXPECT(get(older, now) == first && !memcmp(now, one, first));
+    remove(current); // lost between the two renames
+    LOADS(one, first);
+    put(current, two, 0);
+    put(older, two, second - 1);
+    engine_open(s, 0, 0);
+    save_open(folder);
+    EXPECT(!save_load(s, error, sizeof error));
+    // Damage with a right checksum: the fields themselves must be survived.
+    int traps = 0;
+    srand(1);
+    for (int round = 0; round < 20000; round++) {
+        memcpy(now, two, second);
+        for (int k = 0; k < 1 + round % 4; k++) now[16 + (unsigned)rand() % (second - 16)] = (unsigned char)rand();
+        uint32_t c = ~0u;
+        for (size_t i = 16; i < second; i++) { c ^= now[i]; for (int b = 0; b < 8; b++) c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1; }
+        c = ~c;
+        memcpy(now + 12, &c, 4);
+        engine_open(s, 0, 0);
+        EXPECT(engine_load(s, now, second) == 1);
+        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, &rig, NULL, 0, NULL, 0, &view, joints, 32, draws, 1024, quads, 1024);
+        if ((blood_last_trap_code() || !count || !isfinite(view.eye.x + view.eye.y + view.eye.z)) && !traps++) printf("save: trap in round %d: %s\n", round, blood_last_trap_msg());
+    }
+    remove(current);
+    remove(older);
+    free(s);
+    printf("saves: %zu bytes, %d wrong, 20000 damaged ones, traps %d\n", second, bad, traps);
+    return bad || traps;
+}
+
+// check.exe <empty folder/> tests threads and saves; check.exe - <files> tests files.
 int main(int argc, char **argv) {
-    for (int round = 0; round < 50; round++) {
+    int only_files = argc > 1 && !strcmp(argv[1], "-");
+    for (int round = 0; round < 50 && !only_files; round++) {
         HANDLE t[8];
         for (int i = 0; i < 8; i++) t[i] = CreateThread(NULL, 0, work, NULL, 0, NULL);
         WaitForMultipleObjects(8, t, TRUE, INFINITE);
         for (int i = 0; i < 8; i++) CloseHandle(t[i]);
     }
-    printf("thread check: %ld bad of 160000\n", bad);
+    if (!only_files) printf("thread check: %ld bad of 160000\n", bad);
     int result = bad != 0;
-    for (int i = 1; i < argc; i++) result |= strstr(argv[i], ".ttf") ? damage_font(argv[i]) : strstr(argv[i], ".wav") ? damage_sound(argv[i]) : damage(argv[i]);
+    if (argc > 1 && !only_files) result |= check_save(argv[1]);
+    for (int i = 2; i < argc; i++) result |= strstr(argv[i], ".ttf") ? damage_font(argv[i]) : strstr(argv[i], ".wav") ? damage_sound(argv[i]) : damage(argv[i]);
     return result;
 }

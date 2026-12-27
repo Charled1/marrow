@@ -2,9 +2,9 @@
 /// The pause button, the wooden sign that drops down with the choices, and the first hint.
 namespace farm.menu;
 
-/// `drop` runs from zero, out of sight, to one, hanging still. `held` is the part under `finger`.
+/// `picked` is 1 once the player chose a language; until then the device decides. `drop` runs from zero, out of sight, to one, hanging still. `held` is the part under `finger`.
 @repr(C) @derive(Copy)
-pub struct Menu { open: u32, drop: f32, held: u32, finger: u32, volume: f32, turkish: u32, hint: f32, touch: u32 }
+pub struct Menu { open: u32, drop: f32, held: u32, finger: u32, volume: f32, turkish: u32, picked: u32, hint: f32, touch: u32 }
 
 const NOTHING: u32 = 0
 const PAUSE: u32 = 1
@@ -30,7 +30,7 @@ const WIDE: f32 = 0.80
 const HIGH: f32 = 0.72
 
 pub fn start(touch: u32, turkish: bool) -> Menu {
-    Menu { open: 0, drop: 0.0, held: NOTHING, finger: 0, volume: 0.7, turkish: if turkish { 1 } else { 0 }, hint: 1.0, touch }
+    Menu { open: 0, drop: 0.0, held: NOTHING, finger: 0, volume: 0.7, turkish: if turkish { 1 } else { 0 }, picked: 0, hint: 1.0, touch }
 }
 
 fn say(m: Menu, move english: str, move turkish: str) -> str { if m.turkish == 1 { turkish } else { english } }
@@ -103,8 +103,10 @@ pub fn pointer(mut m: Menu, id: u32, phase: u32, x: f32, y: f32, aspect: f32) ->
         // Sliding off a button before letting go takes the touch back.
         if engine.ui.holds(engine.ui.grown(place(m, part, aspect), 0.02), x, y) {
             if part == PAUSE || part == RESUME { toggle(mut m) }
-            if part == ENGLISH { m.turkish = 0 }
-            if part == TURKISH { m.turkish = 1 }
+            if part == ENGLISH || part == TURKISH {
+                m.turkish = if part == TURKISH { 1 } else { 0 }
+                m.picked = 1
+            }
         }
     }
     true
