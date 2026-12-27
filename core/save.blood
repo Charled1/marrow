@@ -46,9 +46,12 @@ pub fn whole(mut out: [u8], mut n: u64, key: u32, value: u32) { wholes(mut out, 
 
 pub fn number(mut out: [u8], mut n: u64, key: u32, value: f32) { wholes(mut out, mut n, key, [std.f32.to_bits(value)]) }
 
-/// Writes the start of the file. Returns its size, or zero if the fields did not fit.
+/// What `finish` returns when the fields did not fit. Not zero, which means a game that keeps nothing.
+pub const TOO_BIG: u32 = 0xFFFFFFFF
+
+/// Writes the start of the file. Returns its size, or `TOO_BIG`.
 pub fn finish(mut out: [u8], n: u64) -> u32 {
-    if n < HEAD || n > out.len() { return 0 }
+    if n < HEAD || n > out.len() { return TOO_BIG }
     word(mut out, 0, MAGIC)
     word(mut out, 4, FORMAT)
     word(mut out, 8, (n - HEAD).to_u32())
@@ -129,7 +132,7 @@ test "a changed, cut or empty file is not good, and a full one is not written" {
     }
     number(mut out, mut n, 2, 1.0)
     number(mut out, mut n, 3, 1.0)
-    assert finish(mut out, n) == 0
+    assert finish(mut out, n) == TOO_BIG
 }
 
 test "something that is not a number is left out" {

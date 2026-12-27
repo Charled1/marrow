@@ -50,6 +50,8 @@ static int write_file(State *scene, int wait, char *error, int size) {
     uint32_t length = engine_save(scene, bytes, MOST);
     if (render_trapped("engine_save", error, size)) return 0;
     if (!length || !usable) return 1; // a game without anything to keep
+    if (length > MOST) { snprintf(error, size, "cannot save: the game wants to keep more than %d bytes", MOST); return 0; }
+    errno = 0;
     FILE *f = fopen(fresh, "wb");
     int ok = f && fwrite(bytes, 1, length, f) == length && !fflush(f) && (!wait || !fsync(fileno(f)));
     int reason = errno;
@@ -57,7 +59,7 @@ static int write_file(State *scene, int wait, char *error, int size) {
     // A damaged file must not push out the good one before it.
     if (ok && current_good) replace(current, older);
     if (ok) ok = current_good = replace(fresh, current);
-    if (!ok) snprintf(error, size, "cannot save: %s", strerror(reason));
+    if (!ok) snprintf(error, size, "cannot save: %s", reason ? strerror(reason) : "the new file could not take its place");
     return ok;
 }
 

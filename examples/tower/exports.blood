@@ -38,7 +38,8 @@ pub fn back(mut s: tower.scene.State) -> u32 { if tower.scene.back(mut s) { 1 } 
 @export("engine_name")
 pub fn name(mut out: [u8]) -> u32 { write_name(tower.scene.NAME, mut out) }
 
-/// Writes what should outlive the game and returns the size, or zero for nothing.
+/// Writes what should outlive the game and returns the size, zero for nothing, or
+/// `engine.save.TOO_BIG`.
 @export("engine_save")
 pub fn save(s: tower.scene.State, mut out: [u8]) -> u32 { tower.scene.save(s, mut out) }
 
