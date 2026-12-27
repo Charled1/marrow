@@ -6,9 +6,18 @@
 
 **An open-source 3D game engine written in the [Blood programming language](https://blood-lang.org), for Android and Windows.**
 
-![A farmer in front of a house and trees, drawn by Marrow on Windows](docs/scene.png)
+![Four scenes drawn by Marrow: a farmer walks past a house, a village appears from an imported file, towers shoot enemies on a path, and a tree is placed in the scene editor](docs/demo.gif)
+
+<details>
+<summary>Türkçe</summary>
+
+![Aynı dört sahne, Türkçe yazılarla: yürüyen çiftçi, dosyadan gelen köy, kuleler ve düşmanlar, sahne editörüne konan ağaç](docs/demo-tr.gif)
+
+</details>
 
 A game is one Blood file and a folder of models and sounds. The same code runs on a phone and on a PC.
+
+![A farmer in front of a house and trees, drawn by Marrow on Windows](docs/scene.png)
 
 ## Three questions first
 
