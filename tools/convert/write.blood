@@ -13,7 +13,7 @@ fn pad(mut b: std.bytes.Bytes, with: u8) { while b.len() % 4 != 0 { b.push_byte(
 fn real(mut b: std.bytes.Bytes, x: f32) { b.push_u32_le(x.to_bits()) }
 
 fn alike(a: engine.draw.Vertex, b: engine.draw.Vertex) -> bool {
-    a.image == b.image && a.color.x == b.color.x && a.color.y == b.color.y && a.color.z == b.color.z
+    a.image == b.image && a.clear == b.clear && a.alpha == b.alpha && a.color.x == b.color.x && a.color.y == b.color.y && a.color.z == b.color.z
 }
 
 /// `pictures` are places of PNG files inside `source`; a vertex names its picture by its place in that
@@ -85,9 +85,15 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         number(mut materials, engine.glb.linear(some[0].color.y))
         materials.push(",")
         number(mut materials, engine.glb.linear(some[0].color.z))
-        materials.push(",1]")
+        materials.push(",")
+        number(mut materials, some[0].alpha)
+        materials.push("]")
         if image > 0 { materials.push(",\"baseColorTexture\":{\"index\":${image - 1}}") }
-        materials.push("}}")
+        materials.push("}")
+        // The engine cuts at half, which is also what a file without a number means.
+        if some[0].clear == engine.draw.CUT { materials.push(",\"alphaMode\":\"MASK\"") }
+        if some[0].clear == engine.draw.CLEAR { materials.push(",\"alphaMode\":\"BLEND\"") }
+        materials.push("}")
         n += 1
     }
     let images = ""
@@ -128,6 +134,8 @@ priv fn corner(x: f32, image: u32, red: f32) -> engine.draw.Vertex {
     v.color = engine.space.v3(red, 0.5, 0.25)
     v.uv = engine.space.V2 { x: if image > 0 { x * 0.25 } else { 0.0 }, y: 0.0 }
     v.image = image
+    v.clear = if red < 0.6 { engine.draw.CLEAR } else { image }
+    v.alpha = if v.clear == engine.draw.SOLID { 1.0 } else { 0.25 }
     v
 }
 
@@ -143,6 +151,7 @@ test "the engine reads back what is written" {
         assert back[i].at.x == all[i].at.x && back[i].at.z == all[i].at.z && back[i].normal.y == 1.0
         assert (back[i].color.x - all[i].color.x).abs() < 0.001
         assert back[i].uv.x == all[i].uv.x && back[i].image == all[i].image
+        assert back[i].clear == all[i].clear && back[i].alpha == all[i].alpha
     }
     let .Some((from, to)) = engine.glb.picture(file, 0)? else { assert false; return }
     assert to - from == 3 && file[from] == 8

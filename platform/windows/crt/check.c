@@ -178,9 +178,10 @@ static int check_save(const char *folder) {
     static engine_draw_Draw draws[1024];
     static engine_ui_Quad quads[1024];
     engine_draw_View view;
+    static engine_puff_Puff puffs[1024];
     static engine_rig_Rig rigs[256];
     static engine_space_Mat4 joints[4096];
-    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024);
+    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024, puffs, 1024);
     EXPECT(save_now(s, error, sizeof error));
     size_t second = get(current, two);
     EXPECT(first && first == second && memcmp(one, two, first));
@@ -215,7 +216,7 @@ static int check_save(const char *folder) {
         memcpy(now + 12, &c, 4);
         engine_open(s, 0, 0);
         EXPECT(engine_load(s, now, second) == 1);
-        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024);
+        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024, puffs, 1024);
         if ((blood_last_trap_code() || !count || !isfinite(view.eye.x + view.eye.y + view.eye.z)) && !traps++) printf("save: trap in round %d: %s\n", round, blood_last_trap_msg());
     }
     remove(current);

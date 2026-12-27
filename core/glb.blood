@@ -120,13 +120,29 @@ fn shown(c: f32) -> f32 { if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.pow(1
 /// The other way round, for writing a file.
 pub fn linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).pow(2.4) } }
 
-/// A material's colour, and one more than the number of its picture, or zero without one.
-fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> (engine.space.V3, u32) fails { std.json.Bad, Unsupported } {
-    let tint = engine.space.v3(1.0, 1.0, 1.0)
-    let .Some(id) = primitive.opt_u64("material")? else { return (tint, 0) }
-    let .Some(pbr) = doc.field("materials")?.index(id)?.opt_field("pbrMetallicRoughness")? else { return (tint, 0) }
-    if pbr.opt_field("baseColorFactor")? is .Some(c) { tint = engine.space.v3(shown(number(c, 0)?), shown(number(c, 1)?), shown(number(c, 2)?)) }
-    let .Some(t) = pbr.opt_field("baseColorTexture")? else { return (tint, 0) }
+/// A material's colour, one more than the number of its picture, or zero without one, and what of it can be seen through.
+@derive(Copy)
+struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32 }
+
+fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { std.json.Bad, Unsupported } {
+    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0 }
+    let .Some(id) = primitive.opt_u64("material")? else { return s }
+    let material = doc.field("materials")?.index(id)?
+    if material.opt_field("alphaMode")? is .Some(a) {
+        let mode = a.as_str()?
+        s.clear = if mode == "BLEND" { engine.draw.CLEAR } else if mode == "MASK" { engine.draw.CUT } else { engine.draw.SOLID }
+    }
+    let .Some(pbr) = material.opt_field("pbrMetallicRoughness")? else { return s }
+    if pbr.opt_field("baseColorFactor")? is .Some(c) {
+        s.tint = engine.space.v3(shown(number(c, 0)?), shown(number(c, 1)?), shown(number(c, 2)?))
+        if s.clear != engine.draw.SOLID { s.alpha = number(c, 3)? }
+    }
+    if s.clear == engine.draw.CUT {
+        // The renderer cuts at half, so a file that cuts elsewhere gets its alpha moved there.
+        let edge = if material.opt_field("alphaCutoff")? is .Some(e) { e.as_f64()?.to_f32() } else { 0.5f32 }
+        if edge > 0.0001 { s.alpha = s.alpha * 0.5 / edge } else { s.clear = engine.draw.SOLID; s.alpha = 1.0 }
+    }
+    let .Some(t) = pbr.opt_field("baseColorTexture")? else { return s }
     need(t.u64_or("texCoord", 0)? == 0 && t.opt_field("extensions")? is .None, 31)?
     let texture = doc.field("textures")?.index(t.field("index")?.as_u64()?)?
     // Pictures always repeat, so a material that asks for something else would look wrong.
@@ -137,7 +153,8 @@ fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> (engine.space.V3
     let source = texture.field("source")?.as_u64()?
     need(source < 1000000, 33)?
     let _ = doc.field("images")?.index(source)?
-    (tint, source.to_u32() + 1)
+    s.image = source.to_u32() + 1
+    s
 }
 
 const REPEAT: u64 = 10497
@@ -198,8 +215,8 @@ pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, 
         if owners is .Some(o) { need(o.lanes == 4 && o.kind != FLOAT && o.count >= place.count, 27)? }
         if shares is .Some(w) { need(w.lanes == 4 && w.kind == FLOAT && w.count >= place.count, 28)? }
         need(total <= out.len() - n, 25)?
-        let (tint, image) = surface(doc, p)?
-        let spread = if image > 0 { Option<Accessor>.Some(accessor(doc, attributes.field("TEXCOORD_0")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
+        let look = surface(doc, p)?
+        let spread = if look.image > 0 { Option<Accessor>.Some(accessor(doc, attributes.field("TEXCOORD_0")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
         if spread is .Some(u) { need(u.lanes == 2 && u.kind == FLOAT && u.count >= place.count, 36)? }
         for k in 0..total {
             let j = if mirrored { k - k % 3 + (2 - k % 3) } else { k }
@@ -212,11 +229,11 @@ pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, 
             out[n] = engine.draw.Vertex {
                 at: engine.space.v3(w.x, w.y, w.z),
                 normal: engine.space.unit(engine.space.v3(g.x, g.y, g.z)),
-                color: tint,
+                color: look.tint,
                 bones: if owners is .Some(o) { bones(bin, o, i)? } else { none },
                 weights: if shares is .Some(w) { vector4(bin, w, i) } else { none },
                 uv: if spread is .Some(u) { vector2(bin, u, i) } else { engine.space.V2 { x: 0.0, y: 0.0 } },
-                image,
+                image: look.image, clear: look.clear, alpha: look.alpha,
             }
             n += 1
         }

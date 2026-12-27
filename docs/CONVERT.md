@@ -105,7 +105,8 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 
 - Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it, on flat ground, and pushes loose bodies through `engine.shove` (Unity: `CharacterController` with `OnControllerColliderHit` and `AddForce`). `engine.body.press` is a force for one step.
 - Characters with more than 72 bones or 24 clips, two moves at once on different parts of the body, feet that fit the ground, shape keys.
-- Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
+- Point and spot lamps, normal maps, metal, glow, custom shaders. Materials that blend or cut come over by themselves; glass bends nothing, and only its front is drawn.
+- Particle systems do not come over, but `engine.puff` has smoke, dust and sparks to start from (Unity: `ParticleSystem.Emit`). No pictures on particles and no collision.
 - Terrain tools, level of detail. The camera sees 80 m, with haze
   from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.
 - One model holds 21,845 triangles, 16 pictures of up to 2048 x 2048, and always repeats them. `import_scene` splits larger

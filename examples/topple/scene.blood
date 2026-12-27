@@ -321,13 +321,13 @@ fn put(mut out: [engine.draw.Draw], mut n: u64, move d: engine.draw.Draw) {
 
 /// The built-in cube, stretched.
 fn slab(at: engine.space.V3, wide: engine.space.V3, tint: engine.space.V3) -> engine.draw.Draw {
-    engine.draw.Draw { model: engine.space.compose(at, engine.space.v4(0.0, 0.0, 0.0, 1.0), wide), tint, mesh: engine.draw.CUBE, skinned: 0, hidden: 0 }
+    engine.draw.placed(engine.draw.CUBE, engine.space.compose(at, engine.space.v4(0.0, 0.0, 0.0, 1.0), wide), tint)
 }
 
 /// Runs the steps that are due, then writes the camera, the things to draw and the signs.
 pub fn frame(
     mut s: State, dt: f32, aspect: f32, _: [engine.rig.Rig], _: [engine.space.Mat4], font: [engine.font.Glyph],
-    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad], mut _: [engine.puff.Puff],
 ) -> u32 {
     s.aspect = aspect
     for _ in 0..engine.clock.advance(mut s.clock, dt) { step(mut s) }
@@ -345,14 +345,14 @@ pub fn frame(
     for i in FIRST..s.world.count.to_u64() {
         let b = engine.body.between(s.before[i], s.world.bodies[i], t)
         if b.ball == 1 {
-            put(mut out, mut n, move engine.draw.Draw { model: engine.body.place(b), tint: v3(0.86, 0.17, 0.13), mesh: engine.draw.BALL, skinned: 0, hidden: 0 })
+            put(mut out, mut n, move engine.draw.placed(engine.draw.BALL, engine.body.place(b), v3(0.86, 0.17, 0.13)))
         } else if b.half.x == b.half.y {
             // The crate's file stands on its own floor instead of around its middle.
             let down = engine.space.compose(v3(0.0, -0.5, 0.0), engine.space.v4(0.0, 0.0, 0.0, 1.0), v3(1.0, 1.0, 1.0))
-            put(mut out, mut n, move engine.draw.Draw { model: engine.space.mul(engine.body.place(b), down), tint: v3(1.0, 1.0, 1.0), mesh: CRATE, skinned: 0, hidden: 0 })
+            put(mut out, mut n, move engine.draw.placed(CRATE, engine.space.mul(engine.body.place(b), down), v3(1.0, 1.0, 1.0)))
         } else {
             let tint = if b.half.y < 0.1 { v3(0.80, 0.56, 0.32) } else { v3(0.62, 0.38, 0.20) }
-            put(mut out, mut n, move engine.draw.Draw { model: engine.body.place(b), tint, mesh: engine.draw.CUBE, skinned: 0, hidden: 0 })
+            put(mut out, mut n, move engine.draw.placed(engine.draw.CUBE, engine.body.place(b), tint))
         }
     }
     let q = 0u64

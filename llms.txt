@@ -28,6 +28,7 @@ Skinned characters walk through a lit, textured 3D scene with real-time shadows 
 - [core/save.blood](core/save.blood): save format; [platform/save/save.c](platform/save/save.c) writes the file safely
 - [core/rig.blood](core/rig.blood), [core/act.blood](core/act.blood): skeletons and named clips; which move a character is in and how it blends. [examples/farm/folk.blood](examples/farm/folk.blood) has villagers and hens
 - [core/walker.blood](core/walker.blood): walking and collision
+- [core/puff.blood](core/puff.blood): particles such as smoke, dust and sparks
 - [core/shove.blood](core/shove.blood): a walking character pushes loose bodies; [examples/farm/scene.blood](examples/farm/scene.blood) uses it
 - [core/orbit.blood](core/orbit.blood), [core/hands.blood](core/hands.blood): camera, gestures and touch stick
 - [platform/render/render.c](platform/render/render.c): OpenGL renderer

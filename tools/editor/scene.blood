@@ -481,7 +481,7 @@ fn put(mut out: [engine.draw.Draw], mut n: u64, move d: engine.draw.Draw) {
 /// A cube stretched to `wide` and turned like the thing it belongs to.
 fn bar(at: engine.space.V3, angle: f32, wide: engine.space.V3, tint: engine.space.V3) -> engine.draw.Draw {
     let half = angle * 0.5
-    engine.draw.Draw { model: engine.space.compose(at, engine.space.v4(0.0, half.sin(), 0.0, half.cos()), wide), tint, mesh: engine.draw.CUBE, skinned: 0, hidden: 0 }
+    engine.draw.placed(engine.draw.CUBE, engine.space.compose(at, engine.space.v4(0.0, half.sin(), 0.0, half.cos()), wide), tint)
 }
 
 /// A flag on a pole, with a finger that shows the heading.
@@ -624,7 +624,7 @@ fn signs(s: State, font: [engine.font.Glyph], over: u32, mut out: [engine.ui.Qua
 
 pub fn frame(
     mut s: State, dt: f32, aspect: f32, _: [engine.rig.Rig], _: [engine.space.Mat4], font: [engine.font.Glyph],
-    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad], mut _: [engine.puff.Puff],
 ) -> u32 {
     s.aspect = aspect
     s.time = (s.time + dt) % 1000.0

@@ -294,7 +294,7 @@ test "between two trees nobody is pushed out of one into the other" {
 priv fn corner(x: f32, y: f32, z: f32) -> engine.draw.Vertex {
     let o = engine.space.v3(0.0, 0.0, 0.0)
     let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
-    engine.draw.Vertex { at: engine.space.v3(x, y, z), normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0 }
+    engine.draw.Vertex { at: engine.space.v3(x, y, z), normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: engine.draw.SOLID, alpha: 1.0 }
 }
 
 /// The four sides of a box.

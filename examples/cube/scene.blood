@@ -52,7 +52,7 @@ fn step(mut s: State) {
 /// Runs the steps that are due, then writes the camera and the list of things to draw.
 pub fn frame(
     mut s: State, dt: f32, aspect: f32, _: [engine.rig.Rig], _: [engine.space.Mat4], _: [engine.font.Glyph],
-    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad], mut _: [engine.puff.Puff],
 ) -> u32 {
     if out.len() < 2 { return 0 }
     for _ in 0..engine.clock.advance(mut s.clock, dt) {

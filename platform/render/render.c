@@ -11,6 +11,8 @@
 #define MAX_VERTICES 65536
 #define MAX_DRAWS 2048
 #define MAX_QUADS 1024
+#define MAX_PUFFS 1024
+#define MAX_CLEARS 1024 // see-through parts in one picture
 #define MAX_GLYPHS 256
 #define MAX_POSES 65536 // samples of all clips of all models
 #define MAX_PICTURES 16 // the same as PICTURES in core/glb.blood
@@ -18,21 +20,30 @@
 #define MAX_JOINTS 72 // the same as JOINTS in core/rig.blood
 #define MAX_POSED 4096 // joints of all characters in one picture
 
-// A part is a run of vertices that share a picture.
-typedef struct { GLint first; GLsizei count; GLuint picture; } Part;
+// What can be seen through, as in core/draw.blood, and sets of these.
+enum { SOLID, CUT, CLEAR };
+#define ONLY(kind) (1u << (kind))
+
+// A part is a run of vertices that share a picture and one of the kinds above. `centre` is its middle.
+typedef struct { GLint first; GLsizei count; GLuint picture; uint32_t kind; float centre[3]; } Part;
 // `centre` and `radius` are a ball around the mesh, to skip what is out of view.
-static struct { GLuint array; GLsizei count; int parts; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
+static struct { GLuint array; GLsizei count; int parts; unsigned kinds; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
 static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being loaded
 static uint32_t mesh_count;
-// `paint` draws the picture; `cast` only fills the shadow map with depth.
-typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, skinned, joints, shade, shadow, picture, haze_end; } Program;
-static Program paint, cast;
+// `paint` draws the picture; `cast` only fills the shadow map with depth. Both have a twin with holes, as a phone
+// draws whatever may have holes more slowly. `veil` draws what is see-through.
+typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, skinned, joints, shade, shadow, picture, haze_end, kind, fade; } Program;
+static Program paint, paint_cut, cast, cast_cut, veil;
 static GLuint shadow_map, shadow_target;
 static GLsizei shadow_size;
 // `flat_program` draws the interface: rectangles and letters, all in one go.
 typedef engine_ui_Quad Quad;
 static GLuint flat_program, flat_array, flat_buffer, letters;
 static GLint flat_screen, flat_letters;
+// `puff_program` draws particles, also all in one go.
+typedef engine_puff_Puff Puff;
+static GLuint puff_program, puff_array, puff_buffer;
+static GLint puff_clip, puff_eye, puff_sky, puff_haze_end;
 static engine_font_Glyph glyphs[MAX_GLYPHS];
 static size_t glyph_count;
 static engine_rig_Rig rigs[MAX_MESHES]; // of each mesh; most have no joints
@@ -40,11 +51,11 @@ static engine_space_Mat4 baked[MAX_POSES], posed[MAX_POSED];
 static size_t baked_count;
 static const float SKY[3] = {0.62f, 0.76f, 0.88f};
 
-static const char *VERTEX = SHADER_HEADER
+static const char *VERTEX =
     "layout(location=0) in vec3 at; layout(location=1) in vec3 normal; layout(location=2) in vec3 color;\n"
-    "layout(location=3) in vec4 bones; layout(location=4) in vec4 weights; layout(location=5) in vec2 uv;\n"
+    "layout(location=3) in vec4 bones; layout(location=4) in vec4 weights; layout(location=5) in vec2 uv; layout(location=6) in float alpha;\n"
     "uniform mat4 clip, model, shade; uniform vec4 joints[216]; uniform vec3 tint; uniform float skinned;\n"
-    "out vec3 v_at, v_normal, v_color, v_shade; out vec2 v_uv;\n"
+    "out vec3 v_at, v_normal, v_color, v_shade; out vec2 v_uv; out float v_alpha;\n"
     "void main() {\n"
     "  mat4 place = model;\n"
     "  if (skinned > 0.5) {\n"
@@ -55,13 +66,13 @@ static const char *VERTEX = SHADER_HEADER
     "    place = model * transpose(mat4(row[0], row[1], row[2], vec4(0.0, 0.0, 0.0, 1.0)));\n"
     "  }\n"
     "  vec4 world = place * vec4(at, 1.0);\n"
-    "  v_at = world.xyz; v_normal = mat3(place) * normal; v_color = color * tint; v_uv = uv;\n"
+    "  v_at = world.xyz; v_normal = mat3(place) * normal; v_color = color * tint; v_uv = uv; v_alpha = alpha;\n"
     "  // Looking up the shadow a little outside the surface keeps it from shading itself.\n"
     "  v_shade = (shade * (world + vec4(normalize(v_normal) * 0.03, 0.0))).xyz * 0.5 + 0.5;\n"
     "  gl_Position = clip * world;\n"
     "}\n";
-static const char *FRAGMENT = SHADER_HEADER
-    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; uniform float haze_end; out vec4 result;\n"
+static const char *FRAGMENT =
+    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; in float v_alpha; uniform float kind, fade; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; uniform float haze_end; out vec4 result;\n"
     "float sunlight() {\n"
     "  vec2 edge = abs(v_shade.xy - 0.5) * 2.0;\n"
     "  float inside = 1.0 - smoothstep(0.85, 0.98, max(edge.x, edge.y));\n"
@@ -72,14 +83,55 @@ static const char *FRAGMENT = SHADER_HEADER
     "  return mix(1.0, sum * 0.25, inside);\n"
     "}\n"
     "void main() {\n"
-    "  vec3 color = v_color * texture(picture, v_uv).rgb;\n"
+    "  vec4 skin = texture(picture, v_uv);\n"
+    "  float alpha = 1.0;\n"
+    "#ifdef CUT\n"
+    "  if (skin.a * v_alpha < 0.5) discard;\n"
+    "#endif\n"
+    "#ifdef VEIL\n"
+    "  if (kind > 0.5) alpha = skin.a * v_alpha;\n"
+    "  if (kind < 1.5 && alpha < 0.5) discard;\n"
+    "  if (kind < 1.5) alpha = 1.0;\n"
+    "#endif\n"
     "  vec3 n = normalize(v_normal);\n"
-    "  float light = max(dot(n, sun), 0.0) * sunlight() * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5);\n"
+    "  float sunny = sunlight();\n"
+    "  vec3 color = v_color * skin.rgb * (max(dot(n, sun), 0.0) * sunny * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5));\n"
+    "#ifdef VEIL\n"
+    "  if (kind > 1.5) {\n"
+    "    // Seen from the side, glass and water show the sky, and somewhere the sun.\n"
+    "    vec3 look = normalize(eye - v_at);\n"
+    "    float rim = 0.75 * pow(1.0 - max(dot(n, look), 0.0), 4.0);\n"
+    "    float glint = pow(max(dot(reflect(-sun, n), look), 0.0), 180.0) * sunny;\n"
+    "    color = mix(mix(color, sky, rim), vec3(1.0), glint);\n"
+    "    alpha = max(alpha + (1.0 - alpha) * rim, glint);\n"
+    "  }\n"
+    "  alpha *= fade;\n"
+    "#endif\n"
     "  float haze = smoothstep(haze_end * 0.43, haze_end, distance(eye, v_at));\n"
-    "  result = vec4(mix(color * light, sky, haze), 1.0);\n"
+    "  result = vec4(mix(color, sky, haze), alpha);\n"
     "}\n";
 
-static const char *FLAT_VERTEX = SHADER_HEADER
+// `box` is the place and the size, `kind` how soft and how glowing.
+static const char *PUFF_VERTEX =
+    "layout(location=0) in vec4 box; layout(location=1) in vec4 color; layout(location=2) in vec2 kind;\n"
+    "uniform mat4 clip; uniform vec3 eye; out vec2 v_corner; out vec3 v_at; flat out vec4 v_color; flat out vec2 v_kind;\n"
+    "void main() {\n"
+    "  v_corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;\n"
+    "  vec3 back = normalize(eye - box.xyz);\n"
+    "  vec3 right = normalize(cross(abs(back.y) > 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0), back));\n"
+    "  v_at = box.xyz + (right * v_corner.x + cross(back, right) * v_corner.y) * box.w * 0.5;\n"
+    "  v_color = color; v_kind = kind; gl_Position = clip * vec4(v_at, 1.0);\n"
+    "}\n";
+static const char *PUFF_FRAGMENT =
+    "in vec2 v_corner; in vec3 v_at; flat in vec4 v_color; flat in vec2 v_kind; uniform vec3 eye, sky; uniform float haze_end; out vec4 result;\n"
+    "void main() {\n"
+    "  float cover = v_color.a * (1.0 - smoothstep(1.0 - clamp(v_kind.x, 0.03, 1.0), 1.0, length(v_corner)));\n"
+    "  float haze = smoothstep(haze_end * 0.43, haze_end, distance(eye, v_at));\n"
+    "  // Glowing ones add their light, so haze takes it away; others turn into haze.\n"
+    "  result = vec4(mix(v_color.rgb, sky, haze * (1.0 - v_kind.y)) * (1.0 - haze * v_kind.y) * cover, cover * (1.0 - v_kind.y));\n"
+    "}\n";
+
+static const char *FLAT_VERTEX =
     "layout(location=0) in vec4 box; layout(location=1) in vec4 find; layout(location=2) in vec4 color; layout(location=3) in vec3 kind;\n"
     "uniform vec2 screen; out vec2 v_at, v_uv; flat out vec2 v_half; flat out vec4 v_color; flat out vec3 v_kind;\n"
     "void main() {\n"
@@ -90,7 +142,7 @@ static const char *FLAT_VERTEX = SHADER_HEADER
     "  vec2 p = (box.xy + box.zw * corner) * screen.y / screen;\n"
     "  gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);\n"
     "}\n";
-static const char *FLAT_FRAGMENT = SHADER_HEADER
+static const char *FLAT_FRAGMENT =
     "in vec2 v_at, v_uv; flat in vec2 v_half; flat in vec4 v_color; flat in vec3 v_kind; uniform sampler2D letters; out vec4 result;\n"
     "void main() {\n"
     "  float cover;\n"
@@ -108,7 +160,13 @@ static const char *FLAT_FRAGMENT = SHADER_HEADER
     "  result = vec4(v_color.rgb, v_color.a * cover);\n"
     "}\n";
 
-static const char *DEPTH_ONLY = SHADER_HEADER "void main() {}\n";
+static const char *DEPTH_ONLY =
+    "#ifdef CUT\n"
+    "in vec2 v_uv; in float v_alpha; uniform sampler2D picture;\n"
+    "void main() { if (texture(picture, v_uv).a * v_alpha < 0.5) discard; }\n"
+    "#else\n"
+    "void main() {}\n"
+    "#endif\n";
 
 int render_trapped(const char *where, char *error, int size) {
     int32_t code = blood_last_trap_code();
@@ -116,9 +174,10 @@ int render_trapped(const char *where, char *error, int size) {
     return code != 0;
 }
 
-static int attach(GLuint program, GLenum kind, const char *text, char *error, int size) {
+static int attach(GLuint program, GLenum kind, const char *define, const char *text, char *error, int size) {
     GLuint shader = glCreateShader(kind);
-    glShaderSource(shader, 1, &text, NULL);
+    const char *pieces[] = {SHADER_HEADER, define, text};
+    glShaderSource(shader, 3, pieces, NULL);
     glCompileShader(shader);
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -128,9 +187,9 @@ static int attach(GLuint program, GLenum kind, const char *text, char *error, in
     return ok;
 }
 
-static GLuint link(const char *vertex, const char *fragment, char *error, int size) {
+static GLuint link(const char *define, const char *vertex, const char *fragment, char *error, int size) {
     GLuint id = glCreateProgram();
-    if (!attach(id, GL_VERTEX_SHADER, vertex, error, size) || !attach(id, GL_FRAGMENT_SHADER, fragment, error, size)) return 0;
+    if (!attach(id, GL_VERTEX_SHADER, define, vertex, error, size) || !attach(id, GL_FRAGMENT_SHADER, define, fragment, error, size)) return 0;
     glLinkProgram(id);
     GLint ok = 0;
     glGetProgramiv(id, GL_LINK_STATUS, &ok);
@@ -138,10 +197,10 @@ static GLuint link(const char *vertex, const char *fragment, char *error, int si
     return ok ? id : 0;
 }
 
-static int build(Program *p, const char *fragment, char *error, int size) {
-    if (!(p->id = link(VERTEX, fragment, error, size))) return 0;
+static int build(Program *p, const char *define, const char *fragment, char *error, int size) {
+    if (!(p->id = link(define, VERTEX, fragment, error, size))) return 0;
 #define FIND(name) p->name = glGetUniformLocation(p->id, #name)
-    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture); FIND(haze_end);
+    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture); FIND(haze_end); FIND(kind); FIND(fade);
 #undef FIND
     p->joints = glGetUniformLocation(p->id, "joints[0]");
     return 1;
@@ -205,12 +264,19 @@ static int load_pictures(const unsigned char *file, size_t bytes, const char *na
 
 static int make_parts(int mesh, const Vertex *vertices, int count, char *error, int size) {
     int n = 0;
+    meshes[mesh].kinds = 0;
     for (int i = 0; i < count; i++) {
-        if (i && vertices[i].image == vertices[i - 1].image) continue;
-        if (n == MAX_PARTS) { snprintf(error, size, "a mesh changes its picture more than %d times", MAX_PARTS); return 0; }
+        if (i && vertices[i].image == vertices[i - 1].image && vertices[i].clear == vertices[i - 1].clear) continue;
+        if (n == MAX_PARTS) { snprintf(error, size, "a mesh changes its material more than %d times", MAX_PARTS); return 0; }
         if (n) meshes[mesh].part[n - 1].count = i - meshes[mesh].part[n - 1].first;
         uint32_t image = vertices[i].image;
-        meshes[mesh].part[n++] = (Part){i, count - i, image ? pictures[image - 1] : white};
+        meshes[mesh].part[n++] = (Part){i, count - i, image ? pictures[image - 1] : white, vertices[i].clear > CLEAR ? SOLID : vertices[i].clear, {0}};
+        meshes[mesh].kinds |= ONLY(meshes[mesh].part[n - 1].kind);
+    }
+    for (int k = 0; k < n; k++) {
+        Part *p = &meshes[mesh].part[k];
+        for (int i = p->first; i < p->first + p->count; i++)
+            for (int a = 0; a < 3; a++) p->centre[a] += (&vertices[i].at.x)[a] / (float)p->count;
     }
     meshes[mesh].parts = n;
     return 1;
@@ -308,7 +374,7 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
 }
 
 static int open_flat(ReadAsset read, void *host, char *error, int size) {
-    if (!(flat_program = link(FLAT_VERTEX, FLAT_FRAGMENT, error, size))) return 0;
+    if (!(flat_program = link("", FLAT_VERTEX, FLAT_FRAGMENT, error, size))) return 0;
     flat_screen = glGetUniformLocation(flat_program, "screen");
     flat_letters = glGetUniformLocation(flat_program, "letters");
     glGenVertexArrays(1, &flat_array);
@@ -353,9 +419,30 @@ static int open_flat(ReadAsset read, void *host, char *error, int size) {
     return !trapped && count > 0;
 }
 
+static int open_puffs(char *error, int size) {
+    if (!(puff_program = link("", PUFF_VERTEX, PUFF_FRAGMENT, error, size))) return 0;
+    puff_clip = glGetUniformLocation(puff_program, "clip");
+    puff_eye = glGetUniformLocation(puff_program, "eye");
+    puff_sky = glGetUniformLocation(puff_program, "sky");
+    puff_haze_end = glGetUniformLocation(puff_program, "haze_end");
+    glGenVertexArrays(1, &puff_array);
+    glBindVertexArray(puff_array);
+    glGenBuffers(1, &puff_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, puff_buffer);
+    const size_t offsets[] = {offsetof(Puff, at), offsetof(Puff, color), offsetof(Puff, soft)};
+    for (GLuint i = 0; i < 3; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, i < 2 ? 4 : 2, GL_FLOAT, GL_FALSE, sizeof(Puff), (void *)offsets[i]);
+        glVertexAttribDivisor(i, 1);
+    }
+    return 1;
+}
+
 int render_open(ReadAsset read, void *host, char *error, int size) {
     if (!load_gl()) { snprintf(error, size, "this computer has no OpenGL 3.3"); return 0; }
-    if (!build(&paint, FRAGMENT, error, size) || !build(&cast, DEPTH_ONLY, error, size) || !make_shadow_map(error, size)) return 0;
+    if (!build(&paint, "", FRAGMENT, error, size) || !build(&paint_cut, "#define CUT\n", FRAGMENT, error, size) ||
+        !build(&veil, "#define VEIL\n", FRAGMENT, error, size) || !build(&cast, "", DEPTH_ONLY, error, size) ||
+        !build(&cast_cut, "#define CUT\n", DEPTH_ONLY, error, size) || !open_puffs(error, size) || !make_shadow_map(error, size)) return 0;
 
     Vertex *vertices = malloc(MAX_VERTICES * sizeof *vertices);
     if (!vertices) { snprintf(error, size, "out of memory"); return 0; }
@@ -377,9 +464,9 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
         glBindBuffer(GL_ARRAY_BUFFER, buffer);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * sizeof *vertices), vertices, GL_STATIC_DRAW);
         const size_t offsets[] = {offsetof(Vertex, at), offsetof(Vertex, normal), offsetof(Vertex, color),
-                                  offsetof(Vertex, bones), offsetof(Vertex, weights), offsetof(Vertex, uv)};
-        const GLint lanes[] = {3, 3, 3, 4, 4, 2};
-        for (GLuint i = 0; i < 6; i++) {
+                                  offsetof(Vertex, bones), offsetof(Vertex, weights), offsetof(Vertex, uv), offsetof(Vertex, alpha)};
+        const GLint lanes[] = {3, 3, 3, 4, 4, 2, 1};
+        for (GLuint i = 0; i < 7; i++) {
             glEnableVertexAttribArray(i);
             glVertexAttribPointer(i, lanes[i], GL_FLOAT, GL_FALSE, sizeof *vertices, (void *)offsets[i]);
         }
@@ -394,7 +481,9 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     return ok;
 }
 
-static void draw_mesh(const Program *p, const Draw *draw) {
+// Draws the parts of a mesh that are of these kinds, or only part `one` unless it is negative.
+static void draw_parts(const Program *p, const Draw *draw, unsigned kinds, int one) {
+    if (!(meshes[draw->mesh].kinds & kinds)) return;
     uint32_t joints = rigs[draw->mesh].joints;
     // A place outside the poses would show rubbish; the model stands still instead.
     int skinned = draw->skinned && joints && draw->skinned - 1 <= MAX_POSED - joints;
@@ -410,46 +499,162 @@ static void draw_mesh(const Program *p, const Draw *draw) {
     }
     glUniformMatrix4fv(p->model, 1, GL_FALSE, &draw->model.a.x);
     glUniform3fv(p->tint, 1, &draw->tint.x);
+    glUniform1f(p->fade, draw->alpha < 1 ? draw->alpha : 1);
     glBindVertexArray(meshes[draw->mesh].array);
-    // Only the picture needs its parts one by one.
-    if (p == &cast) { glDrawArrays(GL_TRIANGLES, 0, meshes[draw->mesh].count); return; }
-    for (int i = 0; i < meshes[draw->mesh].parts; i++) {
+    // Plain shadows need no pictures, so most things are done in one go.
+    if (p == &cast && meshes[draw->mesh].kinds == ONLY(SOLID)) { glDrawArrays(GL_TRIANGLES, 0, meshes[draw->mesh].count); return; }
+    for (int i = one < 0 ? 0 : one; i < (one < 0 ? meshes[draw->mesh].parts : one + 1); i++) {
         const Part *part = &meshes[draw->mesh].part[i];
+        if (!(ONLY(part->kind) & kinds)) continue;
+        glUniform1f(p->kind, (float)part->kind);
         glBindTexture(GL_TEXTURE_2D, part->picture);
         glDrawArrays(GL_TRIANGLES, part->first, part->count);
     }
 }
 
-static void use(const Program *p, const engine_space_Mat4 *clip) {
+// Where the eye is, and the light a program of the picture works with.
+typedef struct { const engine_space_Mat4 *clip, *shade; const float *eye, *sun; float haze_end; } Light;
+
+static void use(const Program *p, const Light *l) {
     glUseProgram(p->id);
-    glUniformMatrix4fv(p->clip, 1, GL_FALSE, &clip->a.x);
+    glUniformMatrix4fv(p->clip, 1, GL_FALSE, &l->clip->a.x);
+    glUniform1i(p->picture, 0);
+    if (!l->shade) return;
+    glUniformMatrix4fv(p->shade, 1, GL_FALSE, &l->shade->a.x);
+    glUniform1i(p->shadow, 1);
+    glUniform3fv(p->eye, 1, l->eye);
+    glUniform3fv(p->sun, 1, l->sun);
+    glUniform3fv(p->sky, 1, SKY);
+    glUniform1f(p->haze_end, l->haze_end);
+}
+
+// One see-through part, or a whole thing that fades, for which `part` is negative.
+typedef struct { const Draw *draw; int part; float gap; } Clear;
+
+static int farther(const void *a, const void *b) {
+    float x = ((const Clear *)a)->gap, y = ((const Clear *)b)->gap;
+    return (x < y) - (x > y);
+}
+
+static void remember(Clear *list, int *n, const Draw *draw, int part, const float *centre, const float *eye) {
+    if (*n == MAX_CLEARS) return;
+    const float *m = &draw->model.a.x;
+    float gap = 0;
+    for (int k = 0; k < 3; k++) {
+        float d = m[k] * centre[0] + m[4 + k] * centre[1] + m[8 + k] * centre[2] + m[12 + k] - eye[k];
+        gap += d * d;
+    }
+    list[(*n)++] = (Clear){draw, part, gap};
+}
+
+static int fades(const Draw *draw) { return !(draw->alpha >= 1); }
+
+// Draws what is solid first, then what is see-through from the farthest to the nearest. With
+// `cull` it leaves out what is not in view.
+static void draw_all(const Light *l, const Draw *draws, uint32_t count, int cull) {
+    static Clear clears[MAX_CLEARS];
+    static unsigned char seen[MAX_DRAWS];
+    int n = 0;
+    unsigned kinds = 0;
+    use(&paint, l);
+    for (uint32_t i = 0; i < count; i++) {
+        const Draw *d = &draws[i];
+        seen[i] = !d->hidden && d->mesh < mesh_count && d->alpha != 0 && (!cull || in_view(l->clip, d));
+        if (!seen[i]) continue;
+        if (fades(d)) { remember(clears, &n, d, -1, meshes[d->mesh].centre, l->eye); continue; }
+        kinds |= meshes[d->mesh].kinds;
+        draw_parts(&paint, d, ONLY(SOLID), -1);
+        if (meshes[d->mesh].kinds & ONLY(CLEAR))
+            for (int k = 0; k < meshes[d->mesh].parts; k++)
+                if (meshes[d->mesh].part[k].kind == CLEAR) remember(clears, &n, d, k, meshes[d->mesh].part[k].centre, l->eye);
+    }
+    if (kinds & ONLY(CUT)) {
+        use(&paint_cut, l);
+        for (uint32_t i = 0; i < count; i++)
+            if (seen[i] && !fades(&draws[i])) draw_parts(&paint_cut, &draws[i], ONLY(CUT), -1);
+    }
+    if (!n) return;
+    qsort(clears, (size_t)n, sizeof *clears, farther);
+    use(&veil, l);
+    glEnable(GL_BLEND);
+    glDepthFunc(GL_LEQUAL);
+    for (int i = 0; i < n; i++) {
+        const Draw *d = clears[i].draw;
+        if (clears[i].part < 0) {
+            // Depth alone first, so that only the skin nearest to the eye is seen, not the insides.
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            draw_parts(&veil, d, ONLY(SOLID) | ONLY(CUT), -1);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            draw_parts(&veil, d, ONLY(SOLID) | ONLY(CUT), -1);
+        }
+        glDepthMask(GL_FALSE);
+        draw_parts(&veil, d, ONLY(CLEAR), clears[i].part);
+        glDepthMask(GL_TRUE);
+    }
+    glDepthFunc(GL_LESS);
+    glDisable(GL_BLEND);
+}
+
+static float puff_eye_at[3];
+
+static int puff_farther(const void *a, const void *b) {
+    const float *p = &((const Puff *)a)->at.x, *q = &((const Puff *)b)->at.x;
+    float x = 0, y = 0;
+    for (int k = 0; k < 3; k++) {
+        x += (p[k] - puff_eye_at[k]) * (p[k] - puff_eye_at[k]);
+        y += (q[k] - puff_eye_at[k]) * (q[k] - puff_eye_at[k]);
+    }
+    return (x < y) - (x > y);
+}
+
+static void draw_puffs(const Light *l, Puff *puffs, uint32_t count) {
+    memcpy(puff_eye_at, l->eye, sizeof puff_eye_at);
+    qsort(puffs, count, sizeof *puffs, puff_farther);
+    glUseProgram(puff_program);
+    glUniformMatrix4fv(puff_clip, 1, GL_FALSE, &l->clip->a.x);
+    glUniform3fv(puff_eye, 1, l->eye);
+    glUniform3fv(puff_sky, 1, SKY);
+    glUniform1f(puff_haze_end, l->haze_end);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(puff_array);
+    glBindBuffer(GL_ARRAY_BUFFER, puff_buffer);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * sizeof(Puff)), puffs, GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)count);
+    glDepthMask(GL_TRUE);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_BLEND);
 }
 
 // Models that stand on the interface: no haze, no shadows, and always the same light.
 static void draw_front(const View *view, const Draw *draws, uint32_t count) {
     static const engine_space_Mat4 unshaded = {.d = {9, 9, 9, 1}};
-    const float sun[3] = {-0.35f, 0.75f, 0.56f};
+    const float sun[3] = {-0.35f, 0.75f, 0.56f}, eye[3] = {0, 0, 1000};
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glClear(GL_DEPTH_BUFFER_BIT);
-    use(&paint, &view->front);
-    glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &unshaded.a.x);
-    glUniform3fv(paint.sun, 1, sun);
-    glUniform1f(paint.haze_end, 1e9f);
+    draw_all(&(Light){&view->front, &unshaded, eye, sun, 1e9f}, draws, count, 0);
+}
+
+static void cast_all(const Program *p, const Light *l, const Draw *draws, uint32_t count, unsigned kind) {
+    use(p, l);
     for (uint32_t i = 0; i < count; i++)
-        if (draws[i].mesh < mesh_count) draw_mesh(&paint, &draws[i]);
+        if (draws[i].mesh < mesh_count && meshes[draws[i].mesh].kinds & kind && in_view(l->clip, &draws[i])) draw_parts(p, &draws[i], kind, -1);
 }
 
 int render_frame(State *scene, float dt, int width, int height, char *error, int size) {
     static Draw draws[MAX_DRAWS];
     static Quad quads[MAX_QUADS];
+    static Puff puffs[MAX_PUFFS];
     static View view;
     // After a pause, continue from where the scene stopped.
     uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, rigs, MAX_MESHES, baked, baked_count,
-                                  glyphs, glyph_count, &view, posed, MAX_POSED, draws, MAX_DRAWS, quads, MAX_QUADS);
+                                  glyphs, glyph_count, &view, posed, MAX_POSED, draws, MAX_DRAWS, quads, MAX_QUADS, puffs, MAX_PUFFS);
     if (render_trapped("engine_frame", error, size)) return 0;
     if (count > MAX_DRAWS) count = MAX_DRAWS;
     if (view.quads > MAX_QUADS) view.quads = MAX_QUADS;
+    if (view.puffs > MAX_PUFFS) view.puffs = MAX_PUFFS;
     uint32_t fronts = view.fronts < count ? view.fronts : count;
     count -= fronts;
 
@@ -462,9 +667,10 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.5f, 2.0f);
-    use(&cast, &view.shade);
-    for (uint32_t i = 0; i < count; i++)
-        if (draws[i].mesh < mesh_count && in_view(&view.shade, &draws[i])) draw_mesh(&cast, &draws[i]);
+    const Light sun = {.clip = &view.shade};
+    glActiveTexture(GL_TEXTURE0);
+    cast_all(&cast, &sun, draws, count, ONLY(SOLID));
+    cast_all(&cast_cut, &sun, draws, count, ONLY(CUT));
     glDisable(GL_POLYGON_OFFSET_FILL);
 
     // Second pass: the picture.
@@ -472,19 +678,13 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glViewport(0, 0, width, height);
     glClearColor(SKY[0], SKY[1], SKY[2], 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    use(&paint, &view.clip);
-    glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &view.shade.a.x);
-    glUniform1i(paint.picture, 0);
-    glUniform1i(paint.shadow, 1);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, shadow_map);
     glActiveTexture(GL_TEXTURE0);
-    glUniform3fv(paint.eye, 1, &view.eye.x);
-    glUniform3fv(paint.sun, 1, &view.light.x);
-    glUniform3fv(paint.sky, 1, SKY);
-    glUniform1f(paint.haze_end, view.haze);
-    for (uint32_t i = 0; i < count; i++)
-        if (!draws[i].hidden && draws[i].mesh < mesh_count && in_view(&view.clip, &draws[i])) draw_mesh(&paint, &draws[i]);
+    const Light eye = {&view.clip, &view.shade, &view.eye.x, &view.light.x, view.haze};
+    draw_all(&eye, draws, count, 1);
+    // Over glass and water. So a window does not colour the smoke behind it, which hardly shows.
+    if (view.puffs) draw_puffs(&eye, puffs, view.puffs);
 
     // Third pass: the interface, in the order the scene wrote it.
     if (view.quads) {

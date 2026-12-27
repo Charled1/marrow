@@ -67,8 +67,8 @@ pub fn zoom(mut s: editor.scene.State, factor: f32) { editor.scene.zoom(mut s, f
 @export("engine_frame")
 pub fn frame(
     mut s: editor.scene.State, dt: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], font: [engine.font.Glyph],
-    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
-) -> u32 { editor.scene.frame(mut s, dt, aspect, rigs, baked, font, mut view, mut joints, mut out, mut flat) }
+    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad], mut puffs: [engine.puff.Puff],
+) -> u32 { editor.scene.frame(mut s, dt, aspect, rigs, baked, font, mut view, mut joints, mut out, mut flat, mut puffs) }
 
 @export("engine_cues")
 pub fn cues(mut s: editor.scene.State, mut out: [engine.sound.Cue]) -> u32 { editor.scene.cues(mut s, mut out) }
