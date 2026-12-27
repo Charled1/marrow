@@ -137,6 +137,7 @@ static void open_save(void) {
     wchar_t path[MAX_PATH + 100];
     char name[64];
     uint32_t length = engine_name((uint8_t *)name, sizeof name - 1);
+    if (length >= sizeof name) return;
     name[length] = 0;
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
     if (!length || !n || n >= MAX_PATH) return;

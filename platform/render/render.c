@@ -223,6 +223,8 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     uint32_t length = engine_asset(id - built_in, (uint8_t *)name, sizeof name - 1);
     if (render_trapped("engine_asset", error, size)) return -1;
     if (!length) return 0;
+    if (length >= sizeof name) { snprintf(error, size, "the name of model %u is longer than %d letters", (unsigned)(id - built_in), (int)sizeof name - 1); return -1; }
+    if (id == MAX_MESHES) { snprintf(error, size, "the game has more than %d models", MAX_MESHES - (int)built_in); return -1; }
     name[length] = 0;
     size_t bytes = 0;
     unsigned char *file = read(host, name, &bytes);
@@ -232,6 +234,11 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     // The model that has bones brings the animation along.
     int skinned = 0;
     for (int32_t i = 0; i < count && !skinned; i++) skinned = vertices[i].weights.x > 0;
+    if (!trapped && skinned && rig.joints) {
+        // There is one set of joints, so a second skeleton would bend the first model.
+        snprintf(error, size, "%s has bones, but another model already does; a game can have one", name);
+        trapped = 1;
+    }
     if (!trapped && skinned) {
         int32_t poses = engine_rig(file, bytes, &rig, baked, MAX_POSES);
         trapped = render_trapped(name, error, size);
@@ -267,6 +274,7 @@ static int open_flat(ReadAsset read, void *host, char *error, int size) {
     uint32_t length = engine_font_asset((uint8_t *)name, sizeof name - 1), wide = engine_font_size();
     if (render_trapped("engine_font_asset", error, size)) return 0;
     if (!length) return 1; // a game without text
+    if (length >= sizeof name) { snprintf(error, size, "the font's name is longer than %d letters", (int)sizeof name - 1); return 0; }
     name[length] = 0;
     size_t bytes = 0, room = (size_t)wide * wide;
     unsigned char *file = read(host, name, &bytes), *pixels = malloc(room);
@@ -300,7 +308,10 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     const unsigned char blank[4] = {255, 255, 255, 255};
     white = make_picture(blank, 1, 1);
     int ok = 1;
-    for (mesh_count = 0; mesh_count < MAX_MESHES; mesh_count++) {
+    rig = (engine_rig_Rig){0};
+    baked_count = 0;
+    // One round more than there is room for, which must find nothing.
+    for (mesh_count = 0; mesh_count <= MAX_MESHES; mesh_count++) {
         int count = fetch(mesh_count, vertices, read, host, error, size);
         if (count < 0) ok = 0;
         if (count > 0 && !make_parts((int)mesh_count, vertices, count, error, size)) ok = 0;
@@ -357,6 +368,8 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, &rig, baked, baked_count,
                                   glyphs, glyph_count, &view, joints, MAX_JOINTS, draws, MAX_DRAWS, quads, MAX_QUADS);
     if (render_trapped("engine_frame", error, size)) return 0;
+    if (count > MAX_DRAWS) count = MAX_DRAWS;
+    if (view.quads > MAX_QUADS) view.quads = MAX_QUADS;
 
     // First pass: what the sun sees. The slope offset hides the map's own steps.
     glDisable(GL_BLEND);

@@ -3,9 +3,9 @@
 /// `platform/` calls these, and `scene.blood` answers. The compiler wants exports in the game's own package.
 namespace farm.exports;
 
+/// Returns the whole length even when the name does not fit, so the host can say so.
 fn write_name(name: str, mut out: [u8]) -> u32 {
-    if name.len() > out.len() { return 0 }
-    for i in 0..name.len() { out[i] = name.byte(i) }
+    if name.len() <= out.len() { for i in 0..name.len() { out[i] = name.byte(i) } }
     name.len().to_u32()
 }
 
