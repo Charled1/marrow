@@ -8,7 +8,7 @@ const VERSION: str = "0.1.0"
 /// Larger files are refused before they are read.
 const LARGEST: u64 = 268435456
 
-@derive(std.Json) @std.Json(deny_unknown_fields)
+@derive(std.Json, Copy) @std.Json(deny_unknown_fields)
 struct Nothing {}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
@@ -64,7 +64,9 @@ fn bytes(s: str) -> Vec<u8> {
     move b.into_vec()
 }
 
-fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+fn there(path: str) -> bool needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.exists(path) catch { e => fail Stop { why: "cannot look at $path: ${said(e)}" } }
+}
 
 fn folder(path: str) needs { std.sys.Fs } fails { Stop } {
     std.sys.Fs.make_dir_all(path) catch { e => fail Stop { why: "cannot make the folder $path: ${said(e)}" } }
@@ -84,7 +86,7 @@ fn named(game: str) -> bool {
 fn home(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
     if !named(game) { fail Stop { why: "`$game` is not a game name: use small letters, digits and _, starting with a letter" } }
     let at = "$root/examples/$game"
-    if !there("$at/scene.blood") { fail Stop { why: "there is no game `$game`. Make it with new_game first" } }
+    if !there("$at/scene.blood")? { fail Stop { why: "there is no game `$game`. Make it with new_game first" } }
     at
 }
 
@@ -96,7 +98,7 @@ fn new_game(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
     ]
     if !named(game) || words.any(|w| w == game) { fail Stop { why: "`$game` cannot be a game name: use small letters, digits and _, starting with a letter, and not a word of the engine or of Blood" } }
     let at = "$root/examples/$game"
-    if there(at) { fail Stop { why: "examples/$game is already there" } }
+    if there(at)? { fail Stop { why: "examples/$game is already there" } }
     let files: Vec<(str, str)> = []
     for file in ["package.blood", "exports.blood", "scene.blood"] {
         let s = text("$root/examples/cube/$file")?
@@ -129,7 +131,7 @@ fn add_file(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } {
     let ending = if kind == "models" { "glb" } else if kind == "sounds" { "wav" } else { "ttf" }
     let name = "${stem(a.path)}.$ending"
     let target = "$at/$kind/$name"
-    if !a.replace && there(target) { fail Stop { why: "examples/${a.game}/$kind/$name is already there. Call again with replace: true to overwrite it" } }
+    if !a.replace && there(target)? { fail Stop { why: "examples/${a.game}/$kind/$name is already there. Call again with replace: true to overwrite it" } }
     folder("$at/$kind")?
     write(target, file)?
     let next = if kind == "models" {
@@ -153,11 +155,11 @@ fn import_scene(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } 
     }
     if level.things.len() == 0 { fail Stop { why: "the scene has no still objects with a mesh" } }
     let old = "$at/level.blood"
-    if there(old) && !a.replace { fail Stop { why: "examples/${a.game}/level.blood is already there. Call again with replace: true to make it anew" } }
+    if there(old)? && !a.replace { fail Stop { why: "examples/${a.game}/level.blood is already there. Call again with replace: true to make it anew" } }
     // A level written by hand is never overwritten.
-    if there(old) && !text(old)?.starts_with("// Made from ") { fail Stop { why: "examples/${a.game}/level.blood was written by hand, so it stays. Rename it and its namespace first" } }
+    if there(old)? && !text(old)?.starts_with("// Made from ") { fail Stop { why: "examples/${a.game}/level.blood was written by hand, so it stays. Rename it and its namespace first" } }
     if !a.replace {
-        for m in level.models { if there("$at/models/level_${m.name}.glb") { fail Stop { why: "examples/${a.game}/models/level_${m.name}.glb is already there. Call again with replace: true to overwrite it" } } }
+        for m in level.models { if there("$at/models/level_${m.name}.glb")? { fail Stop { why: "examples/${a.game}/models/level_${m.name}.glb is already there. Call again with replace: true to overwrite it" } } }
     }
     folder("$at/models")?
     let triangles = 0u64
@@ -175,13 +177,16 @@ fn import_scene(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } 
     if wide < 1.0 { s.push("That is very small. The file may be in another unit.\n") }
     s.push("\nTo draw it, in scene.blood:\n1. Let `model_name` return `${a.game}.level.model_name(id)`. If the game has models of its own, keep those first and pass `id - their count`.\n2. In `frame`, after the game's own things, with `n` as their count:\n    n = ${a.game}.level.draw(engine.draw.MODELS, mut out, n)\n   Add the count of the game's own models to `engine.draw.MODELS`, and return `n`.\nPlaces for the game's rules, such as where the player starts, are in `THINGS`, with the object's name beside each.\n")
     let old_models: Vec<str> = []
-    for e in std.sys.Fs.list("$at/models") catch { _ => [] } {
+    for e in std.sys.Fs.list("$at/models") catch { e => fail Stop { why: "cannot look at $at/models: ${said(e)}" } } {
         if e.name.starts_with("level_") && !level.models.any(|m| "level_${m.name}.glb" == e.name) { old_models.push(e.name.clone()) }
     }
     if old_models.len() > 0 { s.push("\nNo longer used by the level, and still there: ${std.text.join(old_models, ", ")}. Delete them if nothing else needs them.\n") }
     if level.skinned.len() > 0 { s.push("\nLeft out, because they have bones: ${std.text.join(level.skinned, ", ")}. Export each alone and use add_file.\n") }
     if level.flat.len() > 0 { s.push("\nLeft out, because they are squashed flat or to a point: ${std.text.join(level.flat, ", ")}.\n") }
-    let gone = try { convert.look.lost(file)? } catch { _ => "- (the list could not be read)\n" }
+    let gone = try { convert.look.lost(file)? } catch {
+        std.json.Bad { .. } => "- unknown: the list of materials is damaged\n",
+        engine.glb.Unsupported { .. } => "- unknown: the list of materials is damaged\n",
+    }
     if gone.len() > 0 { s.push("\nWhat will not be seen:\n$gone") }
     s
 }
@@ -220,7 +225,7 @@ fn serve(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { mcp.Error, mcp.s
 /// The first argument is the engine folder; without it, the folder the server starts in.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let root = if std.sys.Env.arg(0) is .Some(a) { a } else { "." }
-    if !there("$root/examples/cube/scene.blood") {
+    if !(try { there("$root/examples/cube/scene.blood")? } catch { Stop { why } => { std.sys.Stdio.eprintln("blood-engine: $why"); false } }) {
         std.sys.Stdio.eprintln("blood-engine: $root is not the engine folder. Give its path as the first argument.")
         return 1
     }

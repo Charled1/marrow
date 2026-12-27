@@ -14,12 +14,12 @@ $CC platform/windows/crt/crt.c -o "$LINK/crt.obj"
 $CC platform/windows/crt/exe.c -o "$LINK/exe.obj"
 rm -f "$LINK"/lib/{msvcrt,oldnames,legacy_stdio_definitions}.lib
 "$LLVM/llvm-ar" rcs "$LINK/lib/msvcrt.lib" "$LINK/crt.obj" "$LINK/exe.obj"
-# Older MinGW-w64 releases lack these two, so take them from Windows itself. The libraries are named
+# Older MinGW-w64 releases lack these, so take them from Windows itself. The libraries are named
 # after two that Blood always asks for and that would otherwise be empty.
-import_from() { # library, DLL, function
+import_from() { # library, DLL, functions
     printf 'LIBRARY %s\nEXPORTS\n%s\n' "$2" "$3" > "$LINK/$1.def"
     "$LLVM/llvm-dlltool" -m i386:x86-64 -d "$LINK/$1.def" -l "$LINK/lib/$1.lib"
 }
-import_from oldnames api-ms-win-crt-runtime-l1-1-0.dll _exit
+import_from oldnames api-ms-win-crt-runtime-l1-1-0.dll $'_exit\nexit'
 import_from legacy_stdio_definitions api-ms-win-crt-private-l1-1-0.dll "_setjmp == __intrinsic_setjmp"
 export LIB="$(cygpath -w "$PWD/$LINK/lib")" BLOOD_CC="$(cygpath -m "$PWD/$LINK/bin/clang.exe")"

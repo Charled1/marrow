@@ -138,12 +138,12 @@ test "the engine reads back what is written" {
     let file = glb(all, [9, 8, 7, 6, 5], [(1, 4)])
     let back: Vec<engine.draw.Vertex> = []
     for _ in 0..12 { back.push(convert.scene.blank()) }
-    assert (engine.glb.read(file, mut back) catch { _ => 0 }) == 9
+    assert engine.glb.read(file, mut back)? == 9
     for i in 0..9 {
         assert back[i].at.x == all[i].at.x && back[i].at.z == all[i].at.z && back[i].normal.y == 1.0
         assert (back[i].color.x - all[i].color.x).abs() < 0.001
         assert back[i].uv.x == all[i].uv.x && back[i].image == all[i].image
     }
-    let .Some((from, to)) = (engine.glb.picture(file, 0) catch { _ => .None }) else { assert false; return }
+    let .Some((from, to)) = engine.glb.picture(file, 0)? else { assert false; return }
     assert to - from == 3 && file[from] == 8
 }
