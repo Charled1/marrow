@@ -25,11 +25,13 @@ const PATIENCE: f32 = 0.5
 
 /// `turn` is a unit quaternion. `half` holds the half sizes of a box, or a ball's radius three times.
 /// `light` is one over the mass and zero for a fixed thing; `ease` says the same about turning, along the
-/// thing's own axes. `grip` is friction and `bounce` runs from zero to one.
+/// thing's own axes. `grip` is friction and `bounce` runs from zero to one. `force` and `twist` are what
+/// `press` gathers for the next step.
 @repr(C) @derive(Copy)
 pub struct Body {
     at: engine.space.V3, turn: engine.space.V4, speed: engine.space.V3, spin: engine.space.V3,
     half: engine.space.V3, light: f32, ease: engine.space.V3, grip: f32, bounce: f32, calm: f32, ball: u32, asleep: u32,
+    force: engine.space.V3, twist: engine.space.V3,
 }
 
 /// Where two bodies touch. `out` points from `a` to `b`. `press`, `rub` and `drag` are what held them
@@ -56,7 +58,7 @@ fn made(at: engine.space.V3, half: engine.space.V3, mass: f32, ease: engine.spac
     Body {
         at, turn: engine.space.v4(0.0, 0.0, 0.0, 1.0), speed: zero(), spin: zero(), half,
         light: if mass > 0.0 { 1.0 / mass } else { 0.0 }, ease: if mass > 0.0 { ease } else { zero() },
-        grip: 0.6, bounce: 0.1, calm: 0.0, ball, asleep: 0,
+        grip: 0.6, bounce: 0.1, calm: 0.0, ball, asleep: 0, force: zero(), twist: zero(),
     }
 }
 
@@ -95,6 +97,29 @@ pub fn wake(mut w: World) {
         w.bodies[i].asleep = 0
         w.bodies[i].calm = 0.0
     }
+}
+
+/// Pushes a loose body during the whole next step, with `force` in newtons at the place `at`. Wakes it.
+pub fn press(mut w: World, i: u64, force: engine.space.V3, at: engine.space.V3) {
+    if w.bodies[i].light == 0.0 { return }
+    rouse(mut w.bodies[i])
+    w.bodies[i].force = engine.space.add(w.bodies[i].force, force)
+    w.bodies[i].twist = engine.space.add(w.bodies[i].twist, engine.space.cross(engine.space.sub(at, w.bodies[i].at), force))
+}
+
+/// How far a body reaches up and down from its middle.
+pub fn rise(b: Body) -> f32 {
+    if b.ball == 1 { return b.half.x }
+    let r = axes(b)
+    b.half.x * r[0].y.abs() + b.half.y * r[1].y.abs() + b.half.z * r[2].y.abs()
+}
+
+/// Where a ball and a body touch, the way from the ball to the body, and how far they overlap. Within a
+/// finger's width counts as touching, with an overlap below zero.
+pub fn meet(ball: Body, b: Body) -> Option<(engine.space.V3, engine.space.V3, f32)> {
+    let f = find(ball, b)
+    if f.count == 0 { return .None }
+    .Some((f.at[0], f.out, f.depth[0]))
 }
 
 /// Whether every loose thing has come to rest.
@@ -574,12 +599,18 @@ fn rest(mut w: World, dt: f32) {
 pub fn step(mut w: World, dt: f32) {
     if resting(w) { return }
     for _ in 0..PARTS { part(mut w, dt / PARTS.to_f32()) }
+    for i in 0..w.count.to_u64() {
+        w.bodies[i].force = zero()
+        w.bodies[i].twist = zero()
+    }
 }
 
 fn part(mut w: World, dt: f32) {
     for i in 0..w.count.to_u64() {
         if !loose(w.bodies[i]) { continue }
         let b = w.bodies[i]
+        b.speed = along(b.speed, b.force, b.light * dt)
+        b.spin = along(b.spin, ease_by(b, axes(b), b.twist), dt)
         b.speed.y = b.speed.y - GRAVITY * dt
         // Air slows things a little, and grass slows a rolling ball.
         b.speed = engine.space.scale(b.speed, 1.0 - 0.05 * dt)
@@ -647,6 +678,22 @@ test "friction decides whether a crate stays on a slope" {
             let want = 0.5 * GRAVITY * ((half * 2.0).sin() - 0.2 * (half * 2.0).cos())
             assert (slid - want).abs() < 0.15
         }
+    }
+}
+
+test "a steady push moves a crate only when it beats friction" {
+    for (force, moves) in [(25.0f32, false), (45.0, true)] {
+        let w = grounded()
+        let _ = add(mut w, box(v3(0.0, 0.5, 0.0), v3(0.5, 0.5, 0.5), 5.0))
+        for _ in 0..60 {
+            press(mut w, 1, v3(force, 0.0, 0.0), w.bodies[1].at)
+            step(mut w, TICK)
+        }
+        let far = w.bodies[1].at.x
+        // The school formula again: what friction leaves over speeds it up.
+        if moves { assert (far - 0.5 * (force / 5.0 - 0.6 * GRAVITY)).abs() < 0.1 } else { assert far.abs() < 0.01 }
+        run(mut w, 2.0)
+        assert resting(w)
     }
 }
 

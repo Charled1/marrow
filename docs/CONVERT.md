@@ -103,7 +103,7 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 
 ## What the engine cannot do yet
 
-- Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it, on flat ground, and pushes nothing.
+- Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it, on flat ground, and pushes loose bodies through `engine.shove` (Unity: `CharacterController` with `OnControllerColliderHit` and `AddForce`). `engine.body.press` is a force for one step.
 - Characters with more than 72 bones or 24 clips, two moves at once on different parts of the body, feet that fit the ground, shape keys.
 - Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
 - Terrain tools, level of detail. The camera sees 80 m, with haze

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Builds two people with the same bones: player.glb, the farmer, with the clips "idle", "walk" and "run", and
+"""Builds two people with the same bones: player.glb, the farmer, with the clips "idle", "walk", "run" and "push", and
 villager.glb with "idle", "walk" and "wave".
 
     blender --background --factory-startup --python models/make_player.py
@@ -89,6 +89,18 @@ def person(farmer):
             f.swing(f"arm.{side}", x=0.80 * math.sin(p), y=-0.12 * x)
             f.swing(f"hand.{side}", x=-1.45 - 0.2 * math.sin(p + math.pi))
 
+    def push(t):
+        # Bent forward with both hands on something half as tall as the figure.
+        f.lift("hips", 0.012 * math.cos(2 * t) - 0.05)
+        f.swing("hips", x=0.10, z=0.05 * math.sin(t))
+        f.swing("chest", x=0.42, z=-0.05 * math.sin(t))
+        f.swing("head", x=-0.34)
+        for side, x, p in (("L", 1, t), ("R", -1, t + math.pi)):
+            f.swing(f"leg.{side}", x=0.02 - 0.46 * math.sin(p))
+            f.swing(f"foot.{side}", x=0.20 + 0.62 * max(0.0, math.cos(p)) ** 1.5)
+            f.swing(f"arm.{side}", x=-1.02 + 0.04 * math.sin(2 * t), y=0.06 * x)
+            f.swing(f"hand.{side}", x=-0.42)
+
     def wave(t):
         idle(0)
         # Up, three times to and fro, and down again.
@@ -104,6 +116,7 @@ def person(farmer):
     f.record("walk", 24, 1, walk)
     if farmer:
         f.record("run", 18, 1, run)
+        f.record("push", 30, 1, push)
     else:
         f.record("wave", 60, 2, wave)
     f.save("player.glb" if farmer else "villager.glb")

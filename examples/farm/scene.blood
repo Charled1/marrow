@@ -2,11 +2,13 @@
 /// A farmer walks around a house among trees, villagers and hens. `exports.blood` hands these functions to the host.
 namespace farm.scene;
 
-/// Everything the scene remembers. The host stores it, so it survives a lost window.
+/// Everything the scene remembers. The host stores it, so it survives a lost window. `bodies` is the world one
+/// step earlier. `strain` runs to one while the farmer pushes, and `dragged` is how long until that is heard again.
 @repr(C)
 pub struct State {
     orbit: engine.orbit.Orbit, hands: engine.hands.Hands, clock: engine.clock.Clock,
     walker: engine.walker.Walker, before: engine.walker.Walker, act: engine.act.Act, act_before: engine.act.Act, folk: farm.folk.Folk,
+    world: engine.body.World, bodies: [engine.body.Body; 64], strain: f32, strain_before: f32, dragged: f32,
     time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, ear: Ear, menu: farm.menu.Menu, unsaved: f32,
 }
 
@@ -33,20 +35,27 @@ const STEP: u32 = 0
 const WIND: u32 = 3
 const BIRD: u32 = 4
 const POP: u32 = 6
+const DRAG: u32 = 7
+const KNOCK: u32 = 8
 /// Everything that stands still, each in one line: where it is drawn is also where it is solid.
-const THINGS: [engine.level.Thing; 15] = [
+const THINGS: [engine.level.Thing; 13] = [
     still(GROUND, 0.0, 0.0, 0.0, 1.0),
     still(HOUSE, 0.0, -1.0, 0.35, 1.25),
-    still(CRATE, 2.9, 3.4, 0.3, 0.9), still(CRATE, -2.9, 2.8, 0.7, 0.6),
     still(TREE, -4.6, -3.4, 0.2, 1.25), still(TREE, -2.4, -5.0, 1.1, 1.0), still(TREE, 0.8, -5.4, 2.0, 1.35), still(TREE, 4.2, -4.6, 0.7, 1.1),
     still(TREE, 5.6, -1.6, 2.6, 1.3), still(TREE, 5.2, 2.6, 0.1, 0.95), still(TREE, -5.6, 0.4, 1.7, 1.05), still(TREE, -5.0, 3.8, 0.9, 1.4),
     still(TREE, -8.0, -7.0, 0.4, 1.5), still(TREE, 8.4, 6.2, 1.4, 1.2), still(TREE, 7.6, -7.8, 2.2, 1.45),
 ]
 /// The trees are the last of the things.
-const WOODS: u64 = 4
+const WOODS: u64 = 2
+/// Crates the farmer can push: x, height above the grass, z, angle and size.
+const CRATES: [[f32; 5]; 5] = [
+    [2.9, 0.0, 3.4, 0.3, 0.9], [-2.9, 0.0, 2.8, 0.7, 0.75], [5.9, 0.0, 7.8, 0.0, 0.7], [6.65, 0.0, 7.8, 0.0, 0.7], [6.28, 0.7, 7.8, 0.1, 0.7],
+]
+/// In the world they come after the grass, the fixed things and the four sides of the farm.
+const FIRST: u64 = 17
 /// What each model is to someone walking, at size one and in the order of `model_name`. A tree is its trunk.
-const SOLIDS: [engine.level.Solid; 5] = [
-    engine.level.post(0.25), engine.level.block(1.65, 1.35), engine.level.open(), engine.level.open(), engine.level.post(0.62),
+const SOLIDS: [engine.level.Solid; 4] = [
+    engine.level.post(0.25), engine.level.block(1.65, 1.35), engine.level.open(), engine.level.open(),
 ]
 
 fn still(model: u32, x: f32, z: f32, angle: f32, size: f32) -> engine.level.Thing {
@@ -55,10 +64,31 @@ fn still(model: u32, x: f32, z: f32, angle: f32, size: f32) -> engine.level.Thin
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
+/// The farm as physics sees it.
+fn build() -> engine.body.World {
+    let w = engine.body.empty()
+    let _ = engine.body.add(mut w, engine.body.box(v3(0.0, -2.0, 0.0), v3(40.0, 2.0, 40.0), 0.0))
+    let _ = engine.shove.fix(mut w, THINGS, SOLIDS)
+    for side in [-1.0f32, 1.0] {
+        let _ = engine.body.add(mut w, engine.body.box(v3(side * (HALF + 1.0), 2.0, 0.0), v3(1.0, 2.0, HALF), 0.0))
+        let _ = engine.body.add(mut w, engine.body.box(v3(0.0, 2.0, side * (HALF + 1.0)), v3(HALF, 2.0, 1.0), 0.0))
+    }
+    for c in CRATES {
+        let half = c[4] * 0.5
+        // Hollow, so sixty kilograms for a cube of one metre.
+        let b = engine.body.box(v3(c[0], c[1] + half, c[2]), v3(half, half, half), 60.0 * c[4] * c[4] * c[4])
+        let _ = engine.body.add(mut w, engine.body.turned(b, c[3]))
+    }
+    w
+}
+
 fn start(touch: u32, turkish: bool) -> State {
+    let world = build()
+    let bodies = world.bodies
     State {
         orbit: engine.orbit.start(), hands: engine.hands.start(), clock: engine.clock.start(),
         walker: engine.walker.start(), before: engine.walker.start(), act: engine.act.start(), act_before: engine.act.start(), folk: farm.folk.start(),
+        world, bodies, strain: 0.0, strain_before: 0.0, dragged: 0.0,
         time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0,
         ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
         menu: farm.menu.start(touch, turkish), unsaved: 0.0,
@@ -73,7 +103,7 @@ pub fn model_name(id: u32) -> str {
 /// Sound files; an empty name ends the list.
 pub fn sound_name(id: u32) -> str {
     match id {
-        0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", _ => "",
+        0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", DRAG => "drag.wav", KNOCK => "knock.wav", _ => "",
     }
 }
 
@@ -147,6 +177,8 @@ const TAPS: u32 = 7
 const SOUND: u32 = 8
 const LANGUAGE: u32 = 9
 const HINT: u32 = 10
+/// Seven numbers for each crate: its middle and how it is turned.
+const HEAP: u32 = 11
 
 pub fn save(s: State, mut out: [u8]) -> u32 {
     let n = engine.save.begin()
@@ -160,6 +192,13 @@ pub fn save(s: State, mut out: [u8]) -> u32 {
     engine.save.number(mut out, mut n, SOUND, s.menu.volume)
     if s.menu.picked == 1 { engine.save.whole(mut out, mut n, LANGUAGE, s.menu.turkish) }
     engine.save.number(mut out, mut n, HINT, s.menu.hint)
+    let heap = [0u32; 35]
+    for i in 0..CRATES.len() {
+        let b = s.world.bodies[FIRST + i]
+        let place = [b.at.x, b.at.y, b.at.z, b.turn.x, b.turn.y, b.turn.z, b.turn.w]
+        for k in 0..7 { heap[i * 7 + k] = std.f32.to_bits(place[k]) }
+    }
+    engine.save.wholes(mut out, mut n, HEAP, heap)
     engine.save.finish(mut out, n)
 }
 
@@ -180,6 +219,16 @@ pub fn load(mut s: State, file: [u8]) {
         s.menu.picked = 1
     }
     s.menu.hint = engine.save.read_number(file, HINT, s.menu.hint, -1.0, 1.0)
+    for i in 0..CRATES.len() {
+        let p = [0.0f32; 7]
+        for k in 0..7 { p[k] = engine.save.read_number_at(file, HEAP, i * 7 + k, 9.0e9, if k == 1 { 0.0 } else { -HALF }, HALF) }
+        let size = (p[3] * p[3] + p[4] * p[4] + p[5] * p[5] + p[6] * p[6]).sqrt()
+        // One bad number, and the crate stays where the game puts it.
+        if (size - 1.0).abs() > 0.01 || p[0] > HALF || p[1] > HALF || p[2] > HALF { continue }
+        s.world.bodies[FIRST + i].at = v3(p[0], p[1], p[2])
+        s.world.bodies[FIRST + i].turn = engine.space.v4(p[3], p[4], p[5], p[6])
+    }
+    s.bodies = s.world.bodies
 }
 
 /// Twice a minute, in case the phone runs out of power.
@@ -240,15 +289,41 @@ fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
     let cos = s.orbit.yaw.cos()
     engine.walker.step(mut s.walker, x * cos + y * sin, y * cos - x * sin, fast, dt)
     farm.folk.meet(s.folk, mut s.walker)
+    s.bodies = s.world.bodies
+    let shove = engine.shove.lean(mut s.world, mut s.walker, 0.0, engine.shove.STRONG, dt)
+    engine.body.step(mut s.world, dt)
+    engine.shove.clear(mut s.walker, s.world, 0.0)
     engine.level.avoid(mut s.walker, THINGS, SOLIDS, 0.0)
     engine.walker.stay_within(mut s.walker, HALF)
     s.act_before = s.act
-    engine.act.go(mut s.act, rig, engine.walker.speed(s.walker), 2.1, engine.walker.RUN, dt)
+    s.strain_before = s.strain
+    let more = if shove.on == 1 { s.strain + dt * 6.0 } else { s.strain - dt * 6.0 }
+    s.strain = if more > 1.0 { 1.0 } else if more < 0.0 { 0.0 } else { more }
+    // A brush in passing is too short to be a push.
+    if s.strain > 0.5 && engine.act.play(mut s.act, rig, "push") {
+        engine.act.step(mut s.act, rig, 0.12 + shove.speed / 1.35, dt)
+    } else { engine.act.go(mut s.act, rig, engine.walker.speed(s.walker), 2.1, engine.walker.RUN, dt) }
+    heard(mut s, shove, dt)
     if engine.act.landed(s.act_before, s.act, rig) {
         let which = STEP + (chance(mut s.ear) * 3.0).to_u32()
         let loud = (0.30 + 0.12 * chance(mut s.ear)) * (0.5 + 0.5 * engine.walker.pace(s.walker))
         hear(mut s.ear, which, loud, loud, 0.92 + 0.16 * chance(mut s.ear))
     }
+}
+
+/// What crates sound like: dragged over the grass, or falling.
+fn heard(mut s: State, shove: engine.shove.Shove, dt: f32) {
+    s.dragged = s.dragged - dt
+    if shove.on == 1 && shove.speed > 0.15 && s.dragged <= 0.0 {
+        s.dragged = 0.26
+        let loud = 0.10 + 0.10 * shove.speed
+        hear(mut s.ear, DRAG, loud, loud, 0.75 + 0.12 * shove.speed + 0.10 * chance(mut s.ear))
+    }
+    if s.world.knock > 0.9 {
+        let hard = if s.world.knock > 6.0 { 1.0 } else { s.world.knock / 6.0 }
+        hear(mut s.ear, KNOCK, 0.10 + 0.5 * hard, 0.10 + 0.5 * hard, 1.25 - 0.3 * hard)
+    }
+    s.world.knock = 0.0
 }
 
 /// Every few seconds a bird sings in one of the trees, quieter from afar and from its own side.
@@ -283,7 +358,7 @@ pub fn frame(
     mut s: State, dt: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], font: [engine.font.Glyph],
     mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
 ) -> u32 {
-    if out.len() < THINGS.len() + farm.folk.MANY + 2 || rigs.len() <= HEN.to_u64() { return 0 }
+    if out.len() < THINGS.len() + CRATES.len() + farm.folk.MANY + 2 || rigs.len() <= HEN.to_u64() { return 0 }
     s.aspect = aspect
     farm.menu.step(mut s.menu, dt, engine.walker.pace(s.walker) > 0.3)
     s.unsaved = s.unsaved + dt
@@ -292,7 +367,7 @@ pub fn frame(
         s.before = s.walker
         walk(mut s, engine.clock.STEP, rigs[PLAYER.to_u64()])
         if farm.folk.step(mut s.folk, rigs[VILLAGER.to_u64()], rigs[HEN.to_u64()], s.walker, engine.clock.STEP) { hear(mut s.ear, POP, 0.18, 0.18, 1.5) }
-        farm.folk.avoid(mut s.folk, THINGS, SOLIDS, HALF)
+        farm.folk.avoid(mut s.folk, THINGS, SOLIDS, s.world, HALF)
         birds(mut s, engine.clock.STEP)
         s.time = s.time + engine.clock.STEP
         if s.time > 20.0 * TURN { s.time = s.time - 20.0 * TURN }
@@ -305,13 +380,23 @@ pub fn frame(
     view = engine.draw.view(eye, target, aspect, light, v3(w.x, 0.0, w.z), SHADE_RADIUS)
 
     let time = s.time + s.clock.spare
-    // Tapping changes the colour of the floating cube.
-    out[0] = engine.draw.box(v3(2.9, 1.9 + time.sin() * 0.15, 3.4), time * 0.8, 0.7, accent(s.taps))
-    out[1] = engine.draw.thing(PLAYER, v3(w.x, 0.0, w.z), w.facing, 1.0)
-    let used = 0u32
     let t = engine.clock.part(s.clock)
+    // Tapping changes the colour of the cube that floats over the biggest crate.
+    let under = engine.body.between(s.bodies[FIRST], s.world.bodies[FIRST], t).at
+    out[0] = engine.draw.box(v3(under.x, under.y + 1.45 + time.sin() * 0.15, under.z), time * 0.8, 0.7, accent(s.taps))
+    // Outstretched arms need room between the body and the crate.
+    let back = (s.strain_before + (s.strain - s.strain_before) * t) * 0.22
+    out[1] = engine.draw.thing(PLAYER, v3(w.x - w.facing.sin() * back, 0.0, w.z - w.facing.cos() * back), w.facing, 1.0)
+    let used = 0u32
     out[1].skinned = engine.act.pose(engine.act.between(s.act_before, s.act, t), rigs[PLAYER.to_u64()], baked, mut joints, mut used)
     let first = 2u64
+    for i in 0..CRATES.len() {
+        let b = engine.body.between(s.bodies[FIRST + i], s.world.bodies[FIRST + i], t)
+        // The crate's file stands on its own floor instead of around its middle.
+        let down = engine.space.compose(v3(0.0, -0.5, 0.0), engine.space.v4(0.0, 0.0, 0.0, 1.0), v3(1.0, 1.0, 1.0))
+        out[first] = engine.draw.Draw { model: engine.space.mul(engine.body.place(b), down), tint: v3(1.0, 1.0, 1.0), mesh: CRATE, skinned: 0, hidden: 0 }
+        first += 1
+    }
     farm.folk.draw(s.folk, t, VILLAGER, HEN, rigs, baked, mut joints, mut used, mut out, mut first)
     let n = engine.level.draw(THINGS, engine.draw.MODELS, mut out, first.to_u32())
     for i in 0..THINGS.len() {
@@ -347,8 +432,8 @@ test "a tap changes the colour" {
 test "walking up the screen goes away from the camera" {
     let rig = engine.rig.none()
     let s = start(0, false)
-    s.walker.x = 6.0
-    s.walker.z = 8.0
+    s.walker.x = 1.0
+    s.walker.z = 9.0
     let before = s.walker
     s.key_y = -1.0
     for _ in 0..30 { walk(mut s, 1.0 / 60.0, rig) }
@@ -356,8 +441,8 @@ test "walking up the screen goes away from the camera" {
     assert (s.walker.x - before.x) * way.x + (s.walker.z - before.z) * way.z < -0.5
 }
 
-test "a tree, the house and a crate stop the farmer, and the grass does not" {
-    for (x, z, free) in [(-4.6f32, -3.4f32, false), (0.0, -1.0, false), (2.9, 3.4, false), (6.0, 8.0, true)] {
+test "a tree and the house stop the farmer, and the grass does not" {
+    for (x, z, free) in [(-4.6f32, -3.4f32, false), (0.0, -1.0, false), (6.0, 8.0, true)] {
         let w = engine.walker.start()
         w.x = x + 0.1
         w.z = z
@@ -417,6 +502,28 @@ test "walking is heard, standing is not, and birds sing on their own side" {
         }
     }
     assert sung > 10 && sung < 35
+}
+
+test "crates stand still until the farmer pushes one, and it stays there in the save" {
+    let s = start(0, false)
+    assert s.world.count.to_u64() == FIRST + CRATES.len()
+    for i in 0..CRATES.len() { assert s.world.bodies[FIRST + i].light > 0.0 && (i == 0 || s.world.bodies[FIRST + i - 1].light > 0.0) }
+    for _ in 0..60 { walk(mut s, 1.0 / 60.0, engine.rig.none()) }
+    assert engine.body.resting(s.world)
+    for i in 0..CRATES.len() { assert (s.world.bodies[FIRST + i].at.x - CRATES[i][0]).abs() + (s.world.bodies[FIRST + i].at.z - CRATES[i][2]).abs() < 0.03 }
+    s.walker.x = 1.6
+    s.walker.z = 3.4
+    s.orbit.yaw = 0.0
+    s.key_x = 1.0
+    for _ in 0..90 { walk(mut s, 1.0 / 60.0, engine.rig.none()) }
+    let b = s.world.bodies[FIRST]
+    assert b.at.x > 3.5 && s.walker.x < b.at.x - 0.6 && s.strain == 1.0
+    let out = [0u8; 512]
+    let size = save(s, mut out).to_u64()
+    assert size > 0
+    let t = start(0, false)
+    load(mut t, out[0..size])
+    assert t.world.bodies[FIRST].at.x == b.at.x && (t.world.bodies[FIRST].turn.y - b.turn.y).abs() < 0.001
 }
 
 test "the world waits while the menu is open" {

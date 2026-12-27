@@ -69,3 +69,12 @@ chirps("bird2.wav", [(0.00, 0.20, 2500, 2900), (0.26, 0.07, 3500, 3100), (0.36, 
 rate, n = 22050, 3300
 x = np.arange(n) / rate
 save("pop.wav", rate, np.sin(2 * np.pi * np.cumsum(420 + 520 * np.minimum(x / 0.05, 1)) / rate) * np.exp(-x / 0.035), 0.7)
+
+# A crate: dragged over grass, a short piece at a time, and knocked. It rings as in examples/topple.
+rate, n = 16000, 7200
+grain = np.interp(np.arange(n), np.arange(0, n + 160, 160), random.uniform(0.45, 1, n // 160 + 1))
+save("drag.wav", rate, (band(n, rate, 140, 700) + 0.5 * band(n, rate, 900, 2600)) * grain * np.sin(np.pi * np.arange(n) / n), 0.7)
+rate, n = 22050, 4400
+x = np.arange(n) / rate
+ring = sum(a * np.sin(2 * np.pi * f * x) * np.exp(-x / d) for f, a, d in [(170, 1.0, 0.05), (381, 0.6, 0.03), (706, 0.35, 0.017), (1300, 0.2, 0.008)])
+save("knock.wav", rate, ring + 0.5 * random.normal(size=n) * np.exp(-x / 0.004), 0.8)

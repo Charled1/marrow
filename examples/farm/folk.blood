@@ -143,8 +143,9 @@ fn scratch(mut a: Soul, mut luck: u32, rig: engine.rig.Rig, near: engine.walker.
 }
 
 /// Keeps everybody out of the things of the farm.
-pub fn avoid(mut f: Folk, things: [engine.level.Thing], solids: [engine.level.Solid], half: f32) {
+pub fn avoid(mut f: Folk, things: [engine.level.Thing], solids: [engine.level.Solid], world: engine.body.World, half: f32) {
     for i in 0..MANY {
+        engine.shove.clear(mut f.now[i].walker, world, 0.0)
         engine.level.avoid(mut f.now[i].walker, things, solids, 0.0)
         engine.walker.stay_within(mut f.now[i].walker, half)
     }

@@ -42,6 +42,8 @@ Blood: [`examples/tower`](examples/tower/NOTICE.md).
 
 ![The pause menu of the farm example, a wooden sign on two ropes](docs/menu.png)
 
+![A farmer in a straw hat leaning into a wooden crate and pushing it over the grass](docs/push.png)
+
 ![A red ball flying into a pyramid of wooden crates on a stone, the crates tumbling apart](docs/topple.png)
 
 The crates above are held up and knocked over by [`core/body.blood`](core/body.blood), the engine's own physics, in
@@ -52,7 +54,7 @@ The crates above are held up and knocked over by [`core/body.blood`](core/body.b
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Many animated characters can now move at once; next the walking character learns to push crates.
+A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Many animated characters move at once, and they can push crates around. Next come see-through materials and particles.
 
 ## What works in detail
 
@@ -74,7 +76,7 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
 | Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
 | Scene editor | Windows only. Places models and markers; colours, sounds and rules are still written in Blood |
-| Physics | Up to 64 boxes and balls that fall, tip, slide, bounce and stack, and sleep when they rest. No other shapes, joints or springs yet, and the walking character does not push them |
+| Physics | Up to 64 boxes and balls that fall, tip, slide, bounce and stack, and sleep when they rest. A walking character pushes them, slower the heavier they are. No other shapes, joints or springs yet |
 | Linux, macOS, iOS, web | Not supported |
 
 ## Quick start
