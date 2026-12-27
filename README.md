@@ -13,7 +13,7 @@ A game is one Blood file and a folder of models and sounds. The same code runs o
 ## Three questions first
 
 **Why not Unity or Godot?** If you want to ship a game this year, use them. This is for people who want an engine
-they can read in an afternoon and change without asking anyone: about 3,500 lines of Blood, 1,400 lines of C, no
+they can read in an afternoon and change without asking anyone: about 4,400 lines of Blood, 1,400 lines of C, no
 editor to install, no account, and an Android app under 1 MB.
 
 **Why Blood?** It compiles to native code and has no garbage collector to pause a frame. A package declares what it may
@@ -34,7 +34,7 @@ The goal is a small engine in which everything that can be Blood is Blood, down 
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
 1. A small playable game made with the engine
-2. A scene editor, and tools that bring existing 3D projects over
+2. A scene editor
 
 ## What works in detail
 
@@ -53,6 +53,7 @@ can build a real 3D phone game with. C stays only where the operating system and
 | Text | Any TrueType font (`.ttf`), sharp at every size; Latin letters with accents, line breaks. No other scripts and no kerning |
 | Interface | Rounded plates, shadows, buttons, a slider and a choice; adapts to wide and tall screens. The example is in English and Turkish |
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
+| Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
 | Physics | Not yet |
 | Linux, macOS, iOS, web | Not supported |
 
@@ -73,6 +74,24 @@ scripts/android.sh farm --install   # build, install and start on the connected 
 [`examples/cube/scene.blood`](examples/cube/scene.blood) is a whole game in one short file: input, a fixed step and a cube that
 moves. Copy the folder, replace `cube` in its files with your own name, and build it the same way.
 
+## Bring your game over
+
+The engine has its own [MCP](https://modelcontextprotocol.io) server, also written in Blood, so an AI assistant can move work
+from Unity, Godot, Unreal or Blender with you:
+
+```sh
+scripts/mcp.sh                                                        # builds build/mcp/blood-engine-mcp
+claude mcp add blood-engine -- "$PWD/build/mcp/blood-engine-mcp" "$PWD"   # or the same command in another assistant
+```
+
+Then ask, for example: *"Move the level in village.glb into a new blood-engine game."* The server makes the game, saves every different
+mesh as one model, writes each object's place as Blood code, and lists what the engine cannot show. `tools/to_glb.py` turns
+`.fbx`, `.obj`, `.blend` and `.usd` files into the `.glb` it reads, with Blender.
+
+It moves what can be seen and heard. **Scripts are not translated by a button**: the assistant rewrites the rules in Blood with the
+[guide](docs/CONVERT.md), which also says what the engine cannot do yet. The server reads the files you name, writes only
+inside `examples/`, and can neither start programs nor use the network.
+
 ## How it works
 
 ```text
@@ -84,7 +103,7 @@ core/         Blood: maths, camera, input, walking, animation, sound mixer, inte
 platform/     C: render/ (OpenGL), sound/ and save/ are shared; android/ and windows/ own the window, input and speaker.
 ```
 
-`platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
+`tools/convert` is the MCP server and uses the readers in `core/`. `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
 character's bones and a list of *mesh, position, colour*; `engine_cues` returns the sounds to start. The interface is a second list, of flat rectangles and letters. Replacing OpenGL, or
 adding a system, means writing one folder in `platform/`.
 
@@ -106,6 +125,7 @@ GitHub runs the core tests, builds both examples for both systems and feeds them
 ```sh
 blood check && blood lint && blood test --engine vm
 scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pictures and their sound in build/windows
+scripts/mcp.sh && scripts/mcp-check.sh # a whole conversation with the MCP server, then compiles what it made
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory
 ```
 

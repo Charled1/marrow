@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+Package {
+    name: "convert"
+    entry: "convert.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "engine", caps: [] },
+        Dep { name: "mcp", source: .Blood },
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] },
+    ]
+}

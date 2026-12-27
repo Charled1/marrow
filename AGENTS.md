@@ -2,6 +2,8 @@
 
 - Blood 0.0.24 changes often: trust `blood guide` and the compiler over memory.
 - `core/` is the engine, a library with no capabilities and no C. `examples/` are games. `platform/` is all the C: `render/`, `sound/` and `save/` are shared, `android/` and `windows/` are hosts.
+- `tools/convert` is the MCP server that brings levels, models, sounds and fonts from other engines over. If you help someone move a game, read `docs/CONVERT.md` first.
+- A new `need` check gets its own number, and words for people in `core/why.blood`.
 - Blood only exports functions from the game's own package, so every example carries the same `exports.blood`. Change all copies together; CI compares them.
 - Game rules run in fixed steps (`engine.clock`). Never move things by the raw frame time.
 - `engine_mix` runs on the audio thread: no allocation, no shared state.

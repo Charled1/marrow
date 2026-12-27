@@ -27,6 +27,7 @@ jobs:
           blood test --engine vm
           # The exports are the same in every example, except for its name.
           diff <(sed 's/farm/NAME/g' examples/farm/exports.blood) <(sed 's/cube/NAME/g' examples/cube/exports.blood)
+      - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp.sh && BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp-check.sh
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -50,4 +51,5 @@ jobs:
       - run: (yes || true) | "$(cygpath -u "$ANDROID_HOME")/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
       # Builds, then runs the thread and damaged-model checks. The runner has no OpenGL 3.3, so no picture.
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh cube
+      - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/mcp.sh && BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" scripts/mcp-check.sh
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh farm

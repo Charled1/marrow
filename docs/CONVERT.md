@@ -1,0 +1,75 @@
+# Moving a game to blood-engine
+
+This is the guide an AI assistant gets from the engine's MCP server, and it reads just as well for people.
+
+The converter moves **what can be seen and heard**: models, levels, sounds and fonts. **Rules are written again** in Blood, by
+you or your assistant, because no program can turn a Unity script into good code on its own. Say so to whoever asked, and say
+what is left out. Never pretend something came over that did not.
+
+## The order of work
+
+1. Look at the old project. List its scenes, characters, sounds, fonts and scripts, and what each script does.
+2. Compare that list with "What the engine cannot do" below. Tell the owner what will be missing **before** starting.
+3. `new_game` makes the game's folder.
+4. Turn each level into one `.glb` (next section), then `import_scene`.
+5. `add_file` for characters, single objects, sounds and the font. `check_file` explains any refusal.
+6. Write the rules in `scene.blood`, one at a time. Run `blood check` after each.
+7. Build and **look at the picture**: `scripts/windows.sh NAME --shot` writes `build/windows/shot.bmp`.
+
+## Getting a `.glb`
+
+| From | How |
+|---|---|
+| Blender | Export glTF Binary (`.glb`), with +Y up |
+| Unity | The free glTFast package exports a scene or an object as `.glb`. Single models can also start from their `.fbx` |
+| Godot 4 | Scene > Export As > glTF 2.0 Scene, as `.glb` |
+| Unreal | The glTF Exporter plugin, as `.glb` |
+| `.fbx`, `.obj`, `.blend`, `.usd`, `.stl`, `.ply` | `blender --background --factory-startup --python tools/to_glb.py -- in.fbx out.glb` |
+
+If the engine refuses a `.glb`, run that file itself through `tools/to_glb.py`: it turns JPEG pictures into PNG, makes large ones
+smaller, removes compression and splits everything into triangles.
+
+Sounds must be 16-bit `.wav` (`ffmpeg -i in.ogg -c:a pcm_s16le out.wav`), fonts TrueType `.ttf`.
+
+Only bring over work the owner has the right to use. Many asset store licences allow it only in some engines.
+
+## What each part becomes
+
+| There | Here |
+|---|---|
+| Scene, level | `level.blood`, made by `import_scene`: a list of models and places |
+| Prefab, packed scene | A model and a small Blood function that places it |
+| GameObject, node, actor with a script | A struct in `State`, and a function that `step` calls |
+| `Start`, `_ready`, `BeginPlay` | `open` |
+| `Update`, `FixedUpdate`, `_process`, `Tick` | `step`, always 1/60 s (`engine.clock.STEP`). Never use the frame's own time for rules |
+| Drawing between two steps | `before` and `now` in `State`, mixed in `frame` with `engine.clock.part` |
+| Camera | `engine.draw.view` in `frame`; `engine.orbit` for one that follows and turns |
+| Directional light | The light's direction in `engine.draw.view` |
+| Input, touch, mouse | `pointer` and `keys`; `engine.hands` gives a walking thumb and a looking thumb |
+| Character controller | `engine.walker`: walks and slides along circles and boxes on flat ground |
+| Animator with idle and walk | Clips named `idle` and `walk` in the character's `.glb`; `engine.rig.pose` blends them |
+| Audio source | `cues`, with loudness for left and right, and pitch |
+| Canvas, control nodes | `engine.ui` plates, buttons and text |
+| PlayerPrefs, saved games | `save` and `load` with numbered fields |
+| Coroutine, timer | A number in `State` that `step` counts down |
+| Event, signal | A plain function call, or a value in `State` that the next step reads |
+
+Unity counts z forward and to the left hand, the engine counts z **towards** the player, like Blender's export. The exporters
+above already turn the models. Turn numbers you copy from scripts by hand: `z` becomes `-z`, and a heading in degrees becomes
+`-degrees * 3.14159 / 180`.
+
+## What the engine cannot do yet
+
+- Physics: no falling, pushing, joints or slopes. Walking is on flat ground.
+- More than one animated character, more than 32 bones, or clips other than `idle` and `walk`.
+- Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
+- Terrain tools, level of detail, hiding what is out of view. The camera sees 80 m; haze hides everything past 42 m.
+- One model holds 21,845 triangles, 16 pictures of up to 2048 x 2048, and always repeats them. `import_scene` splits larger
+  meshes by itself. A game holds 255 models and 1,024 things on screen.
+- Networking, video, vibration, shops and advertisements.
+
+## Blood in one minute
+
+Read `blood guide` and `AGENTS.md` first; the language is young and changes. `let` makes a variable that may change, `const` a
+fixed one. There are no classes, no inheritance and no null: use structs, functions, `Option` and `match`. A number's type
+never changes by itself: write `n.to_f32()`. Copy what `examples/farm/scene.blood` does before inventing something.

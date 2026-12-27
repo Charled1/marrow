@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Takes a whole scene apart: each different mesh becomes a model of its own, and every object a place
+/// for one of them. Knows nothing about files.
+namespace convert.scene;
+
+/// What one model may hold, set by the renderer in `platform/render`.
+pub const VERTICES: u64 = 65535
+pub const DRAWS: u64 = 1000
+pub const MODELS: u64 = 250
+const RUNS: u64 = 32
+const PICTURES: u64 = 16
+/// Past these the file is refused instead of filling the memory.
+const MESH: u64 = 3000000
+const VISITS: u64 = 100000
+
+/// Why a scene cannot be taken in, in plain words.
+pub struct Refused { why: str }
+
+/// A model to write: `file` is a whole `.glb`.
+pub struct Model { name: str, file: Vec<u8>, triangles: u64 }
+
+pub struct Placed { name: str, thing: engine.level.Thing }
+
+pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, low: engine.space.V3, high: engine.space.V3 }
+
+/// An object of the file with where it ends up in the world.
+struct Found { name: str, mesh: u64, skinned: bool, at: engine.space.Mat4 }
+
+/// A mesh with its tilt and stretch. Objects that share both share the model.
+struct Kind { mesh: u64, shape: engine.space.Mat4, first: u32, count: u32, low: engine.space.V3, high: engine.space.V3 }
+
+fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Vec<Found>, depth: u32, mut visits: u64)
+    fails { std.json.Bad, engine.glb.Unsupported } {
+    visits += 1
+    engine.glb.need(depth < 32 && visits < VISITS, 30)?
+    let node = doc.field("nodes")?.index(id)?
+    let at = engine.space.mul(parent, engine.glb.local(node)?)
+    if node.opt_u64("mesh")? is .Some(mesh) {
+        let name = if node.opt_field("name")? is .Some(n) { n.as_str()? } else { "object" }
+        out.push(Found { name: tidy(name), mesh, skinned: node.opt_u64("skin")? is .Some(_), at })
+    }
+    if node.opt_field("children")? is .Some(found) {
+        let children = found
+        while children.next_elem()? is .Some(child) { walk(doc, child.as_u64()?, at, mut out, depth + 1, mut visits)? }
+    }
+}
+
+/// Small letters, digits and single `_`, for file names and comments.
+pub fn tidy(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..name.len() {
+        let b = std.text.ascii_lower(name.byte(i))
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) {
+            if gap && out.len() > 0 { out.push_byte(95) }
+            gap = false
+            out.push_byte(b)
+        } else {
+            gap = true
+        }
+        if out.len() >= 32 { break }
+    }
+    if out.len() == 0 { return "part" }
+    out.into_str_lossy()
+}
+
+fn axis(v: engine.space.V4) -> engine.space.V3 { engine.space.v3(v.x, v.y, v.z) }
+fn length(v: engine.space.V3) -> f32 { engine.space.dot(v, v).sqrt() }
+fn finite(x: f32) -> bool { x - x == 0.0 }
+
+/// Splits a transform into a heading and an even size, which a `Thing` holds, and the rest: tilt, stretch
+/// and mirroring, which go into the model itself. Nothing for a thing squashed flat.
+pub fn split(m: engine.space.Mat4) -> Option<(f32, f32, engine.space.Mat4)> {
+    let x = axis(m.a)
+    let z = axis(m.c)
+    let size = engine.space.determinant(m).abs().pow(1.0 / 3.0)
+    if !finite(size) || size < 0.00001 { return .None }
+    // Mirroring aside, any side axis gives the same heading back to all copies of a thing.
+    let side = (x.x * x.x + x.z * x.z).sqrt()
+    let angle = if side > length(x) * 0.1 { (-x.z).atan2(x.x) } else { z.x.atan2(z.z) }
+    let bare = engine.space.Mat4 { a: m.a, b: m.b, c: m.c, d: engine.space.v4(0.0, 0.0, 0.0, 1.0) }
+    .Some((angle, size, engine.space.mul(engine.space.place(engine.space.v3(0.0, 0.0, 0.0), -angle, 1.0 / size), bare)))
+}
+
+fn near(a: engine.space.V4, b: engine.space.V4) -> bool {
+    (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001 && (a.z - b.z).abs() < 0.001
+}
+
+/// How many vertices mesh `id` has once its triangles stand apart.
+pub fn size(doc: std.json.Cursor, id: u64) -> u64 fails { std.json.Bad, engine.glb.Unsupported } {
+    let n = 0u64
+    let list = doc.field("meshes")?.index(id)?.field("primitives")?
+    while list.next_elem()? is .Some(p) {
+        let which = if p.opt_u64("indices")? is .Some(i) { i } else { p.field("attributes")?.field("POSITION")?.as_u64()? }
+        let count = doc.field("accessors")?.index(which)?.field("count")?.as_u64()?
+        engine.glb.need(count <= MESH && n + count <= MESH, 25)?
+        n += count
+    }
+    n
+}
+
+pub fn blank() -> engine.draw.Vertex {
+    let o = engine.space.v3(0.0, 0.0, 0.0)
+    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
+    engine.draw.Vertex { at: o, normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0 }
+}
+
+pub fn grow(mut low: engine.space.V3, mut high: engine.space.V3, p: engine.space.V3) {
+    if p.x < low.x { low.x = p.x }
+    if p.y < low.y { low.y = p.y }
+    if p.z < low.z { low.z = p.z }
+    if p.x > high.x { high.x = p.x }
+    if p.y > high.y { high.y = p.y }
+    if p.z > high.z { high.z = p.z }
+}
+
+fn unused(models: Vec<Model>, name: str) -> str {
+    let out = name.clone()
+    let n = 2u32
+    while models.any(|m| m.name == out) {
+        out = "${name}_$n"
+        n += 1
+    }
+    out
+}
+
+/// Where the piece that starts at `from` must end, so that the renderer can hold it.
+fn reach(all: [engine.draw.Vertex], from: u64) -> u64 {
+    let seen: Vec<u32> = []
+    let runs = 0u64
+    let last = 0xFFFFFFFFu32
+    let i = from
+    while i + 3 <= all.len() && i - from + 3 <= VERTICES {
+        let image = all[i].image
+        if image != last {
+            let fresh = image > 0 && !seen.contains(image)
+            if runs == RUNS || (fresh && seen.len() == PICTURES) { break }
+            if fresh { seen.push(image) }
+            runs += 1
+            last = image
+        }
+        i += 3
+    }
+    i
+}
+
+/// Writes `piece` with only the pictures it uses.
+fn model(file: [u8], piece: [engine.draw.Vertex], move name: str) -> Model fails { std.json.Bad, engine.glb.Unsupported } {
+    let used: Vec<u32> = []
+    let places: Vec<(u64, u64)> = []
+    let out: Vec<engine.draw.Vertex> = []
+    for v in piece {
+        let image = 0u32
+        if v.image > 0 {
+            let k = 0u64
+            while k < used.len() && used[k] != v.image { k += 1 }
+            if k == used.len() {
+                let .Some((from, to)) = engine.glb.picture(file, (v.image - 1).to_u64())? else { fail engine.glb.Unsupported { at: 34 } }
+                let _ = engine.png.head(file[from..to])?
+                used.push(v.image)
+                places.push((from, to))
+            }
+            image = k.to_u32() + 1
+        }
+        out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image })
+    }
+    Model { name, file: convert.write.glb(out, file, places), triangles: piece.len() / 3 }
+}
+
+/// Reads the default scene of a `.glb` file.
+pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, Refused } {
+    let (json, json_end, data, data_end) = engine.glb.chunks(file)?
+    let doc = std.json.Cursor.new(file[json..json_end])
+    let bin = file[data..data_end]
+    engine.glb.plain(doc)?
+    let found: Vec<Found> = []
+    let visits = 0u64
+    let roots = doc.field("scenes")?.index(doc.u64_or("scene", 0)?)?.field("nodes")?
+    while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut found, 0, mut visits)? }
+
+    let kinds: Vec<Kind> = []
+    let out = Level { models: [], things: [], skinned: [], flat: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9) }
+    for f in found {
+        if f.skinned {
+            out.skinned.push(f.name.clone())
+            continue
+        }
+        let .Some((angle, size, shape)) = split(f.at) else {
+            out.flat.push(f.name.clone())
+            continue
+        }
+        let k = 0u64
+        while k < kinds.len() && !(kinds[k].mesh == f.mesh && near(kinds[k].shape.a, shape.a) && near(kinds[k].shape.b, shape.b) && near(kinds[k].shape.c, shape.c)) { k += 1 }
+        if k == kinds.len() {
+            let count = convert.scene.size(doc, f.mesh)?
+            let all: Vec<engine.draw.Vertex> = []
+            for _ in 0..count { all.push(blank()) }
+            let _ = engine.glb.mesh(doc, f.mesh, shape, false, bin, mut all, 0)?
+            let low = engine.space.v3(1.0e9, 1.0e9, 1.0e9)
+            let high = engine.space.v3(-1.0e9, -1.0e9, -1.0e9)
+            for v in all {
+                if !finite(v.at.x + v.at.y + v.at.z) { fail Refused { why: "the mesh of ${f.name} holds numbers that are not numbers" } }
+                grow(mut low, mut high, v.at)
+            }
+            let info = doc.field("meshes")?.index(f.mesh)?
+            let name = if info.opt_field("name")? is .Some(n) { tidy(n.as_str()?) } else { f.name.clone() }
+            let first = out.models.len().to_u32()
+            let from = 0u64
+            while from < all.len() {
+                let to = reach(all, from)
+                let own = unused(out.models, name)
+                out.models.push(model(file, all[from..to], move own)?)
+                if out.models.len() > MODELS { fail Refused { why: "it has more than $MODELS different models. Join small ones that never move apart" } }
+                from = to
+            }
+            kinds.push(Kind { mesh: f.mesh, shape, first, count: out.models.len().to_u32() - first, low, high })
+        }
+        let kind = kinds[k]
+        let at = f.at.d
+        for i in 0..kind.count {
+            out.things.push(Placed { name: f.name.clone(), thing: engine.level.Thing { model: kind.first + i, x: at.x, y: at.y, z: at.z, angle, size } })
+        }
+        if out.things.len() > DRAWS { fail Refused { why: "it places more than $DRAWS things. Join small ones that never move apart" } }
+        if kind.count > 0 {
+            let stand = engine.space.place(engine.space.v3(at.x, at.y, at.z), angle, size)
+            for i in 0u32..8 {
+                let x = if i & 1 == 0 { kind.low.x } else { kind.high.x }
+                let y = if i & 2 == 0 { kind.low.y } else { kind.high.y }
+                let z = if i & 4 == 0 { kind.low.z } else { kind.high.z }
+                grow(mut out.low, mut out.high, axis(engine.space.apply(stand, engine.space.v4(x, y, z, 1.0))))
+            }
+        }
+    }
+    out
+}
+
+fn short(mut s: str, x: f32) {
+    let part = ""
+    if x.abs() >= 0.00005 { std.text.push_f64_trimmed(mut part, x.to_f64(), 4) } else { part.push("0") }
+    // Blood wants to see that a number is not whole.
+    if !std.text.contains(part, ".") { part.push(".0") }
+    s.push(part)
+}
+
+/// The level as Blood source for the game `game`. `from` is the name of the file it came from.
+pub fn source(level: Level, game: str, from: str) -> str {
+    let s = "// Made from $from by tools/convert. Import again instead of changing it by hand.\n/// The things of a level and where they stand.\nnamespace $game.level;\n\npub const MODELS: u32 = ${level.models.len()}\nconst FILES: [str; ${level.models.len()}] = [\n"
+    for m in level.models { s.push("    \"level_${m.name}.glb\",\n") }
+    s.push("]\npub const THINGS: [engine.level.Thing; ${level.things.len()}] = [\n")
+    for p in level.things {
+        let t = p.thing
+        s.push("    engine.level.Thing { model: ${t.model}, x: ")
+        short(mut s, t.x)
+        s.push(", y: ")
+        short(mut s, t.y)
+        s.push(", z: ")
+        short(mut s, t.z)
+        s.push(", angle: ")
+        short(mut s, t.angle)
+        s.push(", size: ")
+        short(mut s, t.size)
+        s.push(" }, // ${p.name}\n")
+    }
+    s.push("]\n\n/// Model files of the level; an empty name ends the list.\npub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { \"\" } }\n\n/// Adds the level to `out` from place `from` on. `first` is the number of its first model.\npub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }\n")
+    s
+}
+
+test "names become safe for files" {
+    assert tidy("Tree.001") == "tree_001"
+    assert tidy("../..\\Ev (büyük)") == "ev_b_y_k"
+    assert tidy("///") == "part"
+}
+
+test "a transform splits into heading, size and shape, and comes back whole" {
+    let q = engine.space.v4(0.2, 0.5, -0.1, 0.83)
+    let whole = engine.space.compose(engine.space.v3(0.0, 0.0, 0.0), q, engine.space.v3(2.0, 1.0, -0.5))
+    let .Some((angle, size, shape)) = split(whole) else { assert false; return }
+    let back = engine.space.mul(engine.space.place(engine.space.v3(0.0, 0.0, 0.0), angle, size), shape)
+    assert near(back.a, whole.a) && near(back.b, whole.b) && near(back.c, whole.c)
+}
+
+test "things that only differ in heading and size share one shape" {
+    let o = engine.space.v3(0.0, 0.0, 0.0)
+    let lying = engine.space.compose(o, engine.space.v4(-0.70710677, 0.0, 0.0, 0.70710677), engine.space.v3(100.0, 100.0, 100.0))
+    let .Some((_, _, a)) = split(engine.space.mul(engine.space.place(o, 0.7, 0.01), lying)) else { assert false; return }
+    let .Some((_, _, b)) = split(engine.space.mul(engine.space.place(o, -2.4, 0.03), lying)) else { assert false; return }
+    assert near(a.a, b.a) && near(a.b, b.b) && near(a.c, b.c)
+    assert split(engine.space.compose(o, engine.space.v4(0.0, 0.0, 0.0, 1.0), engine.space.v3(1.0, 0.0, 1.0))) is .None
+}
+
+test "a piece ends before the renderer's limits" {
+    let all: Vec<engine.draw.Vertex> = []
+    for _ in 0..65538 { all.push(blank()) }
+    assert reach(all, 0) == 65535
+    assert reach(all, 65535) == 65538
+    let many: Vec<engine.draw.Vertex> = []
+    for i in 0u32..60 {
+        let v = blank()
+        v.image = i / 3 + 1
+        many.push(v)
+    }
+    assert reach(many, 0) == 48
+    assert reach(many, 48) == 60
+}

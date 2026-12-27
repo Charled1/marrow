@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define MAX_MESHES 32
+#define MAX_MESHES 256
 #define MAX_VERTICES 65536
 #define MAX_DRAWS 1024
 #define MAX_QUADS 1024

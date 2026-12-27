@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: MPL-2.0
+/// An MCP server that helps an AI assistant bring 3D work from other programs into a blood-engine game.
+/// It talks over standard input and output, reads model, sound and font files, and writes only inside
+/// `examples/` of the engine folder. It cannot start programs or use the network.
+namespace convert;
+
+const VERSION: str = "0.1.0"
+/// Larger files are refused before they are read.
+const LARGEST: u64 = 268435456
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct Nothing {}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct OneFile { path: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct OneGame { game: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct Bring { game: str, path: str, replace: bool = false }
+
+/// What stops a tool, in words for the assistant.
+struct Stop { why: str }
+
+fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    let none = mcp.Schema.empty_object()
+    let file = mcp.Schema.parse(r#"{"type":"object","properties":{"path":{"type":"string","description":"The .glb, .wav or .ttf file, best as a full path"}},"required":["path"],"additionalProperties":false}"#)?
+    let game = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"The game's name: small letters, digits and _, starting with a letter"}},"required":["game"],"additionalProperties":false}"#)?
+    let bring = r#"{"type":"object","properties":{"game":{"type":"string","description":"The game's folder name in examples/"},"path":{"type":"string","description":"The file to bring in, best as a full path"},"replace":{"type":"boolean","description":"Overwrite files that are already there. False when left out"}},"required":["game","path"],"additionalProperties":false}"#
+    let reads = mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) }
+    let makes = mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(false), open_world_hint: .Some(false) }
+    let swaps = mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(true), idempotent_hint: .Some(true), open_world_hint: .Some(false) }
+    [
+        mcp.Tool.new("guide", "Read this first. How to move a game from Unity, Godot, Unreal, Blender or another engine to blood-engine: what each part becomes, what the engine cannot do, and the order of work.", move none).with_annotations(reads.clone()),
+        mcp.Tool.new("check_file", "Open a .glb model, .wav sound or .ttf font exactly as the engine does. Says what is in it and what will not be seen, or why it is refused and how to fix that.", move file).with_annotations(move reads),
+        mcp.Tool.new("new_game", "Make a new game in examples/ from the smallest one: a window, input and a moving cube.", move game).with_annotations(move makes),
+        mcp.Tool.new("add_file", "Check one .glb, .wav or .ttf file and copy it into a game, then say which line to add to its scene.blood. Use it for characters, single objects, sounds and the font.", mcp.Schema.parse(bring)?).with_annotations(swaps.clone()),
+        mcp.Tool.new("import_scene", "Turn a whole level, exported as one .glb, into Blood: every different mesh becomes a model file of its own, and every object a line with its place, heading and size in the game's level.blood. Then says how to draw it and what was left out.", mcp.Schema.parse(bring)?).with_annotations(move swaps),
+    ]
+}
+
+fn said(e: std.sys.IoError) -> str {
+    match e.kind { .NotFound => "it is not there", .Denied => "access is denied", .IsDir => "it is a folder", _ => "the system refused" }
+}
+
+fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { e => fail Stop { why: "cannot read $path: ${said(e)}" } }
+    if size > LARGEST { fail Stop { why: "$path is larger than 256 MB" } }
+    std.sys.Fs.read(path) catch { e => fail Stop { why: "cannot read $path: ${said(e)}" } }
+}
+
+fn text(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    std.bytes.to_str(read(path)?) catch { _ => fail Stop { why: "$path is not text" } }
+}
+
+fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.write(path, bytes) catch { e => fail Stop { why: "cannot write $path: ${said(e)}" } }
+}
+
+fn bytes(s: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    move b.into_vec()
+}
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+fn folder(path: str) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.make_dir_all(path) catch { e => fail Stop { why: "cannot make the folder $path: ${said(e)}" } }
+}
+
+/// A name that is safe as a folder and as a Blood namespace.
+fn named(game: str) -> bool {
+    if game.len() == 0 || game.len() > 32 || game.byte(0) < 97 || game.byte(0) > 122 { return false }
+    for i in 0..game.len() {
+        let b = game.byte(i)
+        if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95) { return false }
+    }
+    true
+}
+
+/// The folder of a game that exists.
+fn home(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
+    if !named(game) { fail Stop { why: "`$game` is not a game name: use small letters, digits and _, starting with a letter" } }
+    let at = "$root/examples/$game"
+    if !there("$at/scene.blood") { fail Stop { why: "there is no game `$game`. Make it with new_game first" } }
+    at
+}
+
+fn new_game(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let words = [
+        "engine", "std", "convert", "mcp", "jsonrpc", "as", "break", "catch", "const", "continue", "defer", "else", "enum", "fail", "fails",
+        "false", "fn", "for", "from", "if", "impl", "in", "is", "layer", "let", "loop", "match", "move", "mut", "namespace", "needs", "priv",
+        "provide", "pub", "requires", "return", "self", "service", "struct", "test", "trait", "true", "try", "type", "unsafe", "use", "view", "while",
+    ]
+    if !named(game) || words.any(|w| w == game) { fail Stop { why: "`$game` cannot be a game name: use small letters, digits and _, starting with a letter, and not a word of the engine or of Blood" } }
+    let at = "$root/examples/$game"
+    if there(at) { fail Stop { why: "examples/$game is already there" } }
+    let files: Vec<(str, str)> = []
+    for file in ["package.blood", "exports.blood", "scene.blood"] {
+        let s = text("$root/examples/cube/$file")?
+        for (from, to) in [
+            ("namespace cube.", "namespace $game."), ("cube.scene", "$game.scene"), ("cube.exports", "$game.exports"),
+            ("name: \"cube\"", "name: \"$game\""), ("NAME: str = \"cube\"", "NAME: str = \"$game\""),
+        ] { s = std.text.replace(s, from, to) }
+        files.push((file.clone(), s))
+    }
+    folder(at)?
+    for (file, s) in files { write("$at/$file", bytes(s))? }
+    "Made examples/$game. Its rules and picture are in examples/$game/scene.blood; exports.blood stays as it is.\nBuild it with `scripts/windows.sh $game` or `scripts/android.sh $game --install`.\nNext: add_file for single models, import_scene for a level.\n"
+}
+
+/// The file name without its folder and ending.
+fn stem(path: str) -> str {
+    let from = 0u64
+    for i in 0..path.len() { if path.byte(i) == 47 || path.byte(i) == 92 { from = i + 1 } }
+    let to = path.len()
+    for i in from..path.len() { if path.byte(i) == 46 { to = i } }
+    convert.scene.tidy(path[from..to])
+}
+
+fn add_file(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } {
+    let at = home(root, a.game)?
+    let .Some(kind) = convert.look.folder(a.path) else { fail Stop { why: "only .glb, .wav and .ttf files can be added. The guide says how to turn others into these" } }
+    let file = read(a.path)?
+    let report = convert.look.at(file, kind)
+    if !report.good { fail Stop { why: report.text } }
+    let ending = if kind == "models" { "glb" } else if kind == "sounds" { "wav" } else { "ttf" }
+    let name = "${stem(a.path)}.$ending"
+    let target = "$at/$kind/$name"
+    if !a.replace && there(target) { fail Stop { why: "examples/${a.game}/$kind/$name is already there. Call again with replace: true to overwrite it" } }
+    folder("$at/$kind")?
+    write(target, file)?
+    let next = if kind == "models" {
+        "In scene.blood, give \"$name\" the next free number in `model_name`, and in `frame` add a line like\n    out[n] = engine.draw.thing(engine.draw.MODELS + 0, v3(0.0, 0.0, 0.0), 0.0, 1.0)\nwith that number in place of 0. A character with bones also needs `engine.rig.pose` and `skinned: 1`; examples/farm/scene.blood shows both."
+    } else if kind == "sounds" {
+        "In scene.blood, give \"$name\" the next free number in `sound_name`, and play it by writing `engine.sound.cue(number, 0.5, 0.5, 1.0)` in `cues`. examples/farm/scene.blood shows it."
+    } else {
+        "In scene.blood, let `font_name` return \"$name\". examples/farm/menu.blood shows how to write text."
+    }
+    "${report.text}\nCopied to examples/${a.game}/$kind/$name.\n$next\n"
+}
+
+fn import_scene(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } {
+    let at = home(root, a.game)?
+    if !std.text.ascii_lower_str(a.path).ends_with(".glb") { fail Stop { why: "a scene must be one .glb file. The guide says how to make one with tools/to_glb.py" } }
+    let file = read(a.path)?
+    let level = try { convert.scene.take(file)? } catch {
+        std.json.Bad { .. } => fail Stop { why: convert.look.broken().text },
+        engine.glb.Unsupported { at: n } => fail Stop { why: convert.look.failed(n).text },
+        convert.scene.Refused { why } => fail Stop { why: "The scene cannot be taken in: $why." },
+    }
+    if level.things.len() == 0 { fail Stop { why: "the scene has no still objects with a mesh" } }
+    let old = "$at/level.blood"
+    if there(old) && !a.replace { fail Stop { why: "examples/${a.game}/level.blood is already there. Call again with replace: true to make it anew" } }
+    // A level written by hand is never overwritten.
+    if there(old) && !text(old)?.starts_with("// Made from ") { fail Stop { why: "examples/${a.game}/level.blood was written by hand, so it stays. Rename it and its namespace first" } }
+    if !a.replace {
+        for m in level.models { if there("$at/models/level_${m.name}.glb") { fail Stop { why: "examples/${a.game}/models/level_${m.name}.glb is already there. Call again with replace: true to overwrite it" } } }
+    }
+    folder("$at/models")?
+    let triangles = 0u64
+    for m in level.models {
+        write("$at/models/level_${m.name}.glb", m.file)?
+        triangles += m.triangles
+    }
+    write(old, bytes(convert.scene.source(level, a.game, "${stem(a.path)}.glb")))?
+    let s = "Wrote examples/${a.game}/level.blood with ${level.things.len()} things, and ${level.models.len()} models ($triangles triangles) in examples/${a.game}/models.\nThe level is "
+    convert.look.size(mut s, level.low, level.high)
+    s.push(".\n")
+    let (across, deep) = (level.high.x - level.low.x, level.high.z - level.low.z)
+    let wide = if across > deep { across } else { deep }
+    if wide > 120.0 { s.push("That is large: the camera sees 80 m and haze hides everything past 42 m. If the numbers look 100 times too big, the file is in centimetres.\n") }
+    if wide < 1.0 { s.push("That is very small. The file may be in another unit.\n") }
+    s.push("\nTo draw it, in scene.blood:\n1. Let `model_name` return `${a.game}.level.model_name(id)`. If the game has models of its own, keep those first and pass `id - their count`.\n2. In `frame`, after the game's own things, with `n` as their count:\n    n = ${a.game}.level.draw(engine.draw.MODELS, mut out, n)\n   Add the count of the game's own models to `engine.draw.MODELS`, and return `n`.\nPlaces for the game's rules, such as where the player starts, are in `THINGS`, with the object's name beside each.\n")
+    let old_models: Vec<str> = []
+    for e in std.sys.Fs.list("$at/models") catch { _ => [] } {
+        if e.name.starts_with("level_") && !level.models.any(|m| "level_${m.name}.glb" == e.name) { old_models.push(e.name.clone()) }
+    }
+    if old_models.len() > 0 { s.push("\nNo longer used by the level, and still there: ${std.text.join(old_models, ", ")}. Delete them if nothing else needs them.\n") }
+    if level.skinned.len() > 0 { s.push("\nLeft out, because they have bones: ${std.text.join(level.skinned, ", ")}. Export each alone and use add_file.\n") }
+    if level.flat.len() > 0 { s.push("\nLeft out, because they are squashed flat or to a point: ${std.text.join(level.flat, ", ")}.\n") }
+    let gone = try { convert.look.lost(file)? } catch { _ => "- (the list could not be read)\n" }
+    if gone.len() > 0 { s.push("\nWhat will not be seen:\n$gone") }
+    s
+}
+
+fn answer(root: str, call: mcp.Tool.Call) -> str needs { std.sys.Fs } fails { Stop, std.json.Bad } {
+    if call.name == "guide" {
+        let _ = call.decode<Nothing>()?
+        return text("$root/docs/CONVERT.md")?
+    }
+    if call.name == "check_file" {
+        let path = call.decode<OneFile>()?.path
+        let .Some(kind) = convert.look.folder(path) else { fail Stop { why: "only .glb, .wav and .ttf files can be checked. The guide says how to turn others into these" } }
+        let report = convert.look.at(read(path)?, kind)
+        if !report.good { fail Stop { why: report.text } }
+        return report.text
+    }
+    if call.name == "new_game" { return new_game(root, call.decode<OneGame>()?.game)? }
+    if call.name == "add_file" { return add_file(root, call.decode<Bring>()?)? }
+    import_scene(root, call.decode<Bring>()?)?
+}
+
+fn serve(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+    let session = mcp.Session.new(mcp.Session.Config.new("blood-engine", VERSION.clone()), mcp.Catalog.new(tools: tools()?)?)?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut session)? is .Some(event) {
+        if event is .CallTool(call) {
+            let out = try { mcp.Tool.Result.text(answer(root, call)?) } catch {
+                Stop { why } => mcp.Tool.Result.error(why),
+                std.json.Bad { .. } => mcp.Tool.Result.error("the arguments do not fit this tool; see its schema"),
+            }
+            let _ = session.reply_tool(call.id, move out)
+        }
+    }
+}
+
+/// The first argument is the engine folder; without it, the folder the server starts in.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = if std.sys.Env.arg(0) is .Some(a) { a } else { "." }
+    if !there("$root/examples/cube/scene.blood") {
+        std.sys.Stdio.eprintln("blood-engine: $root is not the engine folder. Give its path as the first argument.")
+        return 1
+    }
+    try { serve(root)?; 0 } catch {
+        mcp.Error { message, .. } => { std.sys.Stdio.eprintln("blood-engine: $message"); 1 }
+        mcp.stdio.Error { message, .. } => { std.sys.Stdio.eprintln("blood-engine: $message"); 1 }
+    }
+}
+
+test "only plain names become folders" {
+    assert named("my_game2")
+    for bad in ["", "../x", "Game", "2d", "a/b", "a.b", "a b", "_x"] { assert !named(bad) }
+}
+
+test "a path gives its bare name" {
+    assert stem("C:\\Work\\Old Tree.v2.glb") == "old_tree_v2"
+    assert stem("/a.b/well.glb") == "well"
+}

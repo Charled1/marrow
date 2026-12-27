@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Describes a file the way the engine sees it, and what of it the engine leaves out.
+namespace convert.look;
+
+pub struct Report { good: bool, text: str }
+
+fn no(why: str) -> Report { Report { good: false, text: "The engine cannot use this file: $why." } }
+
+pub fn failed(at: u32) -> Report { no("${engine.why.reason(at)} (check $at)") }
+pub fn broken() -> Report { no("its JSON description is damaged") }
+
+fn count(doc: std.json.Cursor, name: str) -> u64 fails { std.json.Bad } {
+    let .Some(found) = doc.opt_field(name)? else { return 0 }
+    let list = found
+    let n = 0u64
+    while list.next_elem()? is .Some(_) { n += 1 }
+    n
+}
+
+fn line(mut s: str, n: u64, what: str) { if n > 0 { s.push("- $n x $what\n") } }
+
+/// What a `.glb` holds that will not be seen, one line each. Empty when nothing is lost.
+pub fn lost(file: [u8]) -> str fails { std.json.Bad, engine.glb.Unsupported } {
+    let (from, to, _, _) = engine.glb.chunks(file)?
+    let doc = std.json.Cursor.new(file[from..to])
+    let s = ""
+    let (bumps, shine, glow, clear, thin) = (0u64, 0u64, 0u64, 0u64, 0u64)
+    if doc.opt_field("materials")? is .Some(found) {
+        let list = found
+        while list.next_elem()? is .Some(m) {
+            if m.opt_field("normalTexture")? is .Some(_) { bumps += 1 }
+            if m.opt_field("emissiveTexture")? is .Some(_) { glow += 1 }
+            if m.opt_field("alphaMode")? is .Some(a) { if a.as_str()? != "OPAQUE" { clear += 1 } }
+            if m.opt_field("doubleSided")? is .Some(d) { if d.as_bool()? { thin += 1 } }
+            if m.opt_field("pbrMetallicRoughness")? is .Some(p) { if p.opt_field("metallicRoughnessTexture")? is .Some(_) { shine += 1 } }
+        }
+    }
+    let (colors, shapes) = (0u64, 0u64)
+    if doc.opt_field("meshes")? is .Some(found) {
+        let list = found
+        while list.next_elem()? is .Some(m) {
+            let parts = m.field("primitives")?
+            while parts.next_elem()? is .Some(p) {
+                if p.field("attributes")?.opt_field("COLOR_0")? is .Some(_) { colors += 1 }
+                if p.opt_field("targets")? is .Some(_) { shapes += 1 }
+            }
+        }
+    }
+    let lamps = 0u64
+    if doc.opt_field("extensions")? is .Some(e) { if e.opt_field("KHR_lights_punctual")? is .Some(l) { lamps = count(l, "lights")? } }
+    line(mut s, bumps, "normal map: ignored, the surface will look flat")
+    line(mut s, shine, "metal or roughness picture: ignored, every surface is matt")
+    line(mut s, glow, "glowing picture: ignored")
+    line(mut s, clear, "see-through material: drawn solid")
+    line(mut s, thin, "two-sided material: only the front is drawn, so give thin parts a back")
+    line(mut s, colors, "mesh part with painted vertex colours: the paint is ignored")
+    line(mut s, shapes, "mesh part with shape keys: only the rest shape is used")
+    line(mut s, count(doc, "cameras")?, "camera: write the view in `frame` with engine.draw.view")
+    line(mut s, lamps, "lamp: the engine has one sun, set in `frame`")
+    s
+}
+
+fn clip(mut s: str, name: str, c: engine.rig.Clip) {
+    if c.frames < 2 { s.push(" No `$name` clip: the character stands still for it.") } else {
+        s.push(" `$name` lasts ")
+        std.text.push_f64_trimmed(mut s, engine.rig.seconds(c).to_f64(), 2)
+        s.push(" s.")
+    }
+}
+
+pub fn size(mut s: str, low: engine.space.V3, high: engine.space.V3) {
+    std.text.push_f64_trimmed(mut s, (high.x - low.x).to_f64(), 2)
+    s.push(" wide, ")
+    std.text.push_f64_trimmed(mut s, (high.y - low.y).to_f64(), 2)
+    s.push(" high and ")
+    std.text.push_f64_trimmed(mut s, (high.z - low.z).to_f64(), 2)
+    s.push(" deep (in metres)")
+}
+
+fn model(file: [u8]) -> Report fails { std.json.Bad, engine.glb.Unsupported } {
+    let all: Vec<engine.draw.Vertex> = []
+    for _ in 0..convert.scene.VERTICES { all.push(convert.scene.blank()) }
+    let n = engine.glb.read(file, mut all)?
+    if n == 0 { return no("it holds no triangles") }
+    let low = all[0].at
+    let high = low
+    let bones = false
+    for v in all[0..n] {
+        convert.scene.grow(mut low, mut high, v.at)
+        if v.weights.x > 0.0 { bones = true }
+    }
+    let s = "A model the engine can draw: ${n / 3} triangles, "
+    size(mut s, low, high)
+    s.push(".\n")
+    let id = 0u64
+    while engine.glb.picture(file, id)? is .Some((from, to)) {
+        let image = engine.png.head(file[from..to])?
+        let raw = Vec.filled(engine.png.working(image), 0u8)
+        let out = Vec.filled(image.width.to_u64() * image.height.to_u64() * 4, 0u8)
+        engine.png.decode(file[from..to], image, mut raw, mut out)?
+        id += 1
+        s.push("Picture $id: ${image.width} x ${image.height}.\n")
+    }
+    if bones {
+        let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 0 }, walk: engine.rig.Clip { start: 0, frames: 0 } }
+        let poses: Vec<engine.space.Mat4> = []
+        for _ in 0..8192 { poses.push(engine.space.identity()) }
+        let _ = engine.rig.read(file, mut rig, mut poses)?
+        s.push("It has a skeleton of ${rig.joints} bones.")
+        clip(mut s, "idle", rig.idle)
+        clip(mut s, "walk", rig.walk)
+        s.push(" A game can have one such character.\n")
+    }
+    let gone = lost(file)?
+    if gone.len() > 0 { s.push("What will not be seen:\n$gone") }
+    Report { good: true, text: s }
+}
+
+fn sound(file: [u8]) -> Report fails { engine.glb.Unsupported } {
+    let out = Vec.filled(1048576, 0.0f32)
+    let (n, rate) = engine.sound.read(file, mut out)?
+    let s = "A sound the engine can play: "
+    std.text.push_f64_trimmed(mut s, n.to_f64() / rate.to_f64(), 2)
+    s.push(" s at $rate Hz, played as mono. All sounds of a game together may hold 1,048,576 samples; this one holds $n.\n")
+    Report { good: true, text: s }
+}
+
+fn font(file: [u8]) -> Report fails { engine.glb.Unsupported } {
+    let out: Vec<engine.font.Glyph> = []
+    for _ in 0..256 { out.push(engine.font.Glyph { code: 0, advance: 0.0, x: 0.0, y: 0.0, wide: 0.0, high: 0.0, u: 0.0, v: 0.0, across: 0.0, down: 0.0 }) }
+    let picture = Vec.filled(engine.font.SIZE.to_u64() * engine.font.SIZE.to_u64(), 0u8)
+    let n = engine.font.read(file, mut out, mut picture)?
+    Report { good: true, text: "A font the engine can use, with $n letters. A game has one font.\n" }
+}
+
+/// Which folder of a game a file belongs in, or nothing for a kind the engine does not read.
+pub fn folder(path: str) -> Option<str> {
+    let p = std.text.ascii_lower_str(path)
+    if p.ends_with(".glb") { .Some("models") } else if p.ends_with(".wav") { .Some("sounds") } else if p.ends_with(".ttf") { .Some("fonts") } else { .None }
+}
+
+/// Reads `file` just as a game would. `kind` comes from `folder`.
+pub fn at(file: [u8], kind: str) -> Report {
+    try {
+        if kind == "models" { model(file)? } else if kind == "sounds" { sound(file)? } else { font(file)? }
+    } catch {
+        std.json.Bad { .. } => broken(),
+        engine.glb.Unsupported { at } => failed(at),
+    }
+}

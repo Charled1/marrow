@@ -30,6 +30,17 @@ pub fn chunks(file: [u8]) -> (u64, u64, u64, u64) fails { Unsupported } {
     (20, next, next + 8, next + 8 + size)
 }
 
+/// Refuses files that cannot be read right without an extension. Lamps and extra material settings are
+/// not among them: the model has the right shape and colour without.
+pub fn plain(doc: std.json.Cursor) fails { std.json.Bad, Unsupported } {
+    let .Some(found) = doc.opt_field("extensionsRequired")? else { return }
+    let list = found
+    while list.next_elem()? is .Some(e) {
+        let name = e.as_str()?
+        need(name == "KHR_lights_punctual" || (name.starts_with("KHR_materials_") && name != "KHR_materials_pbrSpecularGlossiness"), 5)?
+    }
+}
+
 pub fn accessor(doc: std.json.Cursor, id: u64, bin: [u8]) -> Accessor fails { std.json.Bad, Unsupported } {
     let a = doc.field("accessors")?.index(id)?
     need(a.opt_field("sparse")? is .None, 10)?
@@ -85,7 +96,7 @@ fn lane_at(bin: [u8], a: Accessor, i: u64, lane: u64) -> u64 {
 pub fn number(list: std.json.Cursor, i: u64) -> f32 fails { std.json.Bad } { list.index(i)?.as_f64()?.to_f32() }
 
 /// A node's own transform, from its matrix or its translation, rotation and scale.
-fn local(node: std.json.Cursor) -> engine.space.Mat4 fails { std.json.Bad } {
+pub fn local(node: std.json.Cursor) -> engine.space.Mat4 fails { std.json.Bad } {
     if node.opt_field("matrix")? is .Some(m) {
         return engine.space.Mat4 {
             a: engine.space.v4(number(m, 0)?, number(m, 1)?, number(m, 2)?, number(m, 3)?),
@@ -106,6 +117,9 @@ fn local(node: std.json.Cursor) -> engine.space.Mat4 fails { std.json.Bad } {
 /// glTF colours are linear; the renderer works with display colours.
 fn shown(c: f32) -> f32 { if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.pow(1.0 / 2.4) - 0.055 } }
 
+/// The other way round, for writing a file.
+pub fn linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).pow(2.4) } }
+
 /// A material's colour, and one more than the number of its picture, or zero without one.
 fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> (engine.space.V3, u32) fails { std.json.Bad, Unsupported } {
     let tint = engine.space.v3(1.0, 1.0, 1.0)
@@ -121,7 +135,7 @@ fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> (engine.space.V3
         need(sampler.u64_or("wrapS", REPEAT)? == REPEAT && sampler.u64_or("wrapT", REPEAT)? == REPEAT, 32)?
     }
     let source = texture.field("source")?.as_u64()?
-    need(source < PICTURES, 33)?
+    need(source < 1000000, 33)?
     let _ = doc.field("images")?.index(source)?
     (tint, source.to_u32() + 1)
 }
@@ -159,7 +173,8 @@ fn bones(bin: [u8], a: Accessor, i: u64) -> engine.space.V4 fails { Unsupported 
     engine.space.v4(x.to_f32(), y.to_f32(), z.to_f32(), w.to_f32())
 }
 
-fn draw_mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, bin: [u8], mut out: [engine.draw.Vertex], at: u64) -> u64
+/// Writes mesh `id` as separate triangles from `out[at]` on, moved by `m`, and returns where it ended.
+pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, bin: [u8], mut out: [engine.draw.Vertex], at: u64) -> u64
     fails { std.json.Bad, Unsupported } {
     let n = at
     let list = doc.field("meshes")?.index(id)?.field("primitives")?
@@ -215,11 +230,11 @@ fn draw_node(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, bin: [u8]
     let node = doc.field("nodes")?.index(id)?
     let m = engine.space.mul(parent, local(node)?)
     let n = at
-    if node.opt_u64("mesh")? is .Some(mesh) {
+    if node.opt_u64("mesh")? is .Some(part) {
         // glTF places a skinned mesh by its bones alone, so its own node does not move it.
         let skinned = node.opt_u64("skin")? is .Some(_)
         let own = if skinned { engine.space.identity() } else { m }
-        n = draw_mesh(doc, mesh, own, skinned, bin, mut out, n)?
+        n = mesh(doc, part, own, skinned, bin, mut out, n)?
     }
     if node.opt_field("children")? is .Some(found) {
         let children = found
@@ -233,12 +248,13 @@ pub fn read(file: [u8], mut out: [engine.draw.Vertex]) -> u64 fails { std.json.B
     let (json, json_end, data, data_end) = chunks(file)?
     let doc = std.json.Cursor.new(file[json..json_end])
     let bin = file[data..data_end]
-    need(doc.opt_field("extensionsRequired")? is .None, 5)?
+    plain(doc)?
     let scene = doc.field("scenes")?.index(doc.u64_or("scene", 0)?)?
     let n = 0u64
     let roots = scene.field("nodes")?
     while roots.next_elem()? is .Some(root) {
         n = draw_node(doc, root.as_u64()?, engine.space.identity(), bin, mut out, n, 0)?
     }
+    for i in 0..n { need(out[i].image.to_u64() <= PICTURES, 33)? }
     n
 }
