@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
+# Usage: scripts/lifecycle.sh [example]. Farm by default; install it first with scripts/android.sh.
 # Sends the app to the background and back 20 times. Fails on a crash, a missed window or growing memory.
 # The rounds run on the phone itself, so a dropped adb connection does not cut them short.
 set -euo pipefail
-P=io.github.charled1.marrow
+P=io.github.charled1.marrow.${1:-farm}
 T=/data/local/tmp/marrow-lifecycle
 adb shell "cat > $T.sh" <<EOF
 open() { monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
