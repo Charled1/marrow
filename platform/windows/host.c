@@ -59,12 +59,12 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l
 
 // Models and sounds lie in `files` beside the program.
 static unsigned char *read_asset(void *host, const char *name, size_t *size) {
-    char path[MAX_PATH + 80];
+    wchar_t path[MAX_PATH + 80]; // wide, because a folder's name may hold any letter
     (void)host;
-    DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
+    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (!length || length >= MAX_PATH) return NULL;
-    snprintf(strrchr(path, '\\') + 1, 80, "files\\%s", name);
-    FILE *f = fopen(path, "rb");
+    swprintf(wcsrchr(path, L'\\') + 1, 80, L"files\\%hs", name);
+    FILE *f = _wfopen(path, L"rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     *size = (size_t)ftell(f);
@@ -216,7 +216,7 @@ int main(int argc, char **argv) {
         engine_keys(scene, (float)atof(argv[6]), (float)atof(argv[7]));
     }
     if (shot && argc == 10) engine_back(scene);
-    int frames = shot && argc >= 9 ? atoi(argv[8]) : 60, result = 0;
+    int frames = shot && argc >= 9 ? atoi(argv[8]) : 60, result = 0, silent = 0;
     if (render_trapped("start", error, sizeof error) || !render_open(read_asset, NULL, error, sizeof error)) running = 0, result = 1;
     if (running && !sound_open(read_asset, NULL, 48000, error, sizeof error)) running = 0, result = 1;
     HANDLE ready = CreateEventA(NULL, FALSE, FALSE, NULL), player = NULL;
@@ -240,7 +240,11 @@ int main(int argc, char **argv) {
         float dt = posing ? 1.0f / 60.0f : (float)(time.QuadPart - last.QuadPart) / (float)rate.QuadPart;
         last = time;
         if (!render_frame(scene, dt, width, height, error, sizeof error) || !sound_frame(scene, error, sizeof error)) { result = 1; break; }
-        if (sound_trap()) { snprintf(error, sizeof error, "trap %d in the sound", sound_trap()); result = 1; break; }
+        if (sound_trap() && !silent) {
+            silent = 1;
+            fprintf(stderr, "trap %d in the sound\n", sound_trap());
+            if (posing) { result = 1; break; } // a player goes on without sound, as on a phone
+        }
         if (!posing && !save_frame(scene, error, sizeof error)) { fprintf(stderr, "%s\n", error); error[0] = 0; }
         if (steps && !follow(steps, &wait, window)) running = 0, result = error[0] != 0;
         if (heard) sound_fill(heard + (frame - 1) * 1600, 800);
