@@ -29,12 +29,25 @@ const STEP: u32 = 0
 const WIND: u32 = 3
 const BIRD: u32 = 4
 const POP: u32 = 6
-const HOUSE_SIZE: f32 = 1.25
-const TREES: [[f32; 4]; 11] = [
-    [-4.6, -3.4, 0.2, 1.25], [-2.4, -5.0, 1.1, 1.0], [0.8, -5.4, 2.0, 1.35], [4.2, -4.6, 0.7, 1.1],
-    [5.6, -1.6, 2.6, 1.3], [5.2, 2.6, 0.1, 0.95], [-5.6, 0.4, 1.7, 1.05], [-5.0, 3.8, 0.9, 1.4],
-    [-8.0, -7.0, 0.4, 1.5], [8.4, 6.2, 1.4, 1.2], [7.6, -7.8, 2.2, 1.45],
+/// Everything that stands still, each in one line: where it is drawn is also where it is solid.
+const THINGS: [engine.level.Thing; 15] = [
+    still(GROUND, 0.0, 0.0, 0.0, 1.0),
+    still(HOUSE, 0.0, -1.0, 0.35, 1.25),
+    still(CRATE, 2.9, 3.4, 0.3, 0.9), still(CRATE, -2.9, 2.8, 0.7, 0.6),
+    still(TREE, -4.6, -3.4, 0.2, 1.25), still(TREE, -2.4, -5.0, 1.1, 1.0), still(TREE, 0.8, -5.4, 2.0, 1.35), still(TREE, 4.2, -4.6, 0.7, 1.1),
+    still(TREE, 5.6, -1.6, 2.6, 1.3), still(TREE, 5.2, 2.6, 0.1, 0.95), still(TREE, -5.6, 0.4, 1.7, 1.05), still(TREE, -5.0, 3.8, 0.9, 1.4),
+    still(TREE, -8.0, -7.0, 0.4, 1.5), still(TREE, 8.4, 6.2, 1.4, 1.2), still(TREE, 7.6, -7.8, 2.2, 1.45),
 ]
+/// The trees are the last of the things.
+const WOODS: u64 = 4
+/// What each model is to someone walking, at size one and in the order of `model_name`. A tree is its trunk.
+const SOLIDS: [engine.level.Solid; 5] = [
+    engine.level.post(0.25), engine.level.block(1.65, 1.35), engine.level.open(), engine.level.open(), engine.level.post(0.62),
+]
+
+fn still(model: u32, x: f32, z: f32, angle: f32, size: f32) -> engine.level.Thing {
+    engine.level.Thing { model: model - engine.draw.MODELS, x, y: 0.0, z, angle, size }
+}
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
@@ -203,10 +216,6 @@ pub fn cues(mut s: State, mut out: [engine.sound.Cue]) -> u32 {
     n.to_u32()
 }
 
-fn house_block() -> engine.walker.Block {
-    engine.walker.Block { x: 0.0, z: -1.0, angle: 0.35, wide: 1.65 * HOUSE_SIZE, deep: 1.35 * HOUSE_SIZE }
-}
-
 /// Walks the character by stick and keys, relative to where the camera looks.
 fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
     let (x, y) = engine.hands.lean(s.hands)
@@ -221,10 +230,7 @@ fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
     let cos = s.orbit.yaw.cos()
     let before = s.walker.walk
     engine.walker.step(mut s.walker, x * cos + y * sin, y * cos - x * sin, dt, engine.rig.seconds(rig.idle), engine.rig.seconds(rig.walk))
-    engine.walker.avoid_block(mut s.walker, house_block())
-    engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: 2.9, z: 3.4, radius: 0.55 })
-    engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: -2.9, z: 2.8, radius: 0.38 })
-    for t in TREES { engine.walker.avoid_post(mut s.walker, engine.walker.Post { x: t[0], z: t[1], radius: t[3] * 0.25 }) }
+    engine.level.avoid(mut s.walker, THINGS, SOLIDS, 0.0)
     engine.walker.stay_within(mut s.walker, HALF)
     let pace = engine.walker.pace(s.walker)
     if pace > 0.15 && engine.walker.landed(before, s.walker.walk, engine.rig.seconds(rig.walk)) {
@@ -239,9 +245,9 @@ fn birds(mut s: State, dt: f32) {
     s.ear.quiet = s.ear.quiet - dt
     if s.ear.quiet > 0.0 { return }
     s.ear.quiet = 3.0 + 6.0 * chance(mut s.ear)
-    let t = TREES[(chance(mut s.ear) * TREES.len().to_f32()).to_u64()]
-    let x = t[0] - s.walker.x
-    let z = t[1] - s.walker.z
+    let t = THINGS[WOODS + (chance(mut s.ear) * (THINGS.len() - WOODS).to_f32()).to_u64()]
+    let x = t.x - s.walker.x
+    let z = t.z - s.walker.z
     let far = (x * x + z * z).sqrt() + 0.01
     let side = (x * s.orbit.yaw.cos() - z * s.orbit.yaw.sin()) / far
     let loud = 0.42 / (1.0 + far / 5.0)
@@ -251,8 +257,14 @@ fn birds(mut s: State, dt: f32) {
 /// Where the camera is, no farther than the first tree or house in the way.
 fn camera(s: State, target: engine.space.V3) -> engine.space.V3 {
     let way = engine.orbit.away(s.orbit)
-    let far = engine.orbit.before_ball(target, way, s.orbit.distance, v3(0.0, 1.6, -1.0), 2.5)
-    for t in TREES { far = engine.orbit.before_ball(target, way, far, v3(t[0], 1.55 * t[3], t[1]), t[3]) }
+    let far = s.orbit.distance
+    // A ball around the crown of each tree, and one around the house. Crates are too low to hide anyone.
+    for t in THINGS {
+        let model = t.model + engine.draw.MODELS
+        if model != TREE && model != HOUSE { continue }
+        let (high, radius) = if model == TREE { (1.55f32, 1.0f32) } else { (1.28f32, 2.0f32) }
+        far = engine.orbit.before_ball(target, way, far, v3(t.x, high * t.size, t.z), radius * t.size)
+    }
     engine.space.add(target, engine.space.scale(way, far))
 }
 
@@ -262,7 +274,7 @@ pub fn frame(
     mut s: State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4], font: [engine.font.Glyph],
     mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
 ) -> u32 {
-    if out.len() < TREES.len() + 8 { return 0 }
+    if out.len() < THINGS.len() + 2 { return 0 }
     s.aspect = aspect
     farm.menu.step(mut s.menu, dt, engine.walker.pace(s.walker) > 0.3)
     s.unsaved = s.unsaved + dt
@@ -282,20 +294,12 @@ pub fn frame(
     let light = engine.space.unit(v3(0.6, 1.0, 0.45))
     view = engine.draw.view(eye, target, aspect, light, v3(w.x, 0.0, w.z), SHADE_RADIUS)
 
-    out[0] = engine.draw.thing(GROUND, v3(0.0, 0.0, 0.0), 0.0, 1.0)
-    out[1] = engine.draw.thing(HOUSE, v3(0.0, 0.0, -1.0), 0.35, HOUSE_SIZE)
     let time = s.time + s.clock.spare
     // Tapping changes the colour of the floating cube.
-    out[2] = engine.draw.box(v3(2.9, 1.9 + time.sin() * 0.15, 3.4), time * 0.8, 0.7, accent(s.taps))
-    out[3] = engine.draw.thing(CRATE, v3(2.9, 0.0, 3.4), 0.3, 0.9)
-    out[4] = engine.draw.thing(CRATE, v3(-2.9, 0.0, 2.8), 0.7, 0.6)
-    out[5] = engine.draw.thing(PLAYER, v3(w.x, 0.0, w.z), w.facing, 1.0)
-    out[5].skinned = 1
-    let n = 6u64
-    for t in TREES {
-        out[n] = engine.draw.thing(TREE, v3(t[0], 0.0, t[1]), t[2], t[3])
-        n += 1
-    }
+    out[0] = engine.draw.box(v3(2.9, 1.9 + time.sin() * 0.15, 3.4), time * 0.8, 0.7, accent(s.taps))
+    out[1] = engine.draw.thing(PLAYER, v3(w.x, 0.0, w.z), w.facing, 1.0)
+    out[1].skinned = 1
+    let n = engine.level.draw(THINGS, engine.draw.MODELS, mut out, 2)
     let q = 0u64
     let mark = engine.ui.color(1.0, 1.0, 1.0, 0.22)
     let reach = engine.hands.REACH
@@ -311,7 +315,7 @@ pub fn frame(
     }
     farm.menu.draw(s.menu, font, aspect, mut flat, mut q)
     view.quads = q.to_u32()
-    n.to_u32()
+    n
 }
 
 test "a tap changes the colour" {
@@ -333,6 +337,16 @@ test "walking up the screen goes away from the camera" {
     for _ in 0..30 { walk(mut s, 1.0 / 60.0, rig) }
     let way = engine.orbit.away(s.orbit)
     assert (s.walker.x - before.x) * way.x + (s.walker.z - before.z) * way.z < -0.5
+}
+
+test "a tree, the house and a crate stop the farmer, and the grass does not" {
+    for (x, z, free) in [(-4.6f32, -3.4f32, false), (0.0, -1.0, false), (2.9, 3.4, false), (6.0, 8.0, true)] {
+        let w = engine.walker.start()
+        w.x = x + 0.1
+        w.z = z
+        engine.level.avoid(mut w, THINGS, SOLIDS, 0.0)
+        assert (w.x == x + 0.1 && w.z == z) == free
+    }
 }
 
 test "walking is heard, standing is not, and birds sing on their own side" {
