@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Builds the tree, house, ground and crate models from scratch, with painted pictures.
+"""Builds the tree, house, ground, crate, lamp and fire models from scratch, with painted pictures.
 
     blender --background --factory-startup --python models/make.py
 """
@@ -15,6 +15,7 @@ import pictures  # noqa: E402
 from paint import paint  # noqa: E402
 
 WHITE = (1, 1, 1)
+LIT = (1.0, 0.74, 0.38)  # a window or lamp at night
 
 
 def clear():
@@ -35,21 +36,21 @@ def wrap(mesh, size):
             layer.data[loop].uv = (p.dot(side) / size, p.dot(up) / size)
 
 
-def solid(name, vertices, faces, rgb, picture=None, size=1.0):
+def solid(name, vertices, faces, rgb, picture=None, size=1.0, glow=None):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(vertices, [], faces)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     wrap(mesh, size)
-    paint(obj, name, rgb, picture=picture)
+    paint(obj, name, rgb, picture=picture, glow=glow)
     return obj
 
 
-def box(name, low, high, rgb, picture=None, size=1.0):
+def box(name, low, high, rgb, picture=None, size=1.0, glow=None):
     (a, b, c), (x, y, z) = low, high
     v = [(a, b, c), (x, b, c), (x, y, c), (a, y, c), (a, b, z), (x, b, z), (x, y, z), (a, y, z)]
     f = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-    return solid(name, v, f, rgb, picture, size)
+    return solid(name, v, f, rgb, picture, size, glow)
 
 
 def cone(name, sides, wide, narrow, height, z, rgb, turn, picture, round_, up):
@@ -74,7 +75,8 @@ def save(name):
 
 clear()
 needles = pictures.image("needles", pictures.needles())
-cone("bark", 7, 0.20, 0.13, 0.9, 0.0, WHITE, 0, pictures.image("bark", pictures.bark()), 2, 1)
+bark = pictures.image("bark", pictures.bark())
+cone("bark", 7, 0.20, 0.13, 0.9, 0.0, WHITE, 0, bark, 2, 1)
 cone("leaf_low", 8, 1.05, 0.35, 1.05, 0.7, (0.24, 0.54, 0.29), 0, needles, 3, 1)
 cone("leaf_mid", 8, 0.82, 0.22, 0.95, 1.4, (0.30, 0.63, 0.32), 0.4, needles, 2, 1)
 cone("leaf_top", 8, 0.58, 0.0, 1.0, 2.05, (0.38, 0.73, 0.37), 0.8, needles, 2, 1)
@@ -98,9 +100,9 @@ for side in (-1, 1):
 box("door", (-0.32, -1.26, 0.25), (0.32, -1.15, 1.4), WHITE, door, 0.8)
 for x in (-0.95, 0.95):
     box("frame", (x - 0.31, -1.23, 0.80), (x + 0.31, -1.15, 1.45), WHITE, door, 0.8)
-    box("window", (x - 0.26, -1.25, 0.85), (x + 0.26, -1.15, 1.4), (0.55, 0.78, 0.90))
-box("window", (-1.55, -0.3, 0.85), (-1.45, 0.3, 1.4), (0.55, 0.78, 0.90))
-box("window", (1.45, -0.3, 0.85), (1.55, 0.3, 1.4), (0.55, 0.78, 0.90))
+    box("window", (x - 0.26, -1.25, 0.85), (x + 0.26, -1.15, 1.4), (0.55, 0.78, 0.90), glow=LIT)
+box("window", (-1.55, -0.3, 0.85), (-1.45, 0.3, 1.4), (0.55, 0.78, 0.90), glow=LIT)
+box("window", (1.45, -0.3, 0.85), (1.55, 0.3, 1.4), (0.55, 0.78, 0.90), glow=LIT)
 box("stone", (0.75, 0.35, 2.3), (1.15, 0.75, 3.35), WHITE, stone, 1.0)
 save("house.glb")
 
@@ -122,3 +124,34 @@ for a in (-0.5, 0.4):
             if b < 0:
                 box("beam", (a, -0.4, z), (a + 0.1, 0.4, z + 0.1), beam, wood, 0.5)
 save("crate.glb")
+
+clear()
+iron = (0.20, 0.22, 0.25)
+box("iron", (-0.14, -0.14, 0), (0.14, 0.14, 0.16), iron)
+box("iron", (-0.045, -0.045, 0.16), (0.045, 0.045, 1.86), iron)
+box("iron", (-0.15, -0.15, 1.86), (0.15, 0.15, 1.91), iron)
+box("bulb", (-0.10, -0.10, 1.91), (0.10, 0.10, 2.20), (0.93, 0.90, 0.80), glow=(1.0, 0.86, 0.56))
+for a in (-0.13, 0.10):
+    for b in (-0.13, 0.10):
+        box("iron", (a, b, 1.91), (a + 0.03, b + 0.03, 2.20), iron)
+solid("iron", [(-0.20, -0.20, 2.20), (0.20, -0.20, 2.20), (0.20, 0.20, 2.20), (-0.20, 0.20, 2.20), (0, 0, 2.40)],
+      [(0, 3, 2, 1), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], iron)
+save("lamp.glb")
+
+clear()
+for i in range(9):
+    a = math.tau * i / 9
+    x, y, w, h = math.cos(a) * 0.52, math.sin(a) * 0.52, 0.13 + 0.03 * (i % 3), 0.16 + 0.04 * (i % 2)
+    low = [(x + math.cos(i + k * math.tau / 5) * w, y + math.sin(i + k * math.tau / 5) * w, 0) for k in range(5)]
+    top = [(x + (p - x) * 0.6, y + (q - y) * 0.6, h) for p, q, _ in low]
+    solid("stones", low + top, [(k, (k + 1) % 5, 5 + (k + 1) % 5, 5 + k) for k in range(5)] + [(5, 6, 7, 8, 9)], (0.58, 0.57, 0.55))
+solid("embers", [(math.cos(math.tau * k / 9) * 0.42, math.sin(math.tau * k / 9) * 0.42, 0.03) for k in range(9)], [tuple(range(9))],
+      (0.16, 0.12, 0.10), glow=(0.62, 0.20, 0.05))
+for k in range(4):
+    # Logs lean against each other over the middle.
+    a = math.tau * k / 4 + 0.4
+    c, s = math.cos(a), math.sin(a)
+    ends = [[(c * r - s * u * 0.065, s * r + c * u * 0.065, z + v * 0.065) for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for r, z in ((0.42, 0.08), (0.04, 0.42))]
+    solid("log", ends[0] + ends[1], [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)],
+          WHITE, bark, 0.5)
+save("fire.glb")

@@ -184,6 +184,7 @@ fn import_scene(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } 
     if level.camera is .Some(_) { s.push("\nThe scene's own camera is `EYE`, `AHEAD` and `ANGLE` in level.blood, for\n    engine.draw.view_through(engine.draw.Lens { angle: ${a.game}.level.ANGLE, far: 200.0, haze: 150.0 }, ${a.game}.level.EYE, ${a.game}.level.AHEAD, aspect, light, around, reach)\nwhere shadows are drawn within `reach` of `around`.\n") }
     if level.marks.len() > 0 { s.push("\n${level.marks.len()} empty objects, such as starting places and the bends of a path, are in `MARKS`.\n") }
     if level.sun is .Some(_) { s.push("The direction of its sun is `SUN`; pass it as `light`.\n") }
+    if level.lamps.len() > 0 { s.push("Its ${level.lamps.len()} other lamps are `LAMPS`. In `frame`, once `view` is made:\n    for l in ${a.game}.level.LAMPS { let _ = engine.draw.shine(mut view, l) }\nHow bright they are did not come along; multiply `color` until it looks right.\n") }
     let old_models: Vec<str> = []
     for e in std.sys.Fs.list("$at/models") catch { e => fail Stop { why: "cannot look at $at/models: ${said(e)}" } } {
         if e.name.starts_with("level_") && !level.models.any(|m| "level_${m.name}.glb" == e.name) { old_models.push(e.name.clone()) }

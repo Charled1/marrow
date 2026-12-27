@@ -83,7 +83,9 @@ start.location, start.rotation_euler = (1, -5, 0), (0, 0, math.pi / 2)
 bpy.context.collection.objects.link(start)
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 eye = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
-for o in (sun, eye):
+lamp = bpy.data.objects.new("Lantern", bpy.data.lights.new("Lantern", "POINT"))
+lamp.location, lamp.data.color, lamp.data.energy = (2, -4, 2.5), (1, 0.7, 0.4), 100
+for o in (sun, eye, lamp):
     bpy.context.collection.objects.link(o)
 target = os.path.abspath(sys.argv[sys.argv.index("--") + 1])
 if target.endswith(".fbx"):

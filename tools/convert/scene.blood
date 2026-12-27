@@ -23,7 +23,7 @@ pub struct Model { name: str, file: Vec<u8>, triangles: u64, solid: engine.level
 pub struct Placed { name: str, thing: engine.level.Thing }
 
 /// `ground` names the models that others stand in, so they do not block the way.
-pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, ground: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked> }
+pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, ground: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked>, lamps: Vec<Lit> }
 
 pub struct Marked { name: str, mark: engine.level.Mark }
 
@@ -37,15 +37,34 @@ struct Found { name: str, mesh: u64, skinned: bool, at: engine.space.Mat4 }
 /// A mesh with its tilt and stretch. Objects that share both share the model.
 struct Kind { mesh: u64, shape: engine.space.Mat4, first: u32, count: u32, low: engine.space.V3, high: engine.space.V3 }
 
-/// What the walk through the file met besides things.
-struct Seen { found: Vec<Found>, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked> }
+/// A lamp of the scene and the name of its object.
+pub struct Lit { name: str, lamp: engine.draw.Lamp }
 
-/// Whether a node carries a lamp that shines evenly from one side, like the sun.
-fn sunny(doc: std.json.Cursor, node: std.json.Cursor) -> bool fails { std.json.Bad } {
-    let .Some(own) = node.opt_field("extensions")? else { return false }
-    let .Some(lamp) = own.opt_field("KHR_lights_punctual")? else { return false }
+/// What the walk through the file met besides things.
+struct Seen { found: Vec<Found>, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked>, lamps: Vec<Lit> }
+
+/// The lamp a node carries.
+fn lamp(doc: std.json.Cursor, node: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let .Some(own) = node.opt_field("extensions")? else { return .None }
+    let .Some(lamp) = own.opt_field("KHR_lights_punctual")? else { return .None }
     let id = lamp.field("light")?.as_u64()?
-    doc.field("extensions")?.field("KHR_lights_punctual")?.field("lights")?.index(id)?.field("type")?.as_str()? == "directional"
+    .Some(doc.field("extensions")?.field("KHR_lights_punctual")?.field("lights")?.index(id)?)
+}
+
+/// A lamp with a place as the engine knows it. Programs measure brightness in ways that hardly agree, so only the
+/// colour is kept; how far it shines is the file's own range, or a guess from the brightness.
+fn shining(l: std.json.Cursor, at: engine.space.V3, back: engine.space.V3) -> engine.draw.Lamp fails { std.json.Bad } {
+    let color = engine.space.v3(1.0, 1.0, 1.0)
+    if l.opt_field("color")? is .Some(c) { color = engine.space.v3(engine.glb.number(c, 0)?, engine.glb.number(c, 1)?, engine.glb.number(c, 2)?) }
+    let bright = if l.opt_field("intensity")? is .Some(i) { i.as_f64()?.to_f32() } else { 1.0f32 }
+    let guess = bright.abs().sqrt() * 0.1
+    let reach = if l.opt_field("range")? is .Some(r) { r.as_f64()?.to_f32() } else if guess < 3.0 { 3.0 } else if guess > 20.0 { 20.0 } else { guess }
+    let out = engine.draw.lamp(at, color, reach)
+    if l.opt_field("spot")? is .Some(s) {
+        let half = if s.opt_field("outerConeAngle")? is .Some(a) { a.as_f64()?.to_f32() } else { 0.7853982f32 }
+        out = engine.draw.spot(at, engine.space.scale(back, -1.0), half * 2.0, color, reach)
+    }
+    out
 }
 
 fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Seen, depth: u32, mut visits: u64)
@@ -66,7 +85,14 @@ fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Seen,
         let eye = axis(at.d)
         out.camera = .Some(Camera { eye, ahead: engine.space.sub(eye, engine.space.scale(back, 10.0)), angle })
     }
-    if out.sun is .None && sunny(doc, node)? { out.sun = .Some(back) }
+    if lamp(doc, node)? is .Some(l) {
+        if l.field("type")?.as_str()? == "directional" {
+            if out.sun is .None { out.sun = .Some(back) }
+        } else if out.lamps.len() < MARKS {
+            let name = if node.opt_field("name")? is .Some(n) { tidy(n.as_str()?) } else { "lamp" }
+            out.lamps.push(Lit { name, lamp: shining(l, axis(at.d), back)? })
+        }
+    }
     // An object that holds nothing marks a place.
     if out.marks.len() < MARKS && node.opt_field("mesh")? is .None && node.opt_field("camera")? is .None && node.opt_field("children")? is .None && node.opt_field("extensions")? is .None {
         let name = if node.opt_field("name")? is .Some(n) { tidy(n.as_str()?) } else { "mark" }
@@ -136,7 +162,7 @@ pub fn size(doc: std.json.Cursor, id: u64) -> u64 fails { std.json.Bad, engine.g
 pub fn blank() -> engine.draw.Vertex {
     let o = engine.space.v3(0.0, 0.0, 0.0)
     let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
-    engine.draw.Vertex { at: o, normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: engine.draw.SOLID, alpha: 1.0 }
+    engine.draw.Vertex { at: o, normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0) }
 }
 
 pub fn grow(mut low: engine.space.V3, mut high: engine.space.V3, p: engine.space.V3) {
@@ -196,7 +222,7 @@ fn model(file: [u8], piece: [engine.draw.Vertex], move name: str, solid: engine.
             }
             image = k.to_u32() + 1
         }
-        out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image, clear: v.clear, alpha: v.alpha })
+        out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image, clear: v.clear, alpha: v.alpha, glow: v.glow })
     }
     Model { name, file: convert.write.glb(out, file, places), triangles: piece.len() / 3, solid }
 }
@@ -207,13 +233,13 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     let doc = std.json.Cursor.new(file[json..json_end])
     let bin = file[data..data_end]
     engine.glb.plain(doc)?
-    let seen = Seen { found: [], camera: .None, sun: .None, marks: [] }
+    let seen = Seen { found: [], camera: .None, sun: .None, marks: [], lamps: [] }
     let visits = 0u64
     let roots = doc.field("scenes")?.index(doc.u64_or("scene", 0)?)?.field("nodes")?
     while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut seen, 0, mut visits)? }
 
     let kinds: Vec<Kind> = []
-    let out = Level { models: [], things: [], skinned: [], flat: [], ground: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [] }
+    let out = Level { models: [], things: [], skinned: [], flat: [], ground: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [], lamps: std.mem.take(mut seen.lamps) }
     // The bones of a skeleton are empty objects too, but no places.
     if doc.opt_field("skins")? is .None { out.marks = std.mem.take(mut seen.marks) }
     for f in seen.found {
@@ -279,14 +305,20 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     out
 }
 
-fn point(mut s: str, name: str, p: engine.space.V3) {
-    s.push("pub const $name: engine.space.V3 = engine.space.V3 { x: ")
+fn place(mut s: str, p: engine.space.V3) {
+    s.push("engine.space.V3 { x: ")
     engine.level.number(mut s, p.x)
     s.push(", y: ")
     engine.level.number(mut s, p.y)
     s.push(", z: ")
     engine.level.number(mut s, p.z)
-    s.push(" }\n")
+    s.push(" }")
+}
+
+fn point(mut s: str, name: str, p: engine.space.V3) {
+    s.push("pub const $name: engine.space.V3 = ")
+    place(mut s, p)
+    s.push("\n")
 }
 
 /// The level as Blood source for the game `game`. `from` is the name of the file it came from.
@@ -317,6 +349,23 @@ pub fn source(level: Level, game: str, from: str) -> str {
     if level.sun is .Some(d) {
         s.push("\n/// The direction towards the sun.\n")
         point(mut s, "SUN", d)
+    }
+    if level.lamps.len() > 0 {
+        s.push("\n/// The lamps of the scene, for `engine.draw.shine`.\npub const LAMPS: [engine.draw.Lamp; ${level.lamps.len()}] = [\n")
+        for l in level.lamps {
+            s.push("    engine.draw.Lamp { at: ")
+            place(mut s, l.lamp.at)
+            s.push(", reach: ")
+            engine.level.number(mut s, l.lamp.reach)
+            s.push(", color: ")
+            place(mut s, l.lamp.color)
+            s.push(", edge: ")
+            engine.level.number(mut s, l.lamp.edge)
+            s.push(", way: ")
+            place(mut s, l.lamp.way)
+            s.push(" }, // ${l.name}\n")
+        }
+        s.push("]\n")
     }
     if level.marks.len() > 0 {
         s.push("\n/// The empty objects of the scene, such as starting places and paths.\npub const MARKS: [engine.level.Mark; ${level.marks.len()}] = [\n")

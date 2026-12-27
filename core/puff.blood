@@ -27,6 +27,12 @@ pub const SPARK: Kind = Kind {
     lift: -6.0, drag: 0.6, spread: 2.4, soft: 0.6, glow: 1.0,
 }
 
+/// Many of them, one after another, are a small fire.
+pub const FLAME: Kind = Kind {
+    life: 0.75, from: 0.55, to: 0.10, color: engine.space.V4 { x: 1.0, y: 0.42, z: 0.10, w: 0.75 },
+    lift: 1.6, drag: 0.8, spread: 0.22, soft: 0.9, glow: 1.0,
+}
+
 /// A particle on its way.
 @repr(C) @derive(Copy)
 pub struct Grain {

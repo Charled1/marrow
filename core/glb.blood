@@ -122,15 +122,19 @@ pub fn linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055)
 
 /// A material's colour, one more than the number of its picture, or zero without one, and what of it can be seen through.
 @derive(Copy)
-struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32 }
+struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32, glow: engine.space.V3 }
 
 fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { std.json.Bad, Unsupported } {
-    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0 }
+    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0) }
     let .Some(id) = primitive.opt_u64("material")? else { return s }
     let material = doc.field("materials")?.index(id)?
     if material.opt_field("alphaMode")? is .Some(a) {
         let mode = a.as_str()?
         s.clear = if mode == "BLEND" { engine.draw.CLEAR } else if mode == "MASK" { engine.draw.CUT } else { engine.draw.SOLID }
+    }
+    // A picture that glows only in places is not read, and its colour alone would light up the whole surface.
+    if material.opt_field("emissiveTexture")? is .None {
+        if material.opt_field("emissiveFactor")? is .Some(g) { s.glow = engine.space.v3(shown(number(g, 0)?), shown(number(g, 1)?), shown(number(g, 2)?)) }
     }
     let .Some(pbr) = material.opt_field("pbrMetallicRoughness")? else { return s }
     if pbr.opt_field("baseColorFactor")? is .Some(c) {
@@ -233,7 +237,7 @@ pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, 
                 bones: if owners is .Some(o) { bones(bin, o, i)? } else { none },
                 weights: if shares is .Some(w) { vector4(bin, w, i) } else { none },
                 uv: if spread is .Some(u) { vector2(bin, u, i) } else { engine.space.V2 { x: 0.0, y: 0.0 } },
-                image: look.image, clear: look.clear, alpha: look.alpha,
+                image: look.image, clear: look.clear, alpha: look.alpha, glow: look.glow,
             }
             n += 1
         }

@@ -32,7 +32,7 @@ want 1 no '"name":"import_scene"'
 want 2 no 'Moving a game to Marrow'
 want 3 no 'Made examples/village'
 want 4 no '18 things, and 8 models (130 triangles)'
-grep -q '^pub const EYE' "$TRY/examples/village/level.blood" && grep -q 'Mark { x: 1.0, y: 0.0, z: 5.0, angle: 1.5708 }, // start' "$TRY/examples/village/level.blood" && grep -q '^pub const SUN' "$TRY/examples/village/level.blood"
+grep -q '^pub const EYE' "$TRY/examples/village/level.blood" && grep -q 'Mark { x: 1.0, y: 0.0, z: 5.0, angle: 1.5708 }, // start' "$TRY/examples/village/level.blood" && grep -q '^pub const SUN' "$TRY/examples/village/level.blood" && grep -q '^pub const LAMPS: .engine.draw.Lamp; 1.' "$TRY/examples/village/level.blood" && grep -q 'at: engine.space.V3 { x: 2.0, y: 2.5, z: 4.0 }.*// lantern' "$TRY/examples/village/level.blood"
 # The ground is open, and a tree is as wide as its trunk.
 grep -q 'level.open(), // ground$' "$TRY/examples/village/level.blood" && grep -q 'round: true, x: 0.0, z: 0.0, wide: 0.15, .*, // tree$' "$TRY/examples/village/level.blood"
 want 5 yes 'already there'

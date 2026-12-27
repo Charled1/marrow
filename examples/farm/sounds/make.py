@@ -78,3 +78,9 @@ rate, n = 22050, 4400
 x = np.arange(n) / rate
 ring = sum(a * np.sin(2 * np.pi * f * x) * np.exp(-x / d) for f, a, d in [(170, 1.0, 0.05), (381, 0.6, 0.03), (706, 0.35, 0.017), (1300, 0.2, 0.008)])
 save("knock.wav", rate, ring + 0.5 * random.normal(size=n) * np.exp(-x / 0.004), 0.8)
+
+# A cricket: three short trills of quick pulses.
+rate, n = 22050, 13000
+x = np.arange(n) / rate
+trill = sum((x > a) * (x < a + 0.13) * np.sin(np.pi * np.clip((x - a) / 0.13, 0, 1)) for a in (0.02, 0.21, 0.40))
+save("cricket.wav", rate, np.sin(2 * np.pi * 4400 * x) * trill * np.maximum(np.sin(2 * np.pi * 46 * x), 0) ** 2, 0.6)

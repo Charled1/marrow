@@ -5,12 +5,13 @@ namespace farm.scene;
 /// Everything the scene remembers. The host stores it, so it survives a lost window. `bodies` is the world one
 /// step earlier. `strain` runs to one while the farmer pushes, and `dragged` is how long until that is heard again.
 /// `smoke` and `dust` are how long until the next puff, and `faded` how much of each thing still covers what is behind it.
+/// `hour` is the time of day, from 0 to 24, and `flame` how long until the next piece of fire.
 @repr(C)
 pub struct State {
     orbit: engine.orbit.Orbit, hands: engine.hands.Hands, clock: engine.clock.Clock,
     walker: engine.walker.Walker, before: engine.walker.Walker, act: engine.act.Act, act_before: engine.act.Act, folk: farm.folk.Folk,
     world: engine.body.World, bodies: [engine.body.Body; 64], strain: f32, strain_before: f32, dragged: f32,
-    cloud: engine.puff.Cloud, smoke: f32, dust: f32, faded: [f32; 14],
+    cloud: engine.puff.Cloud, smoke: f32, dust: f32, faded: [f32; 18], hour: f32, flame: f32,
     time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, ear: Ear, menu: farm.menu.Menu, unsaved: f32,
 }
 
@@ -33,6 +34,8 @@ const CRATE: u32 = engine.draw.MODELS + 4
 const VILLAGER: u32 = engine.draw.MODELS + 5
 const HEN: u32 = engine.draw.MODELS + 6
 const POND: u32 = engine.draw.MODELS + 7
+const LAMP: u32 = engine.draw.MODELS + 8
+const FIRE: u32 = engine.draw.MODELS + 9
 /// Sounds, in the order of `sound_name`.
 const STEP: u32 = 0
 const WIND: u32 = 3
@@ -40,28 +43,33 @@ const BIRD: u32 = 4
 const POP: u32 = 6
 const DRAG: u32 = 7
 const KNOCK: u32 = 8
+const CRICKET: u32 = 9
+/// A day lasts five minutes.
+const HOURS: f32 = 24.0 / 300.0
 /// Everything that stands still, each in one line: where it is drawn is also where it is solid.
-const THINGS: [engine.level.Thing; 14] = [
+const THINGS: [engine.level.Thing; 18] = [
     still(GROUND, 0.0, 0.0, 0.0, 1.0),
     still(HOUSE, 0.0, -1.0, 0.35, 1.25), still(POND, 1.6, 8.4, 0.0, 1.0),
+    still(LAMP, 2.1, 1.9, 0.35, 1.0), still(LAMP, -3.9, 6.6, 0.2, 1.0), still(LAMP, 3.9, 6.9, 0.6, 1.0), still(FIRE, -2.6, 9.0, 0.0, 1.0),
     still(TREE, -4.6, -3.4, 0.2, 1.25), still(TREE, -2.4, -5.0, 1.1, 1.0), still(TREE, 0.8, -5.4, 2.0, 1.35), still(TREE, 4.2, -4.6, 0.7, 1.1),
     still(TREE, 5.6, -1.6, 2.6, 1.3), still(TREE, 5.2, 2.6, 0.1, 0.95), still(TREE, -5.6, 0.4, 1.7, 1.05), still(TREE, -5.0, 3.8, 0.9, 1.4),
     still(TREE, -8.0, -7.0, 0.4, 1.5), still(TREE, 8.4, 6.2, 1.4, 1.2), still(TREE, 7.6, -7.8, 2.2, 1.45),
 ]
 /// The trees are the last of the things.
-const WOODS: u64 = 3
+const WOODS: u64 = 7
 /// Crates the farmer can push: x, height above the grass, z, angle and size.
 const CRATES: [[f32; 5]; 5] = [
     [2.9, 0.0, 3.4, 0.3, 0.9], [-2.9, 0.0, 2.8, 0.7, 0.75], [5.9, 0.0, 7.8, 0.0, 0.7], [6.65, 0.0, 7.8, 0.0, 0.7], [6.28, 0.7, 7.8, 0.1, 0.7],
 ]
 /// In the world they come after the grass, the fixed things and the four sides of the farm.
-const FIRST: u64 = 18
+const FIRST: u64 = 22
 /// Over the chimney of the house.
 const CHIMNEY: engine.space.V3 = engine.space.V3 { x: 0.88, y: 4.2, z: -2.05 }
 /// What each model is to someone walking, at size one and in the order of `model_name`. A tree is its trunk.
-const SOLIDS: [engine.level.Solid; 8] = [
+const SOLIDS: [engine.level.Solid; 10] = [
     engine.level.post(0.25), engine.level.block(1.65, 1.35), engine.level.open(), engine.level.open(),
     engine.level.open(), engine.level.open(), engine.level.open(), engine.level.post(1.72),
+    engine.level.post(0.16), engine.level.post(0.62),
 ]
 
 fn still(model: u32, x: f32, z: f32, angle: f32, size: f32) -> engine.level.Thing {
@@ -95,7 +103,7 @@ fn start(touch: u32, turkish: bool) -> State {
         orbit: engine.orbit.start(), hands: engine.hands.start(), clock: engine.clock.start(),
         walker: engine.walker.start(), before: engine.walker.start(), act: engine.act.start(), act_before: engine.act.start(), folk: farm.folk.start(),
         world, bodies, strain: 0.0, strain_before: 0.0, dragged: 0.0,
-        cloud: engine.puff.start(), smoke: 0.0, dust: 0.0, faded: [1.0f32; 14],
+        cloud: engine.puff.start(), smoke: 0.0, dust: 0.0, faded: [1.0f32; 18], hour: 15.0, flame: 0.0,
         time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0,
         ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
         menu: farm.menu.start(touch, turkish), unsaved: 0.0,
@@ -104,13 +112,13 @@ fn start(touch: u32, turkish: bool) -> State {
 
 /// Model files, numbered from `engine.draw.MODELS`; an empty name ends the list.
 pub fn model_name(id: u32) -> str {
-    match id { 0 => "tree.glb", 1 => "house.glb", 2 => "player.glb", 3 => "ground.glb", 4 => "crate.glb", 5 => "villager.glb", 6 => "hen.glb", 7 => "pond.glb", _ => "" }
+    match id { 0 => "tree.glb", 1 => "house.glb", 2 => "player.glb", 3 => "ground.glb", 4 => "crate.glb", 5 => "villager.glb", 6 => "hen.glb", 7 => "pond.glb", 8 => "lamp.glb", 9 => "fire.glb", _ => "" }
 }
 
 /// Sound files; an empty name ends the list.
 pub fn sound_name(id: u32) -> str {
     match id {
-        0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", DRAG => "drag.wav", KNOCK => "knock.wav", _ => "",
+        0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", DRAG => "drag.wav", KNOCK => "knock.wav", CRICKET => "cricket.wav", _ => "",
     }
 }
 
@@ -197,6 +205,7 @@ const LANGUAGE: u32 = 9
 const HINT: u32 = 10
 /// Seven numbers for each crate: its middle and how it is turned.
 const HEAP: u32 = 11
+const HOUR: u32 = 12
 
 pub fn save(s: State, mut out: [u8]) -> u32 {
     let n = engine.save.begin()
@@ -210,6 +219,7 @@ pub fn save(s: State, mut out: [u8]) -> u32 {
     engine.save.number(mut out, mut n, SOUND, s.menu.volume)
     if s.menu.picked == 1 { engine.save.whole(mut out, mut n, LANGUAGE, s.menu.turkish) }
     engine.save.number(mut out, mut n, HINT, s.menu.hint)
+    engine.save.number(mut out, mut n, HOUR, s.hour)
     let heap = [0u32; 35]
     for i in 0..CRATES.len() {
         let b = s.world.bodies[FIRST + i]
@@ -237,6 +247,7 @@ pub fn load(mut s: State, file: [u8]) {
         s.menu.picked = 1
     }
     s.menu.hint = engine.save.read_number(file, HINT, s.menu.hint, -1.0, 1.0)
+    s.hour = engine.save.read_number(file, HOUR, s.hour, 0.0, 24.0)
     for i in 0..CRATES.len() {
         let p = [0.0f32; 7]
         for k in 0..7 { p[k] = engine.save.read_number_at(file, HEAP, i * 7 + k, 9.0e9, if k == 1 { 0.0 } else { -HALF }, HALF) }
@@ -331,7 +342,7 @@ fn walk(mut s: State, dt: f32, rig: engine.rig.Rig) {
     }
 }
 
-/// Smoke from the chimney, and dust under a crate that is pushed or falls.
+/// Smoke from the chimney, fire on the logs, and dust under a crate that is pushed or falls.
 fn puffs(mut s: State, shove: engine.shove.Shove, dt: f32) {
     engine.puff.step(mut s.cloud, dt)
     s.smoke = s.smoke - dt
@@ -339,6 +350,13 @@ fn puffs(mut s: State, shove: engine.shove.Shove, dt: f32) {
         s.smoke = 0.16
         // A light wind blows it over the roof.
         engine.puff.one(mut s.cloud, engine.puff.SMOKE, CHIMNEY, v3(0.35, 0.75, 0.10))
+    }
+    s.flame = s.flame - dt
+    if s.flame <= 0.0 {
+        s.flame = 0.035
+        let f = THINGS[WOODS - 1]
+        let (x, z) = (chance(mut s.ear) - 0.5, chance(mut s.ear) - 0.5)
+        engine.puff.one(mut s.cloud, engine.puff.FLAME, v3(f.x + x * 0.35, 0.22, f.z + z * 0.35), v3(-x * 0.4, 0.75, -z * 0.4))
     }
     s.dust = s.dust - dt
     if shove.on == 1 && shove.speed > 0.4 && s.dust <= 0.0 {
@@ -368,7 +386,21 @@ fn heard(mut s: State, shove: engine.shove.Shove, dt: f32) {
     s.world.knock = 0.0
 }
 
-/// Every few seconds a bird sings in one of the trees, quieter from afar and from its own side.
+/// Lights the lamps, the window by the door and the fire, which also burns by day.
+fn lamps(s: State, dark: f32, mut view: engine.draw.View) {
+    for t in THINGS[3..WOODS] {
+        let fire = t.model + engine.draw.MODELS == FIRE
+        // Two waves that never meet look like chance.
+        let bright = if fire { (0.35 + 0.65 * dark) * (2.3 + 0.14 * (s.time * 11.0).sin() + 0.10 * (s.time * 17.3).sin()) } else { dark * 2.3 }
+        if bright <= 0.0 { continue }
+        let color = if fire { v3(1.0, 0.52, 0.20) } else { v3(1.0, 0.74, 0.42) }
+        let _ = engine.draw.shine(mut view, engine.draw.lamp(v3(t.x, if fire { 0.7 } else { 2.05 }, t.z), engine.space.scale(color, bright), if fire { 6.5 } else { 6.0 }))
+    }
+    // What falls out of the windows onto the grass before the house.
+    if dark > 0.0 { let _ = engine.draw.shine(mut view, engine.draw.lamp(v3(0.8, 1.3, 1.2), v3(0.75 * dark, 0.50 * dark, 0.24 * dark), 3.2)) }
+}
+
+/// Every few seconds a bird sings in one of the trees, or a cricket at night, quieter from afar and from its own side.
 fn birds(mut s: State, dt: f32) {
     s.ear.quiet = s.ear.quiet - dt
     if s.ear.quiet > 0.0 { return }
@@ -379,7 +411,8 @@ fn birds(mut s: State, dt: f32) {
     let far = (x * x + z * z).sqrt() + 0.01
     let side = (x * s.orbit.yaw.cos() - z * s.orbit.yaw.sin()) / far
     let loud = 0.42 / (1.0 + far / 5.0)
-    hear(mut s.ear, BIRD + (chance(mut s.ear) * 2.0).to_u32(), loud * (1.0 - 0.6 * side), loud * (1.0 + 0.6 * side), 0.9 + 0.2 * chance(mut s.ear))
+    let who = BIRD + (chance(mut s.ear) * 2.0).to_u32()
+    hear(mut s.ear, if engine.day.at(s.hour).dark > 0.5 { CRICKET } else { who }, loud * (1.0 - 0.6 * side), loud * (1.0 + 0.6 * side), 0.9 + 0.2 * chance(mut s.ear))
 }
 
 /// Where the camera is. It keeps its distance; what gets in the way fades, see `hides`.
@@ -412,14 +445,17 @@ pub fn frame(
         farm.folk.avoid(mut s.folk, THINGS, SOLIDS, s.world, HALF)
         birds(mut s, engine.clock.STEP)
         s.time = s.time + engine.clock.STEP
+        s.hour = (s.hour + engine.clock.STEP * HOURS) % 24.0
         if s.time > 20.0 * TURN { s.time = s.time - 20.0 * TURN }
     }
     let w = engine.walker.between(s.before, s.walker, engine.clock.part(s.clock))
 
     let target = v3(w.x, 1.15, w.z)
     let eye = camera(s, target)
-    let light = engine.space.unit(v3(0.6, 1.0, 0.45))
-    view = engine.draw.view(eye, target, aspect, light, v3(w.x, 0.0, w.z), SHADE_RADIUS)
+    let day = engine.day.at(s.hour)
+    view = engine.draw.view(eye, target, aspect, day.way, v3(w.x, 0.0, w.z), SHADE_RADIUS)
+    engine.day.dress(mut view, day)
+    lamps(s, day.dark, mut view)
 
     let time = s.time + s.clock.spare
     let t = engine.clock.part(s.clock)
@@ -447,6 +483,7 @@ pub fn frame(
         let pace = dt * 5.0
         s.faded[i] = if s.faded[i] < goal - pace { s.faded[i] + pace } else if s.faded[i] > goal + pace { s.faded[i] - pace } else { goal }
         out[i + first].alpha = s.faded[i]
+        if THINGS[i].model + engine.draw.MODELS != FIRE { out[i + first].glow = day.dark }
     }
     engine.puff.draw(s.cloud, s.clock.spare, mut puffs, mut view.puffs)
     let q = 0u64
@@ -549,6 +586,11 @@ test "walking is heard, standing is not, and birds sing on their own side" {
         }
     }
     assert sung > 10 && sung < 35
+    s.hour = 23.0
+    for _ in 0..200 {
+        birds(mut s, 0.1)
+        if cues(mut s, mut out) == 1 { assert out[0].id == CRICKET }
+    }
 }
 
 test "crates stand still until the farmer pushes one, and it stays there in the save" {
@@ -593,12 +635,13 @@ test "a saved game comes back, and the player's language wins over the phone's" 
     s.orbit.yaw = 1.5
     s.taps = 2
     s.menu.volume = 0.25
+    s.hour = 21.5
     let out = [0u8; 512]
     let size = save(s, mut out).to_u64()
     assert size > 0 && engine.save.good(out[0..size])
     let t = start(1, true)
     load(mut t, out[0..size])
-    assert t.walker.x == 4.25 && t.before.z == -6.5 && t.orbit.yaw == 1.5 && t.taps == 2 && t.menu.volume == 0.25
+    assert t.walker.x == 4.25 && t.before.z == -6.5 && t.orbit.yaw == 1.5 && t.taps == 2 && t.menu.volume == 0.25 && t.hour == 21.5
     // Nobody picked a language yet, so the phone decides.
     assert t.menu.turkish == 1
     s.menu.picked = 1
