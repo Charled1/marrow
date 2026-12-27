@@ -23,7 +23,7 @@ rm -rf "$OUT/apk"; mkdir -p "$OUT/apk/lib/arm64-v8a" "$OUT/apk/assets"
 blood build "$EXAMPLE.exports" --emit cdylib --emit-header "$OUT/engine.h" --target android-arm64 -o "$OUT/apk/lib/arm64-v8a/libengine.so"
 "$LLVM/clang" --target=aarch64-linux-android28 -std=c17 -O2 -Wall -Wextra -Wno-unused-parameter -fPIC -shared \
     -I "$OUT" -I platform/render -I platform/sound -I platform/save -I "$GLUE" platform/android/host.c platform/render/render.c platform/sound/sound.c platform/save/save.c "$GLUE/android_native_app_glue.c" \
-    -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -laaudio -llog -lEGL -lGLESv3 -u ANativeActivity_onCreate \
+    -L "$OUT/apk/lib/arm64-v8a" -lengine -landroid -laaudio -llog -lEGL -lGLESv3 -lm -u ANativeActivity_onCreate \
     -Wl,-z,max-page-size=16384 -Wl,-soname,libhost.so -o "$OUT/apk/lib/arm64-v8a/libhost.so"
 # Every game is an app of its own, with its own saves.
 APP="io.github.charled1.marrow.$EXAMPLE"
