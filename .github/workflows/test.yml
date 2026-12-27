@@ -22,6 +22,7 @@ jobs:
       - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
       - run: |
           export PATH="$RUNNER_TEMP/blood/bin:$PATH"
+          blood pkg fetch
           blood check
           blood lint
           blood test --engine vm

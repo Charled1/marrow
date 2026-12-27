@@ -123,7 +123,7 @@ Compressed meshes, outside buffers and shapes other than triangles are refused w
 GitHub runs the core tests, builds both examples for both systems and feeds them damaged files on every pull request. By hand:
 
 ```sh
-blood check && blood lint && blood test --engine vm
+blood pkg fetch && blood check && blood lint && blood test --engine vm
 scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pictures and their sound in build/windows
 scripts/mcp.sh && scripts/mcp-check.sh # a whole conversation with the MCP server, then compiles what it made
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory

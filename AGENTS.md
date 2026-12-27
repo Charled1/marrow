@@ -7,6 +7,7 @@
 - Blood only exports functions from the game's own package, so every example carries the same `exports.blood`. Change all copies together; CI compares them.
 - Game rules run in fixed steps (`engine.clock`). Never move things by the raw frame time.
 - `engine_mix` runs on the audio thread: no allocation, no shared state.
+- `blood pkg fetch` once after cloning; the MCP server uses packages that come with Blood. The engine and the games use none.
 - Run one `blood` command at a time in this folder; two at once can fail with "query engine is unavailable".
 - After changing an exported struct, both hosts must be rebuilt. The C header is generated into `build/`.
 - Field names that are C or Unix macros, such as `sun`, get renamed in the header. Avoid them.
