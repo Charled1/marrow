@@ -7,7 +7,7 @@ namespace farm.scene;
 pub struct State {
     orbit: engine.orbit.Orbit, hands: engine.hands.Hands, clock: engine.clock.Clock,
     walker: engine.walker.Walker, before: engine.walker.Walker,
-    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, touch: u32, ear: Ear,
+    time: f32, taps: u32, aspect: f32, key_x: f32, key_y: f32, ear: Ear, menu: farm.menu.Menu,
 }
 
 /// What should be heard next. `luck` feeds the small differences between steps and birds.
@@ -37,12 +37,13 @@ const TREES: [[f32; 4]; 11] = [
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
-fn start(touch: u32) -> State {
+fn start(touch: u32, turkish: bool) -> State {
     State {
         orbit: engine.orbit.start(), hands: engine.hands.start(), clock: engine.clock.start(),
         walker: engine.walker.start(), before: engine.walker.start(),
-        time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0, touch,
+        time: 0.0, taps: 0, aspect: 1.0, key_x: 0.0, key_y: 0.0,
         ear: Ear { cues: [engine.sound.cue(0, 0.0, 0.0, 1.0); 8], count: 0, luck: 7, quiet: 2.5 },
+        menu: farm.menu.start(touch, turkish),
     }
 }
 
@@ -57,6 +58,8 @@ pub fn sound_name(id: u32) -> str {
         0 => "step1.wav", 1 => "step2.wav", 2 => "step3.wav", WIND => "wind.wav", 4 => "bird1.wav", 5 => "bird2.wav", POP => "pop.wav", _ => "",
     }
 }
+
+pub fn font_name() -> str { "baloo2-bold.ttf" }
 
 /// The next chance number, from zero to just under one.
 fn chance(mut e: Ear) -> f32 {
@@ -79,10 +82,15 @@ fn accent(taps: u32) -> engine.space.V3 {
 }
 
 /// `touch` is 1 on a touch screen, which shows where the stick is.
-pub fn open(mut s: State, touch: u32) { s = start(touch) }
+pub fn open(mut s: State, touch: u32, language: u32) { s = start(touch, language == 0x7472) }
 
 /// Forgets held fingers and keys. Call it when the window is lost.
 pub fn release(mut s: State) {
+    farm.menu.release(mut s.menu)
+    let_go(mut s)
+}
+
+fn let_go(mut s: State) {
     engine.orbit.release(mut s.orbit)
     s.hands = engine.hands.start()
     s.key_x = 0.0
@@ -91,6 +99,12 @@ pub fn release(mut s: State) {
 
 /// A finger or mouse event. `phase`: 0 down, 1 move, 2 up. `x` and `y` are in screen heights.
 pub fn pointer(mut s: State, id: u32, phase: u32, x: f32, y: f32) {
+    let before = s.menu
+    if farm.menu.pointer(mut s.menu, id, phase, x, y, s.aspect) {
+        if before.open != s.menu.open || before.turkish != s.menu.turkish { hear(mut s.ear, POP, 0.35, 0.35, 0.8) }
+        if s.menu.open != before.open { let_go(mut s) }
+        return
+    }
     let .Some(finger) = engine.hands.assign(mut s.hands, id, phase, x, y, s.aspect) else { return }
     if engine.orbit.pointer(mut s.orbit, finger, phase, x, y) {
         s.taps = (s.taps + 1) % 3
@@ -104,8 +118,18 @@ pub fn keys(mut s: State, x: f32, y: f32) {
     s.key_y = y
 }
 
+/// Back opens the menu, and closes it again.
+pub fn back(mut s: State) -> bool {
+    farm.menu.toggle(mut s.menu)
+    let_go(mut s)
+    true
+}
+
+/// A square feels more even to the ear than the slider's own number.
+pub fn volume(s: State) -> f32 { s.menu.volume * s.menu.volume * 2.0 }
+
 /// Above one comes closer. For a mouse wheel.
-pub fn zoom(mut s: State, factor: f32) { engine.orbit.zoom(mut s.orbit, factor) }
+pub fn zoom(mut s: State, factor: f32) { if s.menu.open == 0 { engine.orbit.zoom(mut s.orbit, factor) } }
 
 /// Starts the mixer with the sounds that never stop. `rate` is samples a second.
 pub fn mixer(rate: f32) -> engine.sound.Mixer {
@@ -181,12 +205,14 @@ fn camera(s: State, target: engine.space.V3) -> engine.space.V3 {
 /// Moves the scene by `dt` seconds, then writes the camera, the character's joints and the draw
 /// list. `baked` holds the character's clips. Returns the length of the list.
 pub fn frame(
-    mut s: State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4],
-    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw],
+    mut s: State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
 ) -> u32 {
     if out.len() < TREES.len() + 8 { return 0 }
     s.aspect = aspect
-    for _ in 0..engine.clock.advance(mut s.clock, dt) {
+    farm.menu.step(mut s.menu, dt, engine.walker.pace(s.walker) > 0.3)
+    // The world stands still behind the sign.
+    for _ in 0..(if s.menu.open == 1 { 0 } else { engine.clock.advance(mut s.clock, dt) }) {
         s.before = s.walker
         walk(mut s, engine.clock.STEP, rig)
         birds(mut s, engine.clock.STEP)
@@ -215,25 +241,26 @@ pub fn frame(
         out[n] = engine.draw.thing(TREE, v3(t[0], 0.0, t[1]), t[2], t[3])
         n += 1
     }
-    // See-through marks come last, over everything solid.
+    let q = 0u64
+    let mark = engine.ui.color(1.0, 1.0, 1.0, 0.22)
+    let reach = engine.hands.REACH
     if engine.hands.steering(s.hands) {
         let (x, y) = engine.hands.lean(s.hands)
-        let reach = engine.hands.REACH
-        out[n] = engine.draw.dot(s.hands.x, s.hands.y, reach, 0.22, aspect)
-        out[n + 1] = engine.draw.dot(s.hands.x + x * reach, s.hands.y + y * reach, reach * 0.45, 0.55, aspect)
-        n += 2
-    } else if s.touch == 1 {
+        engine.ui.circle(mut flat, mut q, s.hands.x, s.hands.y, reach, mark)
+        engine.ui.circle(mut flat, mut q, s.hands.x + x * reach, s.hands.y + y * reach, reach * 0.45, engine.ui.color(1.0, 1.0, 1.0, 0.55))
+    } else if s.menu.touch == 1 {
         // Where a thumb is expected.
         let x = if aspect < 1.0 { aspect * 0.27 } else { 0.24f32 }
-        out[n] = engine.draw.dot(x, 0.84, engine.hands.REACH, 0.12, aspect)
-        out[n + 1] = engine.draw.dot(x, 0.84, engine.hands.REACH * 0.45, 0.25, aspect)
-        n += 2
+        engine.ui.circle(mut flat, mut q, x, 0.84, reach, engine.ui.faded(mark, 0.6))
+        engine.ui.circle(mut flat, mut q, x, 0.84, reach * 0.45, mark)
     }
+    farm.menu.draw(s.menu, font, aspect, mut flat, mut q)
+    view.quads = q.to_u32()
     n.to_u32()
 }
 
 test "a tap changes the colour" {
-    let s = start(0)
+    let s = start(0, false)
     let before = accent(s.taps)
     if engine.orbit.pointer(mut s.orbit, 0, 0, 0.1, 0.1) { s.taps += 1 }
     if engine.orbit.pointer(mut s.orbit, 0, 2, 0.1, 0.1) { s.taps += 1 }
@@ -243,7 +270,7 @@ test "a tap changes the colour" {
 
 test "walking up the screen goes away from the camera" {
     let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 0 }, walk: engine.rig.Clip { start: 0, frames: 0 } }
-    let s = start(0)
+    let s = start(0, false)
     s.walker.x = 6.0
     s.walker.z = 8.0
     let before = s.walker
@@ -255,7 +282,7 @@ test "walking up the screen goes away from the camera" {
 
 test "walking is heard, standing is not, and birds sing on their own side" {
     let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 91 }, walk: engine.rig.Clip { start: 0, frames: 25 } }
-    let s = start(0)
+    let s = start(0, false)
     let out = [engine.sound.cue(0, 0.0, 0.0, 1.0); 8]
     for _ in 0..60 { walk(mut s, 1.0 / 60.0, rig) }
     assert cues(mut s, mut out) == 0
@@ -273,4 +300,17 @@ test "walking is heard, standing is not, and birds sing on their own side" {
         }
     }
     assert sung > 10 && sung < 35
+}
+
+test "the world waits while the menu is open" {
+    let s = start(1, true)
+    s.key_x = 1.0
+    assert back(mut s)
+    // Keys that were down are forgotten, and a finger cannot steer.
+    assert s.key_x == 0.0
+    pointer(mut s, 0, 0, 0.3, 0.9)
+    assert !engine.hands.steering(s.hands)
+    assert back(mut s)
+    pointer(mut s, 0, 0, 0.3, 0.9)
+    assert engine.hands.steering(s.hands)
 }

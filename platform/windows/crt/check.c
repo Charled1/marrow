@@ -14,7 +14,7 @@ static DWORD WINAPI work(void *unused) {
     if (!s) { InterlockedIncrement(&bad); return 0; }
     for (int i = 0; i < 200; i++) {
         if (blood_last_trap_code()) InterlockedIncrement(&bad);
-        engine_open(s, 0);
+        engine_open(s, 0, 0);
         if (blood_last_trap_code()) InterlockedIncrement(&bad);
     }
     free(s);
@@ -42,13 +42,44 @@ static int damage_sound(const char *path) {
         if (!trap && got > 0) {
             engine_sound_Cue cue = {0, 1, 1, 1};
             engine_mixer_open(&mixer, 48000);
-            engine_mix(&mixer, &sound, 1, out, (size_t)got, &cue, 1, played, 1600);
+            engine_mix(&mixer, &sound, 1, out, (size_t)got, &cue, 1, 1, played, 1600);
             trap = blood_last_trap_code();
             for (int i = 0; i < 1600; i++) broken |= !(fabsf(played[i]) <= 1);
         }
         if (trap && !traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
     }
     printf("%s: %d samples, damaged copies refused %d of 3000, traps %d\n", path, count, refused, traps);
+    return broken || traps;
+}
+
+// A font, whole and damaged. Drawing the letters is slow, so it gets fewer rounds.
+static int damage_font(const char *path) {
+    static engine_font_Glyph glyphs[256];
+    static unsigned char file[1 << 18], copy[1 << 18], pixels[1 << 20];
+    FILE *f = fopen(path, "rb");
+    if (!f) { printf("cannot open %s\n", path); return 1; }
+    size_t size = fread(file, 1, sizeof file, f);
+    fclose(f);
+    size_t room = (size_t)engine_font_size() * engine_font_size();
+    int count = engine_font(file, size, glyphs, 256, pixels, room), traps = 0, refused = 0;
+    int broken = count <= 0 || blood_last_trap_code();
+    LARGE_INTEGER rate, start, now;
+    QueryPerformanceFrequency(&rate);
+    QueryPerformanceCounter(&start);
+    engine_font(file, size, glyphs, 256, pixels, room);
+    QueryPerformanceCounter(&now);
+    double ms = (double)(now.QuadPart - start.QuadPart) * 1000 / (double)rate.QuadPart;
+    srand(1);
+    int rounds = 0;
+    for (; rounds < 5000 && now.QuadPart - start.QuadPart < 6 * rate.QuadPart; rounds++, QueryPerformanceCounter(&now)) {
+        size_t length = rounds % 4 ? size : (size_t)((unsigned)(rand() * 32768 + rand()) % size);
+        memcpy(copy, file, size);
+        // Half of the damage goes to the tables at the start, where it matters most.
+        for (int k = 0; k < 1 + rounds % 9; k++) copy[(unsigned)(rand() * 32768 + rand()) % (k % 2 ? size : 1200)] = (unsigned char)rand();
+        refused += engine_font(copy, length, glyphs, 256, pixels, room) < 0;
+        if (blood_last_trap_code() && !traps++) printf("first trap in round %d: %s\n", rounds, blood_last_trap_msg());
+    }
+    printf("%s: %d letters in %.0f ms, damaged copies refused %d of %d, traps %d\n", path, count, ms, refused, rounds, traps);
     return broken || traps;
 }
 
@@ -115,6 +146,6 @@ int main(int argc, char **argv) {
     }
     printf("thread check: %ld bad of 160000\n", bad);
     int result = bad != 0;
-    for (int i = 1; i < argc; i++) result |= strstr(argv[i], ".wav") ? damage_sound(argv[i]) : damage(argv[i]);
+    for (int i = 1; i < argc; i++) result |= strstr(argv[i], ".ttf") ? damage_font(argv[i]) : strstr(argv[i], ".wav") ? damage_sound(argv[i]) : damage(argv[i]);
     return result;
 }

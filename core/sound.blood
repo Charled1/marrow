@@ -18,14 +18,14 @@ pub struct Voice { at: f64, id: u32, left: f32, right: f32, pitch: f32, live: u3
 const VOICES: u64 = 16
 
 @repr(C)
-pub struct Mixer { voices: [Voice; 16], rate: f32 }
+pub struct Mixer { voices: [Voice; 16], rate: f32, volume: f32 }
 
 pub fn cue(id: u32, left: f32, right: f32, pitch: f32) -> Cue { Cue { id, left, right, pitch } }
 
 priv const SILENT: Voice = Voice { at: 0.0, id: 0, left: 0.0, right: 0.0, pitch: 1.0, live: 0 }
 
 /// `rate` is the number of samples a second the host plays.
-pub fn start(rate: f32) -> Mixer { Mixer { voices: [SILENT; 16], rate } }
+pub fn start(rate: f32) -> Mixer { Mixer { voices: [SILENT; 16], rate, volume: 1.0 } }
 
 fn need(ok: bool, at: u32) fails { engine.glb.Unsupported } { engine.glb.need(ok, at)? }
 
@@ -78,8 +78,8 @@ fn begin(mut m: Mixer, c: Cue) {
     }
 }
 
-/// Starts the cues, then writes the next stretch of sound: left, right, left, right.
-pub fn mix(mut m: Mixer, sounds: [Sound], bank: [f32], cues: [Cue], mut out: [f32]) {
+/// Starts the cues, then moves to `volume` and writes the next stretch of sound: left, right, left, right.
+pub fn mix(mut m: Mixer, sounds: [Sound], bank: [f32], cues: [Cue], volume: f32, mut out: [f32]) {
     for c in cues { if c.id.to_u64() < sounds.len() && c.pitch > 0.0 { begin(mut m, c) } }
     for i in 0..out.len() { out[i] = 0.0 }
     let frames = out.len() / 2
@@ -112,7 +112,14 @@ pub fn mix(mut m: Mixer, sounds: [Sound], bank: [f32], cues: [Cue], mut out: [f3
         }
         m.voices[i] = v
     }
-    for i in 0..out.len() { out[i] = soft(out[i]) }
+    // A sudden change of volume would click, so it takes this whole stretch.
+    let more = if frames > 0 { (volume - m.volume) / frames.to_f32() } else { 0.0f32 }
+    for k in 0..frames {
+        m.volume = m.volume + more
+        out[k * 2] = soft(out[k * 2] * m.volume)
+        out[k * 2 + 1] = soft(out[k * 2 + 1] * m.volume)
+    }
+    m.volume = volume
 }
 
 /// Leaves normal sound alone and bends the loudest peaks, which would crackle if cut off.
@@ -145,11 +152,11 @@ test "a sound plays once at its own speed and side, a loop goes on" {
     let sounds = [Sound { start: 0, count: 4, rate: 100.0, loops: 0 }, Sound { start: 4, count: 2, rate: 100.0, loops: 1 }]
     let m = start(200.0)
     let out = [0.0f32; 24]
-    mix(mut m, sounds, bank, [cue(0, 1.0, 0.5, 1.0)], mut out)
+    mix(mut m, sounds, bank, [cue(0, 1.0, 0.5, 1.0)], 1.0, mut out)
     // Twice the rate: every other sample lies halfway between two.
     assert (out[2] - 0.2).abs() < 0.001 && (out[4] - 0.4).abs() < 0.001 && (out[5] - 0.2).abs() < 0.001
     assert out[16] == 0.0 && m.voices[0].live == 0
-    mix(mut m, sounds, bank, [cue(1, 1.0, 1.0, 1.0)], mut out)
+    mix(mut m, sounds, bank, [cue(1, 1.0, 1.0, 1.0)], 1.0, mut out)
     for i in 0..24 { assert (out[i] - 0.1).abs() < 0.001 }
     assert m.voices[0].live == 1
 }
@@ -160,6 +167,17 @@ test "too many loud sounds stay within bounds" {
     let m = start(100.0)
     let out = [0.0f32; 20]
     let cues = [cue(0, 1.0, 1.0, 1.0); 30]
-    mix(mut m, sounds, bank, cues, mut out)
+    mix(mut m, sounds, bank, cues, 1.0, mut out)
     for i in 0..20 { assert out[i] > 0.9 && out[i] <= 1.0 }
+}
+
+test "the volume fades to its new place instead of jumping" {
+    let bank = [0.5f32; 100]
+    let sounds = [Sound { start: 0, count: 100, rate: 100.0, loops: 1 }]
+    let m = start(100.0)
+    let out = [0.0f32; 20]
+    mix(mut m, sounds, bank, [cue(0, 1.0, 1.0, 1.0)], 0.0, mut out)
+    for k in 1..10 { assert out[k * 2] < out[k * 2 - 2] && out[k * 2 - 2] - out[k * 2] < 0.06 }
+    mix(mut m, sounds, bank, [cue(9, 1.0, 1.0, 1.0)], 0.0, mut out)
+    for i in 0..20 { assert out[i] == 0.0 }
 }

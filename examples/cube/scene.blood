@@ -15,7 +15,7 @@ const FLOOR: f32 = 5.0
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
-pub fn open(mut s: State, _: u32) {
+pub fn open(mut s: State, _: u32, _: u32) {
     let c = Cube { x: 0.0, z: 0.0, turn: 0.4 }
     s = State { orbit: engine.orbit.start(), clock: engine.clock.start(), now: c, before: c, push_x: 0.0, push_z: 0.0 }
 }
@@ -50,8 +50,8 @@ fn step(mut s: State) {
 
 /// Runs the steps that are due, then writes the camera and the list of things to draw.
 pub fn frame(
-    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4],
-    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw],
+    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4], _: [engine.font.Glyph],
+    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad],
 ) -> u32 {
     if out.len() < 2 { return 0 }
     for _ in 0..engine.clock.advance(mut s.clock, dt) {
@@ -72,9 +72,12 @@ pub fn frame(
     2
 }
 
-/// No files and no sound; `examples/farm` shows both.
+/// No files, sound, text or menu; `examples/farm` shows them.
 pub fn model_name(_: u32) -> str { "" }
 pub fn sound_name(_: u32) -> str { "" }
+pub fn font_name() -> str { "" }
+pub fn back(mut _: State) -> bool { false }
+pub fn volume(_: State) -> f32 { 1.0 }
 pub fn loops(_: u32) -> bool { false }
 pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
 pub fn cues(mut _: State, mut _: [engine.sound.Cue]) -> u32 { 0 }

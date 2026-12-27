@@ -178,6 +178,13 @@ static void on_command(struct android_app *app, int32_t command) {
 
 static int32_t on_input(struct android_app *app, AInputEvent *event) {
     Host *h = app->userData;
+    if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_BACK) {
+        if (AKeyEvent_getAction(event) != AKEY_EVENT_ACTION_UP) return 1;
+        uint32_t used = engine_back(h->scene);
+        check(h, "engine_back");
+        if (!used) ANativeActivity_finish(app->activity);
+        return 1;
+    }
     if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION) return 0;
     if (!h->app->window) return 0;
     float height = (float)ANativeWindow_getHeight(h->app->window);
@@ -205,7 +212,11 @@ void android_main(struct android_app *app) {
     app->onAppCmd = on_command;
     app->onInputEvent = on_input;
     if (app->savedState && app->savedStateSize == size) memcpy(h.scene, app->savedState, size);
-    else engine_open(h.scene, 1);
+    else {
+        char two[3] = "en";
+        AConfiguration_getLanguage(app->config, two);
+        engine_open(h.scene, 1, (uint32_t)(unsigned char)two[0] << 8 | (unsigned char)two[1]);
+    }
     engine_release(h.scene);
     check(&h, "start");
     while (!app->destroyRequested) {

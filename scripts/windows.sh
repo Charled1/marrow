@@ -10,7 +10,7 @@ EXAMPLE=farm; FLAG=
 for a in "$@"; do case "$a" in --*) FLAG=$a;; *) EXAMPLE=$a;; esac; done
 [ -f "examples/$EXAMPLE/scene.blood" ] || { echo "no examples/$EXAMPLE"; exit 1; }
 shopt -s nullglob
-FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav)
+FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf)
 LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/windows-x86_64/bin)"
 : "${MINGW_LIB:=$(gcc -print-file-name=libkernel32.a | xargs dirname)}"
 OUT=build/windows; LINK=$OUT/link
@@ -42,4 +42,5 @@ gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" platform/windows/crt/check.c "$OUT/engi
 if [ "$FLAG" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot.bmp"
     "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50
+    "$OUT/host.exe" --shot "$OUT/shot-menu.bmp" 0 0 1 0 0 50 menu
 fi

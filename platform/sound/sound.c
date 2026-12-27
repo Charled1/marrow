@@ -18,6 +18,7 @@ static size_t sound_count, sample_count;
 static Cue ring[RING];
 static atomic_uint written, taken;
 static atomic_int trap;
+static _Atomic float volume = 1;
 
 int sound_open(ReadAsset read, void *host, float rate, char *error, int size) {
     sample_count = 0;
@@ -49,6 +50,8 @@ int sound_frame(State *scene, char *error, int size) {
     Cue cues[16];
     uint32_t count = engine_cues(scene, cues, 16);
     if (render_trapped("engine_cues", error, size)) return 0;
+    atomic_store_explicit(&volume, engine_volume(scene), memory_order_relaxed);
+    if (render_trapped("engine_volume", error, size)) return 0;
     unsigned at = atomic_load_explicit(&written, memory_order_relaxed);
     for (uint32_t i = 0; i < count; i++) {
         if (at - atomic_load_explicit(&taken, memory_order_acquire) == RING) break; // nobody listens
@@ -64,7 +67,7 @@ void sound_fill(float *out, int frames) {
     while (at != end) cues[n++] = ring[at++ % RING];
     atomic_store_explicit(&taken, at, memory_order_release);
     if (!atomic_load(&trap)) {
-        engine_mix(&mixer, sounds, sound_count, bank, sample_count, cues, n, out, (size_t)frames * 2);
+        engine_mix(&mixer, sounds, sound_count, bank, sample_count, cues, n, atomic_load_explicit(&volume, memory_order_relaxed), out, (size_t)frames * 2);
         int code = blood_last_trap_code();
         if (!code) return;
         atomic_store(&trap, code);

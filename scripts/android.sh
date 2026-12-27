@@ -9,7 +9,7 @@ EXAMPLE=farm; FLAG=
 for a in "$@"; do case "$a" in --*) FLAG=$a;; *) EXAMPLE=$a;; esac; done
 [ -f "examples/$EXAMPLE/scene.blood" ] || { echo "no examples/$EXAMPLE"; exit 1; }
 shopt -s nullglob
-FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav)
+FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf)
 SDK="$(cygpath -m "$ANDROID_HOME" 2>/dev/null || echo "$ANDROID_HOME")"
 LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin)"
 TOOLS="$SDK/build-tools/36.0.0"

@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The pause button, the wooden sign that drops down with the choices, and the first hint.
+namespace farm.menu;
+
+/// `drop` runs from zero, out of sight, to one, hanging still. `held` is the part under `finger`.
+@repr(C) @derive(Copy)
+pub struct Menu { open: u32, drop: f32, held: u32, finger: u32, volume: f32, turkish: u32, hint: f32, touch: u32 }
+
+const NOTHING: u32 = 0
+const PAUSE: u32 = 1
+const RESUME: u32 = 2
+const VOLUME: u32 = 3
+const ENGLISH: u32 = 4
+const TURKISH: u32 = 5
+const SIGN: u32 = 6
+
+/// Colours by the job they do.
+const PAPER: engine.space.V4 = engine.space.V4 { x: 1.0, y: 0.953, z: 0.863, w: 1.0 }
+const TROUGH: engine.space.V4 = engine.space.V4 { x: 0.89, y: 0.812, z: 0.659, w: 1.0 }
+const WOOD: engine.space.V4 = engine.space.V4 { x: 0.42, y: 0.271, z: 0.157, w: 1.0 }
+const ROPE: engine.space.V4 = engine.space.V4 { x: 0.792, y: 0.643, z: 0.416, w: 1.0 }
+const INK: engine.space.V4 = engine.space.V4 { x: 0.231, y: 0.165, z: 0.118, w: 1.0 }
+const ACTION: engine.space.V4 = engine.space.V4 { x: 0.757, y: 0.271, z: 0.184, w: 1.0 }
+const ACTION_EDGE: engine.space.V4 = engine.space.V4 { x: 0.576, y: 0.188, z: 0.122, w: 1.0 }
+const ON_ACTION: engine.space.V4 = engine.space.V4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+const DUSK: engine.space.V4 = engine.space.V4 { x: 0.165, y: 0.11, z: 0.071, w: 0.45 }
+const NIGHT: engine.space.V4 = engine.space.V4 { x: 0.165, y: 0.11, z: 0.071, w: 0.82 }
+
+const WIDE: f32 = 0.80
+const HIGH: f32 = 0.72
+
+pub fn start(touch: u32, turkish: bool) -> Menu {
+    Menu { open: 0, drop: 0.0, held: NOTHING, finger: 0, volume: 0.7, turkish: if turkish { 1 } else { 0 }, hint: 1.0, touch }
+}
+
+fn say(m: Menu, move english: str, move turkish: str) -> str { if m.turkish == 1 { turkish } else { english } }
+
+/// Sizes below are for a wide screen; a tall one shrinks them all until the sign fits.
+fn unit(aspect: f32) -> f32 {
+    let fit = aspect / (WIDE + 0.08)
+    if fit < 1.0 { fit } else { 1.0 }
+}
+
+/// A box on the sign, measured from the sign's own corner.
+fn on_sign(m: Menu, aspect: f32, x: f32, y: f32, wide: f32, high: f32) -> engine.ui.Rect {
+    let k = unit(aspect)
+    // Falls fast and settles softly.
+    let rest = 1.0 - m.drop
+    let up = rest * rest * rest * (0.5 + HIGH * k)
+    engine.ui.rect(aspect * 0.5 + (x - WIDE * 0.5) * k, 0.5 - HIGH * 0.5 * k - up + y * k, wide * k, high * k)
+}
+
+/// Where each part is. `scene.blood` never needs it; touch and drawing share it.
+fn place(m: Menu, part: u32, aspect: f32) -> engine.ui.Rect {
+    let k = unit(aspect)
+    match part {
+        PAUSE => engine.ui.rect(aspect - 0.18 * k, 0.05 * k, 0.13 * k, 0.13 * k),
+        RESUME => on_sign(m, aspect, 0.08, 0.20, 0.64, 0.135),
+        VOLUME => on_sign(m, aspect, 0.35, 0.385, 0.37, 0.10),
+        ENGLISH => on_sign(m, aspect, 0.35, 0.53, 0.185, 0.11),
+        TURKISH => on_sign(m, aspect, 0.535, 0.53, 0.185, 0.11),
+        _ => on_sign(m, aspect, 0.0, 0.0, WIDE, HIGH),
+    }
+}
+
+/// The knob stays inside the track, half its width from the ends.
+const KNOB: f32 = 0.035
+
+fn slide(mut m: Menu, x: f32, aspect: f32) {
+    let r = place(m, VOLUME, aspect)
+    let k = KNOB * unit(aspect)
+    let v = (x - r.x - k) / (r.wide - 2.0 * k)
+    m.volume = if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
+}
+
+pub fn toggle(mut m: Menu) {
+    m.open = 1 - m.open
+    m.held = NOTHING
+}
+
+/// Lets go of everything, for when the window is lost.
+pub fn release(mut m: Menu) { m.held = NOTHING }
+
+/// Takes a finger event. Returns whether the game must not see it.
+pub fn pointer(mut m: Menu, id: u32, phase: u32, x: f32, y: f32, aspect: f32) -> bool {
+    if phase == engine.orbit.DOWN {
+        if m.held != NOTHING { return true }
+        let parts = if m.open == 1 { [RESUME, VOLUME, ENGLISH, TURKISH] } else { [PAUSE, PAUSE, PAUSE, PAUSE] }
+        for part in parts {
+            if !engine.ui.holds(place(m, part, aspect), x, y) { continue }
+            m.held = part
+            m.finger = id
+            if part == VOLUME { slide(mut m, x, aspect) }
+            return true
+        }
+        return m.open == 1
+    }
+    if m.held == NOTHING || m.finger != id { return m.open == 1 }
+    let part = m.held
+    if part == VOLUME { slide(mut m, x, aspect) }
+    if phase == engine.orbit.UP {
+        m.held = NOTHING
+        // Sliding off a button before letting go takes the touch back.
+        if engine.ui.holds(engine.ui.grown(place(m, part, aspect), 0.02), x, y) {
+            if part == PAUSE || part == RESUME { toggle(mut m) }
+            if part == ENGLISH { m.turkish = 0 }
+            if part == TURKISH { m.turkish = 1 }
+        }
+    }
+    true
+}
+
+/// Moves the sign, and fades the hint once the player has walked a little.
+pub fn step(mut m: Menu, dt: f32, walking: bool) {
+    let to = if m.open == 1 { m.drop + dt / 0.45 } else { m.drop - dt / 0.25 }
+    m.drop = if to < 0.0 { 0.0 } else if to > 1.0 { 1.0 } else { to }
+    if m.open == 0 && walking && m.hint > 0.0 { m.hint = m.hint - dt / 1.5 }
+}
+
+fn chosen(mut out: [engine.ui.Quad], mut n: u64, font: [engine.font.Glyph], r: engine.ui.Rect, text: str, on: bool, k: f32) {
+    if on { engine.ui.plate(mut out, mut n, engine.ui.grown(r, -0.01 * k), r.high, WOOD) }
+    engine.ui.line(mut out, mut n, font, text, r.x + r.wide * 0.5, r.y + r.high * 0.5, 0.042 * k, engine.ui.MIDDLE, if on { PAPER } else { INK })
+}
+
+pub fn draw(m: Menu, font: [engine.font.Glyph], aspect: f32, mut out: [engine.ui.Quad], mut n: u64) {
+    let k = unit(aspect)
+    if m.hint > 0.0 && m.drop == 0.0 {
+        let text = if m.touch == 1 {
+            say(m, "Walk with your left thumb, look around with your right", "Sol başparmağınla yürü, sağınla etrafa bak")
+        } else { say(m, "Walk with W A S D, drag to look around", "W A S D ile yürü, sürükleyerek etrafa bak") }
+        let size = 0.052 * k
+        // Beside the pause button on a wide screen, below it on a tall one.
+        let tall = aspect < 1.2
+        let most = if tall { aspect * 0.80 } else { aspect - 0.56 }
+        let count = engine.ui.lines(font, text, size, most)
+        let wide = if count > 1 { most } else { engine.ui.width(font, text, size) }
+        let r = engine.ui.rect((aspect - wide) * 0.5 - 0.04 * k, if tall { 0.24 * k } else { 0.05f32 }, wide + 0.08 * k, engine.ui.height(count, size) + 0.05 * k)
+        let show = if m.hint > 1.0 { 1.0 } else { m.hint }
+        engine.ui.plate(mut out, mut n, r, 0.055 * k, engine.ui.faded(NIGHT, show))
+        engine.ui.block(mut out, mut n, font, text, aspect * 0.5, r.y + 0.025 * k, size, most, engine.ui.faded(PAPER, show))
+    }
+    if m.drop < 1.0 {
+        let r = place(m, PAUSE, aspect)
+        let show = 1.0 - m.drop
+        let r = if m.held == PAUSE { engine.ui.grown(r, -0.006 * k) } else { r }
+        engine.ui.plate(mut out, mut n, r, r.wide, engine.ui.faded(WOOD, show))
+        engine.ui.plate(mut out, mut n, engine.ui.grown(r, -0.011 * k), r.wide, engine.ui.faded(PAPER, show))
+        for x in [-0.019f32, 0.019] {
+            engine.ui.plate(mut out, mut n, engine.ui.rect(r.x + r.wide * 0.5 + (x - 0.0085) * k, r.y + r.high * 0.5 - 0.0225 * k, 0.017 * k, 0.045 * k), 0.006 * k, engine.ui.faded(WOOD, show))
+        }
+    }
+    if m.drop == 0.0 { return }
+
+    engine.ui.plate(mut out, mut n, engine.ui.rect(0.0, 0.0, aspect, 1.0), 0.0, engine.ui.faded(DUSK, m.drop))
+    let sign = place(m, SIGN, aspect)
+    for x in [0.30f32, 0.48] {
+        let top = engine.ui.rect(sign.x + x * k, -0.1, 0.02 * k, sign.y + 0.1 + 0.03 * k)
+        if top.high > 0.0 { engine.ui.plate(mut out, mut n, top, 0.01 * k, ROPE) }
+    }
+    engine.ui.shadow(mut out, mut n, engine.ui.rect(sign.x, sign.y + 0.025 * k, sign.wide, sign.high), 0.07 * k, 0.05 * k, engine.ui.faded(NIGHT, 0.6))
+    engine.ui.plate(mut out, mut n, sign, 0.07 * k, WOOD)
+    engine.ui.plate(mut out, mut n, engine.ui.grown(sign, -0.025 * k), 0.048 * k, PAPER)
+    engine.ui.line(mut out, mut n, font, say(m, "Taking a break", "Mola"), aspect * 0.5, sign.y + 0.115 * k, 0.095 * k, engine.ui.MIDDLE, INK)
+
+    // The button's lower edge shows until a finger pushes it down.
+    let r = place(m, RESUME, aspect)
+    let push = if m.held == RESUME { 0.010 * k } else { 0.0f32 }
+    engine.ui.plate(mut out, mut n, r, r.high, ACTION_EDGE)
+    let face = engine.ui.rect(r.x, r.y + push, r.wide, r.high - 0.012 * k)
+    engine.ui.plate(mut out, mut n, face, face.high, ACTION)
+    engine.ui.line(mut out, mut n, font, say(m, "Keep walking", "Devam et"), aspect * 0.5, face.y + face.high * 0.5, 0.062 * k, engine.ui.MIDDLE, ON_ACTION)
+
+    let r = place(m, VOLUME, aspect)
+    let y = r.y + r.high * 0.5
+    engine.ui.line(mut out, mut n, font, say(m, "Sound", "Ses"), sign.x + 0.08 * k, y, 0.052 * k, engine.ui.LEFT, INK)
+    let knob = r.x + KNOB * k + (r.wide - 2.0 * KNOB * k) * m.volume
+    engine.ui.plate(mut out, mut n, engine.ui.rect(r.x, y - 0.015 * k, r.wide, 0.03 * k), 0.015 * k, TROUGH)
+    engine.ui.plate(mut out, mut n, engine.ui.rect(r.x, y - 0.015 * k, knob - r.x, 0.03 * k), 0.015 * k, WOOD)
+    let big = if m.held == VOLUME { KNOB * 1.2 * k } else { KNOB * k }
+    engine.ui.circle(mut out, mut n, knob, y, big, WOOD)
+    engine.ui.circle(mut out, mut n, knob, y, big - 0.012 * k, PAPER)
+
+    let a = place(m, ENGLISH, aspect)
+    let b = place(m, TURKISH, aspect)
+    engine.ui.line(mut out, mut n, font, say(m, "Language", "Dil"), sign.x + 0.08 * k, a.y + a.high * 0.5, 0.052 * k, engine.ui.LEFT, INK)
+    engine.ui.plate(mut out, mut n, engine.ui.rect(a.x, a.y, a.wide + b.wide, a.high), a.high, TROUGH)
+    // Each language is named in itself, so nobody gets stuck in one they cannot read.
+    chosen(mut out, mut n, font, a, "English", m.turkish == 0, k)
+    chosen(mut out, mut n, font, b, "Türkçe", m.turkish == 1, k)
+}
+
+priv fn press(mut m: Menu, part: u32, aspect: f32) {
+    let r = place(m, part, aspect)
+    assert pointer(mut m, 3, 0, r.x + r.wide * 0.5, r.y + r.high * 0.5, aspect)
+    assert pointer(mut m, 3, 2, r.x + r.wide * 0.5, r.y + r.high * 0.5, aspect)
+}
+
+test "the menu opens, changes the language and the sound, and closes, on wide and tall screens" {
+    for aspect in [2.2f32, 1.5, 0.45] {
+        let m = start(1, false)
+        assert !pointer(mut m, 1, 0, aspect * 0.2, 0.8, aspect)
+        press(mut m, PAUSE, aspect)
+        assert m.open == 1
+        for _ in 0..60 { step(mut m, 1.0 / 60.0, false) }
+        assert m.drop == 1.0
+        press(mut m, TURKISH, aspect)
+        assert m.turkish == 1
+        press(mut m, VOLUME, aspect)
+        assert (m.volume - 0.5).abs() < 0.01
+        // Anywhere else is swallowed too, so nobody walks behind the sign.
+        assert pointer(mut m, 1, 0, 0.01, 0.99, aspect)
+        press(mut m, RESUME, aspect)
+        assert m.open == 0
+    }
+}
+
+test "every part lies on the sign, and the sign on the screen" {
+    for aspect in [2.2f32, 1.33, 1.0, 0.45] {
+        let m = start(1, false)
+        m.drop = 1.0
+        let sign = place(m, SIGN, aspect)
+        assert sign.x > 0.0 && sign.y > 0.0 && sign.x + sign.wide < aspect && sign.y + sign.high < 1.0
+        for part in [RESUME, VOLUME, ENGLISH, TURKISH] {
+            let r = place(m, part, aspect)
+            assert engine.ui.holds(sign, r.x, r.y) && engine.ui.holds(sign, r.x + r.wide, r.y + r.high)
+        }
+    }
+}
+
+test "sliding off a button takes the touch back, and the volume follows a finger past its end" {
+    let m = start(1, false)
+    toggle(mut m)
+    m.drop = 1.0
+    let r = place(m, RESUME, 2.0)
+    assert pointer(mut m, 0, 0, r.x + 0.1, r.y + 0.05, 2.0)
+    assert pointer(mut m, 0, 2, r.x + 0.1, r.y + 0.5, 2.0)
+    assert m.open == 1
+    let v = place(m, VOLUME, 2.0)
+    assert pointer(mut m, 0, 0, v.x + 0.1, v.y + 0.05, 2.0)
+    assert pointer(mut m, 0, 1, v.x + 5.0, v.y + 0.05, 2.0)
+    assert m.volume == 1.0
+}

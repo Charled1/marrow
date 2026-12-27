@@ -2,6 +2,8 @@
 
 [![test](https://github.com/Charled1/blood-engine/actions/workflows/test.yml/badge.svg)](https://github.com/Charled1/blood-engine/actions/workflows/test.yml)
 
+[![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/claventoffh)
+
 **An open-source 3D game engine written in the [Blood programming language](https://blood-lang.org), for Android and Windows.**
 
 ![A farmer in front of a house and trees, drawn by blood-engine on Windows](docs/scene.png)
@@ -11,7 +13,7 @@ A game is one Blood file and a folder of models and sounds. The same code runs o
 ## Three questions first
 
 **Why not Unity or Godot?** If you want to ship a game this year, use them. This is for people who want an engine
-they can read in an afternoon and change without asking anyone: about 2,300 lines of Blood, 1,000 lines of C, no
+they can read in an afternoon and change without asking anyone: about 3,200 lines of Blood, 1,200 lines of C, no
 editor to install, no account, and an Android app under 1 MB.
 
 **Why Blood?** It compiles to native code and has no garbage collector to pause a frame. A package declares what it may
@@ -19,20 +21,21 @@ touch, and the engine core declares *nothing*: the compiler refuses any file, ne
 the rules of a game testable without a screen.
 
 **What works today?** This whole chain, on one Android phone and on Windows: window, touch or keyboard, a game loop with a
-fixed step, animated characters, textures, shadows and sound. There is **no** text, menu, physics engine, saving or editor yet,
+fixed step, animated characters, textures, shadows, sound, text and a menu. There is **no** saving, physics engine or editor yet,
 interfaces change without notice, and Blood itself is pre-alpha.
 
 The name has nothing to do with the 1997 game *Blood* or its Build engine.
+
+![The pause menu of the farm example, a wooden sign on two ropes](docs/menu.png)
 
 ## Where it is going
 
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-1. Text and a simple interface
-2. Saving
-3. A small playable game made with the engine
-4. A scene editor, and tools that bring existing 3D projects over
+1. Saving
+2. A small playable game made with the engine
+3. A scene editor, and tools that bring existing 3D projects over
 
 ## What works in detail
 
@@ -48,7 +51,9 @@ can build a real 3D phone game with. C stays only where the operating system and
 | Camera | Follows the character; drag to turn, pinch or wheel to zoom; moves in when something blocks the view |
 | Light and shadow | One sun, sky light, distance haze; soft-edged shadows within 13 m of the character |
 | Sound | 16-bit `.wav`, 16 at once, with left and right, pitch and loops |
-| Text, menus, saving, physics | Not yet |
+| Text | Any TrueType font (`.ttf`), sharp at every size; Latin letters with accents, line breaks. No other scripts and no kerning |
+| Interface | Rounded plates, shadows, buttons, a slider and a choice; adapts to wide and tall screens. The example is in English and Turkish |
+| Saving, physics | Not yet |
 | Linux, macOS, iOS, web | Not supported |
 
 ## Quick start
@@ -73,14 +78,14 @@ moves. Copy the folder, replace `cube` in its files with your own name, and buil
 ```text
 examples/     Blood: one folder per game. scene.blood is the game, exports.blood the bridge to C.
    |
-core/         Blood: maths, camera, input, walking, animation, sound mixer, .glb, .png and .wav readers.
+core/         Blood: maths, camera, input, walking, animation, sound mixer, interface, .glb, .png, .wav and .ttf readers.
               Declares no capabilities and imports no C, so a new backend cannot break it.
    ^
 platform/     C: render/ (OpenGL) and sound/ are shared; android/ and windows/ own the window, input and speaker.
 ```
 
 `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
-character's bones and a list of *mesh, position, colour*; `engine_cues` returns the sounds to start. Replacing OpenGL, or
+character's bones and a list of *mesh, position, colour*; `engine_cues` returns the sounds to start. The interface is a second list, of flat rectangles and letters. Replacing OpenGL, or
 adding a system, means writing one folder in `platform/`.
 
 ## Use your own model
@@ -100,7 +105,7 @@ GitHub runs the core tests, builds both examples for both systems and feeds them
 
 ```sh
 blood check && blood lint && blood test --engine vm
-scripts/windows.sh farm --shot # threads, 102,500 damaged files, two pictures and their sound in build/windows
+scripts/windows.sh farm --shot # threads, 100,000 damaged files, three pictures and their sound in build/windows
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory
 ```
 
@@ -114,6 +119,10 @@ scripts/lifecycle.sh           # on a phone: background and reopen 20 times, wat
 
 **Why Blood?** To see how far a young language without a garbage collector can carry a real engine on a phone.
 
+## Support
+
+The engine is free and stays free. If you like where it is going, you can [buy me a coffee](https://buymeacoffee.com/claventoffh).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should read [AGENTS.md](AGENTS.md) first.
@@ -121,3 +130,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should read [AGENTS.md](AG
 ## License
 
 [Mozilla Public License 2.0](LICENSE). The licence does not grant rights to the project's name or logo.
+
+The font in `examples/farm/fonts` is a part of [Baloo 2](https://github.com/EkType/Baloo2) by its project authors, under the [SIL Open Font License](examples/farm/fonts/OFL.txt).

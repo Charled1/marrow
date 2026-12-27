@@ -12,29 +12,22 @@ pub struct Vertex {
 @repr(C) @derive(Copy)
 pub struct Size { width: u32, height: u32 }
 
-/// How the renderer treats a mesh: lit, solid and throwing a shadow, or a see-through mark on the
-/// screen, where the matrix goes straight to clip space.
-pub const SOLID: u32 = 0
-pub const SCREEN: u32 = 1
-
 /// One mesh to draw this frame. `tint` multiplies the vertex colours. `skinned` is 1 when the mesh
 /// follows this frame's joints.
 @repr(C)
-pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, alpha: f32, mesh: u32, kind: u32, skinned: u32 }
+pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32 }
 
-/// The camera, the light's view for the shadow map, and the direction towards the light.
+/// The camera, the light's view for the shadow map, the direction towards the light, and how many
+/// quads of the interface the scene wrote.
 @repr(C)
-pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3 }
+pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3, quads: u32 }
 
 /// Width of the shadow map in texels. The renderer asks for it.
 pub const SHADE_SIZE: u32 = 2048
 
 /// The built-in meshes. A game's model files are numbered from `MODELS` on.
 pub const CUBE: u32 = 0
-pub const DISC: u32 = 1
-pub const MODELS: u32 = 2
-
-const TURN: f32 = 6.2831855
+pub const MODELS: u32 = 1
 
 fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
@@ -74,46 +67,20 @@ fn cube(mut out: [Vertex]) -> u64 {
     square(mut out, n, engine.space.scale(z, -1.0), y, x, white)
 }
 
-const SIDES: u64 = 40
-
-/// A flat circle of radius one, facing +Z.
-fn disc(mut out: [Vertex]) -> u64 {
-    let normal = v3(0.0, 0.0, 1.0)
-    let color = v3(1.0, 1.0, 1.0)
-    for i in 0..SIDES {
-        let a = TURN * i.to_f32() / SIDES.to_f32()
-        let b = TURN * (i + 1).to_f32() / SIDES.to_f32()
-        out[i * 3] = corner(v3(0.0, 0.0, 0.0), normal, color)
-        out[i * 3 + 1] = corner(v3(a.cos(), a.sin(), 0.0), normal, color)
-        out[i * 3 + 2] = corner(v3(b.cos(), b.sin(), 0.0), normal, color)
-    }
-    SIDES * 3
-}
-
 /// Writes built-in mesh `id` and returns its vertex count, or zero past the last one or if `out` is short.
 pub fn mesh(id: u32, mut out: [Vertex]) -> u32 {
-    if id == DISC && out.len() >= SIDES * 3 { return disc(mut out).to_u32() }
     if id == CUBE && out.len() >= 36 { return cube(mut out).to_u32() }
     0
 }
 
 /// A mesh standing at `at`, turned around the up axis.
 pub fn thing(mesh: u32, at: engine.space.V3, angle: f32, size: f32) -> Draw {
-    Draw { model: engine.space.place(at, angle, size), tint: v3(1.0, 1.0, 1.0), alpha: 1.0, mesh, kind: SOLID, skinned: 0 }
+    Draw { model: engine.space.place(at, angle, size), tint: v3(1.0, 1.0, 1.0), mesh, skinned: 0 }
 }
 
 /// The built-in cube in one colour.
 pub fn box(at: engine.space.V3, angle: f32, size: f32, tint: engine.space.V3) -> Draw {
-    Draw { model: engine.space.place(at, angle, size), tint, alpha: 1.0, mesh: CUBE, kind: SOLID, skinned: 0 }
-}
-
-/// A circle on the screen. Position and radius are in screen heights, from the top left.
-pub fn dot(x: f32, y: f32, radius: f32, alpha: f32, aspect: f32) -> Draw {
-    let m = engine.space.Mat4 {
-        a: engine.space.v4(radius * 2.0 / aspect, 0.0, 0.0, 0.0), b: engine.space.v4(0.0, radius * 2.0, 0.0, 0.0),
-        c: engine.space.v4(0.0, 0.0, 1.0, 0.0), d: engine.space.v4(x / aspect * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0),
-    }
-    Draw { model: m, tint: v3(1.0, 1.0, 1.0), alpha, mesh: DISC, kind: SCREEN, skinned: 0 }
+    Draw { model: engine.space.place(at, angle, size), tint, mesh: CUBE, skinned: 0 }
 }
 
 /// The camera at `eye`, with shadows drawn within `reach` of `around`.
@@ -122,7 +89,7 @@ pub fn view(eye: engine.space.V3, target: engine.space.V3, aspect: f32, light: e
     View {
         clip: engine.space.mul(lens, engine.space.look_at(eye, target)),
         shade: engine.space.sun_view(around, light, reach, SHADE_SIZE.to_f32()),
-        eye, light,
+        eye, light, quads: 0,
     }
 }
 

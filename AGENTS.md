@@ -12,3 +12,4 @@
 - Blood closures that capture cannot be stored in a variable; write a small `fn`.
 - `platform/windows/crt/crt.c` replaces the Visual C++ runtime. The thread-local start marker must stay in plain `.tls`.
 - Never report a platform as working without running it. The commands are in the README under "Tests".
+- Text on screen needs every language the example has, and a font that holds its letters. Look at a wide and a tall screen.

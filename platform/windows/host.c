@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Windows host: owns the window, the mouse and OpenGL. All scene logic lives in the Blood core.
-// `host.exe --shot out.bmp [drag_x drag_y zoom walk_x walk_y frames]` turns the camera,
-// walks for `frames` sixtieths of a second, saves the picture
+// `host.exe --shot out.bmp [drag_x drag_y zoom walk_x walk_y frames [menu]]` turns the camera,
+// walks for `frames` sixtieths of a second, with `menu` opens it, saves the picture
 // and `out.wav` beside it, then exits.
 #include <windows.h>
 #include <windowsx.h>
@@ -28,6 +28,13 @@ static void keys(void) {
     engine_keys(scene, (float)(held('D', VK_RIGHT) - held('A', VK_LEFT)), (float)(held('S', VK_DOWN) - held('W', VK_UP)));
 }
 
+// The two letters of the player's language.
+static uint32_t language(void) {
+    char name[16] = "en";
+    GetLocaleInfoA(LOCALE_USER_DEFAULT, 0x59 /* LOCALE_SISO639LANGNAME */, name, sizeof name);
+    return (uint32_t)(unsigned char)name[0] << 8 | (unsigned char)name[1];
+}
+
 static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
     case WM_LBUTTONDOWN: SetCapture(window); pointer(0, l); return 0;
@@ -36,6 +43,8 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l
     case WM_CAPTURECHANGED: engine_release(scene); return 0;
     case WM_MOUSEWHEEL: engine_zoom(scene, powf(1.12f, (float)GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA)); return 0;
     case WM_KEYDOWN:
+        if (w == VK_ESCAPE && !(l & 1 << 30)) engine_back(scene);
+        /* fall through */
     case WM_KEYUP: keys(); return 0;
     case WM_KILLFOCUS: if (!posing) engine_release(scene); return 0;
     case WM_SIZE: width = LOWORD(l); height = HIWORD(l); return 0;
@@ -138,15 +147,16 @@ int main(int argc, char **argv) {
     posing = shot != NULL;
     scene = malloc((size_t)engine_state_size());
     if (!scene) return 1;
-    engine_open(scene, 0);
-    if (shot && argc == 9) {
+    engine_open(scene, 0, language());
+    if (shot && argc >= 9) {
         engine_pointer(scene, 0, 0, 5, 0);
         engine_pointer(scene, 0, 1, 5 + (float)atof(argv[3]), (float)atof(argv[4]));
         engine_pointer(scene, 0, 2, 5 + (float)atof(argv[3]), (float)atof(argv[4]));
         engine_zoom(scene, (float)atof(argv[5]));
         engine_keys(scene, (float)atof(argv[6]), (float)atof(argv[7]));
     }
-    int frames = shot && argc == 9 ? atoi(argv[8]) : 60, result = 0;
+    if (shot && argc == 10) engine_back(scene);
+    int frames = shot && argc >= 9 ? atoi(argv[8]) : 60, result = 0;
     if (render_trapped("start", error, sizeof error) || !render_open(read_asset, NULL, error, sizeof error)) running = 0, result = 1;
     if (running && !sound_open(read_asset, NULL, 48000, error, sizeof error)) running = 0, result = 1;
     HANDLE ready = CreateEventA(NULL, FALSE, FALSE, NULL), player = NULL;

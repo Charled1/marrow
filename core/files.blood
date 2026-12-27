@@ -47,6 +47,14 @@ pub fn rig(file: [u8], mut rig: engine.rig.Rig, mut out: [engine.space.Mat4]) ->
     }
 }
 
+/// Reads a `.ttf` file into letters and the picture that holds them. Returns the number of letters,
+/// or an error like `model`.
+pub fn font(file: [u8], mut out: [engine.font.Glyph], mut picture: [u8]) -> i32 {
+    try { engine.font.read(file, mut out, mut picture)?.to_i32() } catch {
+        engine.glb.Unsupported { at } => -100 - at.to_i32(),
+    }
+}
+
 /// Reads the `.wav` file into `out` and describes it in `about`, except for its place in
 /// the bank. Returns the number of samples, or an error like `model`.
 pub fn sound(file: [u8], mut about: engine.sound.Sound, loops: u32, mut out: [f32]) -> i32 {

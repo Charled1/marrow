@@ -8,6 +8,8 @@
 #define MAX_MESHES 32
 #define MAX_VERTICES 65536
 #define MAX_DRAWS 1024
+#define MAX_QUADS 1024
+#define MAX_GLYPHS 256
 #define MAX_POSES 8192
 #define MAX_PICTURES 16 // the same as PICTURES in core/glb.blood
 #define MAX_PARTS 32
@@ -19,10 +21,16 @@ static struct { GLuint array; GLsizei count; int parts; Part part[MAX_PARTS]; } 
 static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being loaded
 static uint32_t mesh_count;
 // `paint` draws the picture; `cast` only fills the shadow map with depth.
-typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, alpha, lit, skinned, joints, shade, shadow, picture; } Program;
+typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, skinned, joints, shade, shadow, picture; } Program;
 static Program paint, cast;
 static GLuint shadow_map, shadow_target;
 static GLsizei shadow_size;
+// `flat_program` draws the interface: rectangles and letters, all in one go.
+typedef engine_ui_Quad Quad;
+static GLuint flat_program, flat_array, flat_buffer, letters;
+static GLint flat_screen, flat_letters;
+static engine_font_Glyph glyphs[MAX_GLYPHS];
+static size_t glyph_count;
 static engine_rig_Rig rig;
 static engine_space_Mat4 baked[MAX_POSES];
 static size_t baked_count;
@@ -46,7 +54,7 @@ static const char *VERTEX = SHADER_HEADER
     "  gl_Position = clip * world;\n"
     "}\n";
 static const char *FRAGMENT = SHADER_HEADER
-    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; uniform float alpha, lit; out vec4 result;\n"
+    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; out vec4 result;\n"
     "float sunlight() {\n"
     "  vec2 edge = abs(v_shade.xy - 0.5) * 2.0;\n"
     "  float inside = 1.0 - smoothstep(0.85, 0.98, max(edge.x, edge.y));\n"
@@ -57,12 +65,40 @@ static const char *FRAGMENT = SHADER_HEADER
     "  return mix(1.0, sum * 0.25, inside);\n"
     "}\n"
     "void main() {\n"
-    "  if (lit < 0.5) { result = vec4(v_color, alpha); return; }\n"
     "  vec3 color = v_color * texture(picture, v_uv).rgb;\n"
     "  vec3 n = normalize(v_normal);\n"
     "  float light = max(dot(n, sun), 0.0) * sunlight() * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5);\n"
     "  float haze = smoothstep(18.0, 42.0, distance(eye, v_at));\n"
-    "  result = vec4(mix(color * light, sky, haze), alpha);\n"
+    "  result = vec4(mix(color * light, sky, haze), 1.0);\n"
+    "}\n";
+
+static const char *FLAT_VERTEX = SHADER_HEADER
+    "layout(location=0) in vec4 box; layout(location=1) in vec4 find; layout(location=2) in vec4 color; layout(location=3) in vec3 kind;\n"
+    "uniform vec2 screen; out vec2 v_at, v_uv; flat out vec2 v_half; flat out vec4 v_color; flat out vec3 v_kind;\n"
+    "void main() {\n"
+    "  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));\n"
+    "  // Everything below is in pixels, so edges are one pixel soft at any size.\n"
+    "  v_half = box.zw * 0.5 * screen.y; v_at = (corner * 2.0 - 1.0) * v_half; v_uv = find.xy + find.zw * corner;\n"
+    "  v_color = color; v_kind = vec3(kind.xy * screen.y, kind.z);\n"
+    "  vec2 p = (box.xy + box.zw * corner) * screen.y / screen;\n"
+    "  gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);\n"
+    "}\n";
+static const char *FLAT_FRAGMENT = SHADER_HEADER
+    "in vec2 v_at, v_uv; flat in vec2 v_half; flat in vec4 v_color; flat in vec3 v_kind; uniform sampler2D letters; out vec4 result;\n"
+    "void main() {\n"
+    "  float cover;\n"
+    "  vec2 across = fwidth(v_uv);\n"
+    "  if (v_kind.z > 0.5) {\n"
+    "    // The picture holds distances: 0.5 is the outline and one unit is ten texels.\n"
+    "    float sharp = max(10.0 / (across.x * float(textureSize(letters, 0).x)), 1.0);\n"
+    "    cover = clamp((texture(letters, v_uv).r - 0.5) * sharp + 0.5, 0.0, 1.0);\n"
+    "  } else {\n"
+    "    float radius = min(v_kind.x, min(v_half.x, v_half.y));\n"
+    "    vec2 q = abs(v_at) - v_half + radius;\n"
+    "    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n"
+    "    cover = v_kind.y > 0.0 ? smoothstep(0.0, 1.0, -d / (2.0 * v_kind.y)) : clamp(0.5 - d, 0.0, 1.0);\n"
+    "  }\n"
+    "  result = vec4(v_color.rgb, v_color.a * cover);\n"
     "}\n";
 
 static const char *DEPTH_ONLY = SHADER_HEADER "void main() {}\n";
@@ -85,15 +121,20 @@ static int attach(GLuint program, GLenum kind, const char *text, char *error, in
     return ok;
 }
 
-static int build(Program *p, const char *fragment, char *error, int size) {
-    p->id = glCreateProgram();
-    if (!attach(p->id, GL_VERTEX_SHADER, VERTEX, error, size) || !attach(p->id, GL_FRAGMENT_SHADER, fragment, error, size)) return 0;
-    glLinkProgram(p->id);
+static GLuint link(const char *vertex, const char *fragment, char *error, int size) {
+    GLuint id = glCreateProgram();
+    if (!attach(id, GL_VERTEX_SHADER, vertex, error, size) || !attach(id, GL_FRAGMENT_SHADER, fragment, error, size)) return 0;
+    glLinkProgram(id);
     GLint ok = 0;
-    glGetProgramiv(p->id, GL_LINK_STATUS, &ok);
-    if (!ok) { glGetProgramInfoLog(p->id, size, NULL, error); return 0; }
+    glGetProgramiv(id, GL_LINK_STATUS, &ok);
+    if (!ok) glGetProgramInfoLog(id, size, NULL, error);
+    return ok ? id : 0;
+}
+
+static int build(Program *p, const char *fragment, char *error, int size) {
+    if (!(p->id = link(VERTEX, fragment, error, size))) return 0;
 #define FIND(name) p->name = glGetUniformLocation(p->id, #name)
-    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(alpha); FIND(lit); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture);
+    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture);
 #undef FIND
     p->joints = glGetUniformLocation(p->id, "joints[0]");
     return 1;
@@ -205,6 +246,51 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     return count;
 }
 
+static int open_flat(ReadAsset read, void *host, char *error, int size) {
+    if (!(flat_program = link(FLAT_VERTEX, FLAT_FRAGMENT, error, size))) return 0;
+    flat_screen = glGetUniformLocation(flat_program, "screen");
+    flat_letters = glGetUniformLocation(flat_program, "letters");
+    glGenVertexArrays(1, &flat_array);
+    glBindVertexArray(flat_array);
+    glGenBuffers(1, &flat_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, flat_buffer);
+    const size_t offsets[] = {offsetof(Quad, x), offsetof(Quad, u), offsetof(Quad, color), offsetof(Quad, radius)};
+    for (GLuint i = 0; i < 4; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, i < 3 ? 4 : 3, GL_FLOAT, GL_FALSE, sizeof(Quad), (void *)offsets[i]);
+        glVertexAttribDivisor(i, 1);
+    }
+
+    char name[64];
+    letters = white;
+    glyph_count = 0;
+    uint32_t length = engine_font_asset((uint8_t *)name, sizeof name - 1), wide = engine_font_size();
+    if (render_trapped("engine_font_asset", error, size)) return 0;
+    if (!length) return 1; // a game without text
+    name[length] = 0;
+    size_t bytes = 0, room = (size_t)wide * wide;
+    unsigned char *file = read(host, name, &bytes), *pixels = malloc(room);
+    int32_t count = file && pixels ? engine_font(file, bytes, glyphs, MAX_GLYPHS, pixels, room) : -2;
+    int trapped = render_trapped(name, error, size);
+    if (!trapped && count > 0) {
+        glyph_count = (size_t)count;
+        glGenTextures(1, &letters);
+        glBindTexture(GL_TEXTURE_2D, letters);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, (GLsizei)wide, (GLsizei)wide, 0, GL_RED, GL_UNSIGNED_BYTE, pixels);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    } else if (!trapped) {
+        snprintf(error, size, "cannot use font %s (%d)", name, (int)count);
+    }
+    free(file);
+    free(pixels);
+    return !trapped && count > 0;
+}
+
 int render_open(ReadAsset read, void *host, char *error, int size) {
     if (!load_gl()) { snprintf(error, size, "this computer has no OpenGL 3.3"); return 0; }
     if (!build(&paint, FRAGMENT, error, size) || !build(&cast, DEPTH_ONLY, error, size) || !make_shadow_map(error, size)) return 0;
@@ -235,6 +321,7 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
         meshes[mesh_count].count = count;
     }
     free(vertices);
+    ok = ok && open_flat(read, host, error, size);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -263,12 +350,12 @@ static void use(const Program *p, const engine_space_Mat4 *clip, const engine_sp
 
 int render_frame(State *scene, float dt, int width, int height, char *error, int size) {
     static Draw draws[MAX_DRAWS];
+    static Quad quads[MAX_QUADS];
     static View view;
     static engine_space_Mat4 joints[MAX_JOINTS];
-    static const engine_space_Mat4 same = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
     // After a pause, continue from where the scene stopped.
-    uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, &rig, baked, baked_count, &view,
-                                  joints, MAX_JOINTS, draws, MAX_DRAWS);
+    uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, &rig, baked, baked_count,
+                                  glyphs, glyph_count, &view, joints, MAX_JOINTS, draws, MAX_DRAWS, quads, MAX_QUADS);
     if (render_trapped("engine_frame", error, size)) return 0;
 
     // First pass: what the sun sees. The slope offset hides the map's own steps.
@@ -282,7 +369,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glPolygonOffset(1.5f, 2.0f);
     use(&cast, &view.shade, joints);
     for (uint32_t i = 0; i < count; i++)
-        if (draws[i].kind == 0 && draws[i].mesh < mesh_count) draw_mesh(&cast, &draws[i]);
+        if (draws[i].mesh < mesh_count) draw_mesh(&cast, &draws[i]);
     glDisable(GL_POLYGON_OFFSET_FILL);
 
     // Second pass: the picture.
@@ -300,20 +387,23 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glUniform3fv(paint.eye, 1, &view.eye.x);
     glUniform3fv(paint.sun, 1, &view.light.x);
     glUniform3fv(paint.sky, 1, SKY);
-    glUniform1f(paint.lit, 1.0f);
-    glUniform1f(paint.alpha, 1.0f);
-    int on_screen = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if (draws[i].mesh >= mesh_count) continue;
-        int screen = draws[i].kind == 1;
-        if (screen != on_screen) {
-            on_screen = screen;
-            if (screen) { glEnable(GL_BLEND); glDisable(GL_DEPTH_TEST); } else { glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); }
-            glUniform1f(paint.lit, screen ? 0.0f : 1.0f);
-            glUniformMatrix4fv(paint.clip, 1, GL_FALSE, screen ? &same.a.x : &view.clip.a.x);
-        }
-        glUniform1f(paint.alpha, draws[i].alpha);
-        draw_mesh(&paint, &draws[i]);
+    for (uint32_t i = 0; i < count; i++)
+        if (draws[i].mesh < mesh_count) draw_mesh(&paint, &draws[i]);
+
+    // Third pass: the interface, in the order the scene wrote it.
+    if (view.quads) {
+        glEnable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glUseProgram(flat_program);
+        glUniform2f(flat_screen, (float)width, (float)height);
+        glUniform1i(flat_letters, 0);
+        glBindTexture(GL_TEXTURE_2D, letters);
+        glBindVertexArray(flat_array);
+        glBindBuffer(GL_ARRAY_BUFFER, flat_buffer);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(view.quads * sizeof(Quad)), quads, GL_STREAM_DRAW);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)view.quads);
+        glEnable(GL_CULL_FACE);
     }
     return 1;
 }
