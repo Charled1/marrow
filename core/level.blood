@@ -53,6 +53,36 @@ pub fn draw(things: [Thing], first: u32, mut out: [engine.draw.Draw], from: u32)
     n.to_u32()
 }
 
+/// Whether a thing stands between the two points, such as the camera and the character. It counts as an
+/// upright box around its middle, with these half sizes and heights at size one.
+pub fn between(t: Thing, wide: f32, deep: f32, low: f32, high: f32, from: engine.space.V3, to: engine.space.V3) -> bool {
+    let sin = t.angle.sin()
+    let cos = t.angle.cos()
+    let ax = (from.x - t.x) * cos - (from.z - t.z) * sin
+    let az = (from.x - t.x) * sin + (from.z - t.z) * cos
+    let bx = (to.x - t.x) * cos - (to.z - t.z) * sin
+    let bz = (to.x - t.x) * sin + (to.z - t.z) * cos
+    // The part of the way that is inside all three pairs of walls.
+    let enter = 0.0f32
+    let leave = 1.0f32
+    for (a, b, least, most) in [
+        (ax, bx, -wide * t.size, wide * t.size), (az, bz, -deep * t.size, deep * t.size),
+        (from.y - t.y, to.y - t.y, low * t.size, high * t.size),
+    ] {
+        let run = b - a
+        if run.abs() < 0.0001 {
+            if a < least || a > most { return false }
+            continue
+        }
+        let one = (least - a) / run
+        let two = (most - a) / run
+        let (first, last) = if one < two { (one, two) } else { (two, one) }
+        if first > enter { enter = first }
+        if last < leave { leave = last }
+    }
+    enter <= leave
+}
+
 /// Writes a number as source, with up to four digits after the point.
 pub fn number(mut s: str, x: f32) {
     let part = ""
@@ -311,4 +341,25 @@ test "hills with a tree on them are ground, a house is not" {
     // Large, but nothing stands in it; and small with something in it, like a table.
     assert !ground(hills, block(1.0, 30.0), [hills, tree]) && !ground(hills, block(6.0, 6.0), [hills])
     assert !ground(hills, block(2.4, 2.4), [hills, tree])
+}
+
+test "a thing between two points is found, turned and resized as it is" {
+    let t = Thing { model: 0, x: 2.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0 }
+    let left = engine.space.v3(0.0, 1.0, 0.0)
+    let right = engine.space.v3(4.0, 1.0, 0.0)
+    assert between(t, 0.5, 0.5, 0.0, 2.0, left, right)
+    // Beside it, over it, and with the thing behind the second point.
+    assert !between(t, 0.5, 0.5, 0.0, 2.0, engine.space.v3(0.0, 1.0, 1.0), engine.space.v3(4.0, 1.0, 1.0))
+    assert !between(t, 0.5, 0.5, 0.0, 0.8, left, right)
+    assert !between(t, 0.5, 0.5, 0.0, 2.0, left, engine.space.v3(1.0, 1.0, 0.0))
+    // From within it, and at twice the size.
+    assert between(t, 0.5, 0.5, 0.0, 2.0, engine.space.v3(2.0, 1.0, 0.0), right)
+    t.size = 2.0
+    assert between(t, 0.6, 0.6, 0.0, 2.0, engine.space.v3(0.0, 1.0, 1.0), engine.space.v3(4.0, 1.0, 1.0))
+    // A long box along x turned by an eighth reaches up on the side that `place` turns it to.
+    t = Thing { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.7853982, size: 1.0 }
+    let corner = engine.space.apply(engine.space.place(engine.space.v3(0.0, 0.0, 0.0), t.angle, 1.0), engine.space.v4(3.0, 1.0, 0.0, 1.0))
+    let over = engine.space.v3(corner.x, 5.0, corner.z)
+    assert between(t, 3.2, 0.2, 0.0, 2.0, over, engine.space.v3(corner.x, 1.0, corner.z))
+    assert !between(t, 3.2, 0.2, 0.0, 2.0, engine.space.v3(corner.x, 5.0, 0.0 - corner.z), engine.space.v3(corner.x, 1.0, 0.0 - corner.z))
 }

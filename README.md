@@ -66,7 +66,7 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Skeletal animation | One character, up to 32 bones, blends between an `idle` and a `walk` clip |
 | Walking | Touch stick or WASD; slides along whatever stands in the way, on flat ground |
 | Collision | A thing placed in a level is solid as well: one circle or box for each model, measured by the converter and the editor or written by hand |
-| Camera | Follows the character; drag to turn, pinch or wheel to zoom; moves in when something blocks the view |
+| Camera | Follows the character; drag to turn, pinch or wheel to zoom; a game leaves out what blocks the view, and its shadow stays |
 | Light and shadow | One sun, sky light, distance haze; soft-edged shadows within 13 m of the character |
 | Sound | 16-bit `.wav`, 16 at once, with left and right, pitch and loops |
 | Text | Any TrueType font (`.ttf`), sharp at every size; Latin letters with accents, line breaks. No other scripts and no kerning |

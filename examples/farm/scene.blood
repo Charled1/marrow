@@ -254,18 +254,16 @@ fn birds(mut s: State, dt: f32) {
     hear(mut s.ear, BIRD + (chance(mut s.ear) * 2.0).to_u32(), loud * (1.0 - 0.6 * side), loud * (1.0 + 0.6 * side), 0.9 + 0.2 * chance(mut s.ear))
 }
 
-/// Where the camera is, no farther than the first tree or house in the way.
+/// Where the camera is. It keeps its distance; what gets in the way is left out, see `hides`.
 fn camera(s: State, target: engine.space.V3) -> engine.space.V3 {
-    let way = engine.orbit.away(s.orbit)
-    let far = s.orbit.distance
-    // A ball around the crown of each tree, and one around the house. Crates are too low to hide anyone.
-    for t in THINGS {
-        let model = t.model + engine.draw.MODELS
-        if model != TREE && model != HOUSE { continue }
-        let (high, radius) = if model == TREE { (1.55f32, 1.0f32) } else { (1.28f32, 2.0f32) }
-        far = engine.orbit.before_ball(target, way, far, v3(t.x, high * t.size, t.z), radius * t.size)
-    }
-    engine.space.add(target, engine.space.scale(way, far))
+    engine.space.add(target, engine.space.scale(engine.orbit.away(s.orbit), s.orbit.distance))
+}
+
+/// Whether a tree or the house hides the character from the camera.
+fn hides(t: engine.level.Thing, eye: engine.space.V3, target: engine.space.V3) -> bool {
+    let model = t.model + engine.draw.MODELS
+    if model == TREE { return engine.level.between(t, 1.0, 1.0, 0.7, 2.6, eye, target) }
+    model == HOUSE && engine.level.between(t, 1.55, 1.25, 0.0, 3.0, eye, target)
 }
 
 /// Moves the scene by `dt` seconds, then writes the camera, the character's joints and the draw
@@ -300,6 +298,9 @@ pub fn frame(
     out[1] = engine.draw.thing(PLAYER, v3(w.x, 0.0, w.z), w.facing, 1.0)
     out[1].skinned = 1
     let n = engine.level.draw(THINGS, engine.draw.MODELS, mut out, 2)
+    for i in 0..THINGS.len() {
+        if hides(THINGS[i], eye, target) { out[i + 2].hidden = 1 }
+    }
     let q = 0u64
     let mark = engine.ui.color(1.0, 1.0, 1.0, 0.22)
     let reach = engine.hands.REACH
@@ -346,6 +347,34 @@ test "a tree, the house and a crate stop the farmer, and the grass does not" {
         w.z = z
         engine.level.avoid(mut w, THINGS, SOLIDS, 0.0)
         assert (w.x == x + 0.1 && w.z == z) == free
+    }
+}
+
+test "nothing stands between the camera and the farmer" {
+    let s = start(0, false)
+    let trees = 0i32
+    let houses = 0i32
+    for i in 0..THINGS.len() {
+        let t = THINGS[i]
+        for turn in 0..12 {
+            // Behind the thing as the camera sees it, as close as the farmer can get.
+            s.orbit.yaw = turn.to_f32() * TURN / 12.0
+            let w = engine.walker.start()
+            w.x = t.x - s.orbit.yaw.sin() * 0.6 * t.size
+            w.z = t.z - s.orbit.yaw.cos() * 0.6 * t.size
+            engine.level.avoid(mut w, THINGS, SOLIDS, 0.0)
+            let target = v3(w.x, 1.15, w.z)
+            if !hides(t, camera(s, target), target) { continue }
+            if t.model + engine.draw.MODELS == TREE { trees += 1 } else { houses += 1 }
+        }
+    }
+    // Every tree from every side; the ground and the crates never.
+    assert trees == 11 * 12 && houses > 0
+    // On open grass, and at the front door seen from the front, everything is there.
+    s.orbit.yaw = 0.35
+    for (x, z) in [(0.6f32, 3.4f32), (0.0, 1.1)] {
+        let target = v3(x, 1.15, z)
+        for t in THINGS { assert !hides(t, camera(s, target), target) }
     }
 }
 

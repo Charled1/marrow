@@ -473,7 +473,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glUniform3fv(paint.sky, 1, SKY);
     glUniform1f(paint.haze_end, view.haze);
     for (uint32_t i = 0; i < count; i++)
-        if (draws[i].mesh < mesh_count && in_view(&view.clip, &draws[i])) draw_mesh(&paint, &draws[i]);
+        if (!draws[i].hidden && draws[i].mesh < mesh_count && in_view(&view.clip, &draws[i])) draw_mesh(&paint, &draws[i]);
 
     // Third pass: the interface, in the order the scene wrote it.
     if (view.quads) {

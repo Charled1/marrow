@@ -13,9 +13,9 @@ pub struct Vertex {
 pub struct Size { width: u32, height: u32 }
 
 /// One mesh to draw this frame. `tint` multiplies the vertex colours. `skinned` is 1 when the mesh
-/// follows this frame's joints.
+/// follows this frame's joints. `hidden` is 1 for what only casts its shadow, such as a tree in front of the camera.
 @repr(C)
-pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32 }
+pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32, hidden: u32 }
 
 /// The camera, the light's view for the shadow map, the direction towards the light, how many quads of
 /// the interface the scene wrote, and the distance at which haze hides everything. The last `fronts` things
@@ -98,12 +98,12 @@ pub fn mesh(id: u32, mut out: [Vertex]) -> u32 {
 
 /// A mesh standing at `at`, turned around the up axis.
 pub fn thing(mesh: u32, at: engine.space.V3, angle: f32, size: f32) -> Draw {
-    Draw { model: engine.space.place(at, angle, size), tint: v3(1.0, 1.0, 1.0), mesh, skinned: 0 }
+    Draw { model: engine.space.place(at, angle, size), tint: v3(1.0, 1.0, 1.0), mesh, skinned: 0, hidden: 0 }
 }
 
 /// The built-in cube in one colour.
 pub fn box(at: engine.space.V3, angle: f32, size: f32, tint: engine.space.V3) -> Draw {
-    Draw { model: engine.space.place(at, angle, size), tint, mesh: CUBE, skinned: 0 }
+    Draw { model: engine.space.place(at, angle, size), tint, mesh: CUBE, skinned: 0, hidden: 0 }
 }
 
 /// How the camera sees: `angle` from the bottom of the picture to its top, and how far.
