@@ -70,9 +70,16 @@ pub fn place(at: V3, angle: f32, size: f32) -> Mat4 {
     Mat4 { a: v4(c, 0.0, -s, 0.0), b: v4(0.0, size, 0.0, 0.0), c: v4(s, 0.0, c, 0.0), d: v4(at.x, at.y, at.z, 1.0) }
 }
 
+/// The right hand of someone whose back points along `back`. Looking straight up or down, "up" does not
+/// say which way that is, so it is x.
+pub fn rightwards(back: V3) -> V3 {
+    let side = cross(v3(0.0, 1.0, 0.0), back)
+    if dot(side, side) > 0.000001 { unit(side) } else { v3(1.0, 0.0, 0.0) }
+}
+
 pub fn look_at(eye: V3, target: V3) -> Mat4 {
     let back = unit(sub(eye, target))
-    let right = unit(cross(v3(0.0, 1.0, 0.0), back))
+    let right = rightwards(back)
     let up = cross(back, right)
     Mat4 {
         a: v4(right.x, up.x, back.x, 0.0),
@@ -180,6 +187,14 @@ test "normals stay square to a stretched surface" {
     let along = apply(m, v4(1.0, -1.0, 0.0, 0.0))
     let normal = apply(normal_matrix(m), v4(1.0, 1.0, 0.0, 0.0))
     assert near_to(along.x * normal.x + along.y * normal.y, 0.0)
+}
+
+test "a sun straight above still casts a shadow map" {
+    let m = sun_view(v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), 10.0, 2048.0)
+    let a = apply(m, v4(5.0, 0.0, 0.0, 1.0))
+    let b = apply(m, v4(0.0, 0.0, 5.0, 1.0))
+    assert near_to(a.x.abs(), 0.5) && near_to(b.y.abs(), 0.5)
+    assert apply(m, v4(0.0, 3.0, 0.0, 1.0)).z < apply(m, v4(0.0, 0.0, 0.0, 1.0)).z
 }
 
 test "the sun sees higher things first and its map moves in whole texels" {

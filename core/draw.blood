@@ -108,7 +108,7 @@ pub fn view_through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspe
 /// The way from the eye through a point of the screen. `x` and `y` are in screen heights from the top left.
 fn through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspect: f32, x: f32, y: f32) -> engine.space.V3 {
     let ahead = engine.space.unit(engine.space.sub(target, eye))
-    let right = engine.space.unit(engine.space.cross(ahead, v3(0.0, 1.0, 0.0)))
+    let right = engine.space.rightwards(engine.space.scale(ahead, -1.0))
     let up = engine.space.cross(right, ahead)
     // The angle belongs to the shorter side of the screen, as in `engine.space.perspective`.
     let half = (l.angle * 0.5).tan() * (if aspect > 1.0 { 1.0 } else { 1.0 / aspect })
@@ -160,4 +160,12 @@ test "a touched place is drawn where the finger was, on wide and tall screens" {
         }
     }
     assert ground(NEARBY, eye, v3(0.0, 40.0, 0.0), 1.0, 0.5, 0.1, 0.0) is .None
+}
+
+test "a camera straight above sees and finds places too" {
+    let eye = v3(2.0, 20.0, 3.0)
+    let target = v3(2.0, 0.0, 3.0)
+    let .Some(p) = ground(NEARBY, eye, target, 1.5, 0.3, 0.8, 0.0) else { assert false; return }
+    let .Some((x, y)) = on_screen(view(eye, target, 1.5, v3(0.0, 1.0, 0.0), target, 5.0), 1.5, p) else { assert false; return }
+    assert (x - 0.3).abs() < 0.001 && (y - 0.8).abs() < 0.001
 }
