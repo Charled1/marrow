@@ -111,6 +111,16 @@ fn model(file: [u8]) -> Report fails { std.json.Bad, engine.glb.Unsupported } {
         clip(mut s, "walk", rig.walk)
         s.push(" A game can have one such character.\n")
     }
+    if !bones {
+        let solid = engine.level.measure(all[0..n], low.y, high.y, 1.0)
+        if solid.wide > 0.0 {
+            s.push("To make it solid in a list of `engine.level`, its shape is `")
+            engine.level.write_solid(mut s, solid)
+            s.push("`.\n")
+        } else {
+            s.push("Too low to stand in anyone's way.\n")
+        }
+    }
     let gone = lost(file)?
     if gone.len() > 0 { s.push("What will not be seen:\n$gone") }
     Report { good: true, text: s }

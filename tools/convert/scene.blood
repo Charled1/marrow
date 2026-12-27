@@ -18,11 +18,12 @@ const MARKS: u64 = 1000
 pub struct Refused { why: str }
 
 /// A model to write: `file` is a whole `.glb`.
-pub struct Model { name: str, file: Vec<u8>, triangles: u64 }
+pub struct Model { name: str, file: Vec<u8>, triangles: u64, solid: engine.level.Solid }
 
 pub struct Placed { name: str, thing: engine.level.Thing }
 
-pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked> }
+/// `ground` names the models that others stand in, so they do not block the way.
+pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, ground: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3>, marks: Vec<Marked> }
 
 pub struct Marked { name: str, mark: engine.level.Mark }
 
@@ -178,7 +179,7 @@ fn reach(all: [engine.draw.Vertex], from: u64) -> u64 {
 }
 
 /// Writes `piece` with only the pictures it uses.
-fn model(file: [u8], piece: [engine.draw.Vertex], move name: str) -> Model fails { std.json.Bad, engine.glb.Unsupported } {
+fn model(file: [u8], piece: [engine.draw.Vertex], move name: str, solid: engine.level.Solid) -> Model fails { std.json.Bad, engine.glb.Unsupported } {
     let used: Vec<u32> = []
     let places: Vec<(u64, u64)> = []
     let out: Vec<engine.draw.Vertex> = []
@@ -197,7 +198,7 @@ fn model(file: [u8], piece: [engine.draw.Vertex], move name: str) -> Model fails
         }
         out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image })
     }
-    Model { name, file: convert.write.glb(out, file, places), triangles: piece.len() / 3 }
+    Model { name, file: convert.write.glb(out, file, places), triangles: piece.len() / 3, solid }
 }
 
 /// Reads the default scene of a `.glb` file.
@@ -212,7 +213,7 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut seen, 0, mut visits)? }
 
     let kinds: Vec<Kind> = []
-    let out = Level { models: [], things: [], skinned: [], flat: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [] }
+    let out = Level { models: [], things: [], skinned: [], flat: [], ground: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun, marks: [] }
     // The bones of a skeleton are empty objects too, but no places.
     if doc.opt_field("skins")? is .None { out.marks = std.mem.take(mut seen.marks) }
     for f in seen.found {
@@ -244,7 +245,7 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
             while from < all.len() {
                 let to = reach(all, from)
                 let own = unused(out.models, name)
-                out.models.push(model(file, all[from..to], move own)?)
+                out.models.push(model(file, all[from..to], move own, engine.level.measure(all[from..to], low.y, high.y, size))?)
                 if out.models.len() > MODELS { fail Refused { why: "it has more than $MODELS different models. Join small ones that never move apart" } }
                 from = to
             }
@@ -264,6 +265,15 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
                 let z = if i & 4 == 0 { kind.low.z } else { kind.high.z }
                 grow(mut out.low, mut out.high, axis(engine.space.apply(stand, engine.space.v4(x, y, z, 1.0))))
             }
+        }
+    }
+    let all: Vec<engine.level.Thing> = []
+    for p in out.things { all.push(p.thing) }
+    for t in all {
+        let own = t.model.to_u64()
+        if engine.level.ground(t, out.models[own].solid, all) {
+            out.models[own].solid = engine.level.open()
+            out.ground.push(out.models[own].name.clone())
         }
     }
     out
@@ -289,6 +299,13 @@ pub fn source(level: Level, game: str, from: str) -> str {
         engine.level.write_thing(mut s, t, p.name)
     }
     s.push("]\n")
+    s.push("\n/// How each model stands in the way of a character, in the order of the files, measured from its triangles.\npub const SOLIDS: [engine.level.Solid; ${level.models.len()}] = [\n")
+    for m in level.models {
+        s.push("    ")
+        engine.level.write_solid(mut s, m.solid)
+        s.push(", // ${m.name}\n")
+    }
+    s.push("]\n")
     if level.camera is .Some(c) {
         s.push("\n/// The camera of the scene: where it stands, a point ahead of it, and its angle from bottom to top.\n")
         point(mut s, "EYE", c.eye)
@@ -308,7 +325,7 @@ pub fn source(level: Level, game: str, from: str) -> str {
         }
         s.push("]\n")
     }
-    s.push("\n/// Model files of the level; an empty name ends the list.\npub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { \"\" } }\n\n/// Adds the level to `out` from place `from` on. `first` is the number of its first model.\npub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }\n")
+    s.push("\n/// Model files of the level; an empty name ends the list.\npub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { \"\" } }\n\n/// Adds the level to `out` from place `from` on. `first` is the number of its first model.\npub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }\n\n/// Keeps a character out of the level's things. `floor` is the height it walks at.\npub fn avoid(mut w: engine.walker.Walker, floor: f32) { engine.level.avoid(mut w, THINGS, SOLIDS, floor) }\n")
     s
 }
 
