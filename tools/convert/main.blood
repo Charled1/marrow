@@ -173,9 +173,11 @@ fn import_scene(root: str, a: Bring) -> str needs { std.sys.Fs } fails { Stop } 
     s.push(".\n")
     let (across, deep) = (level.high.x - level.low.x, level.high.z - level.low.z)
     let wide = if across > deep { across } else { deep }
-    if wide > 120.0 { s.push("That is large: the camera sees 80 m and haze hides everything past 42 m. If the numbers look 100 times too big, the file is in centimetres.\n") }
+    if wide > 60.0 { s.push("That is large: `engine.draw.view` sees 80 m, and haze hides everything past 42 m. For a longer sight use `engine.draw.view_through` with a lens of its own. If the numbers look 100 times too big, the file is in centimetres.\n") }
     if wide < 1.0 { s.push("That is very small. The file may be in another unit.\n") }
     s.push("\nTo draw it, in scene.blood:\n1. Let `model_name` return `${a.game}.level.model_name(id)`. If the game has models of its own, keep those first and pass `id - their count`.\n2. In `frame`, after the game's own things, with `n` as their count:\n    n = ${a.game}.level.draw(engine.draw.MODELS, mut out, n)\n   Add the count of the game's own models to `engine.draw.MODELS`, and return `n`.\nPlaces for the game's rules, such as where the player starts, are in `THINGS`, with the object's name beside each.\n")
+    if level.camera is .Some(_) { s.push("\nThe scene's own camera is `EYE`, `AHEAD` and `ANGLE` in level.blood, for\n    engine.draw.view_through(engine.draw.Lens { angle: ${a.game}.level.ANGLE, far: 200.0, haze: 150.0 }, ${a.game}.level.EYE, ${a.game}.level.AHEAD, aspect, light, around, reach)\nwhere shadows are drawn within `reach` of `around`.\n") }
+    if level.sun is .Some(_) { s.push("The direction of its sun is `SUN`; pass it as `light`.\n") }
     let old_models: Vec<str> = []
     for e in std.sys.Fs.list("$at/models") catch { e => fail Stop { why: "cannot look at $at/models: ${said(e)}" } } {
         if e.name.starts_with("level_") && !level.models.any(|m| "level_${m.name}.glb" == e.name) { old_models.push(e.name.clone()) }

@@ -1,0 +1,5 @@
+{
+    "name": "ExportForBlood",
+    "references": ["glTFast", "glTFast.Export"],
+    "includePlatforms": ["Editor"]
+}

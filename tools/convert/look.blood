@@ -55,8 +55,8 @@ pub fn lost(file: [u8]) -> str fails { std.json.Bad, engine.glb.Unsupported } {
     line(mut s, thin, "two-sided material: only the front is drawn, so give thin parts a back")
     line(mut s, colors, "mesh part with painted vertex colours: the paint is ignored")
     line(mut s, shapes, "mesh part with shape keys: only the rest shape is used")
-    line(mut s, count(doc, "cameras")?, "camera: write the view in `frame` with engine.draw.view")
-    line(mut s, lamps, "lamp: the engine has one sun, set in `frame`")
+    line(mut s, count(doc, "cameras")?, "camera: import_scene keeps the first one, add_file none")
+    line(mut s, lamps, "lamp: import_scene keeps the direction of the first sun; other lamps do not shine")
     s
 }
 

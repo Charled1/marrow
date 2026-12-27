@@ -21,7 +21,7 @@ static struct { GLuint array; GLsizei count; int parts; Part part[MAX_PARTS]; } 
 static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being loaded
 static uint32_t mesh_count;
 // `paint` draws the picture; `cast` only fills the shadow map with depth.
-typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, skinned, joints, shade, shadow, picture; } Program;
+typedef struct { GLuint id; GLint clip, model, tint, eye, sun, sky, skinned, joints, shade, shadow, picture, haze_end; } Program;
 static Program paint, cast;
 static GLuint shadow_map, shadow_target;
 static GLsizei shadow_size;
@@ -54,7 +54,7 @@ static const char *VERTEX = SHADER_HEADER
     "  gl_Position = clip * world;\n"
     "}\n";
 static const char *FRAGMENT = SHADER_HEADER
-    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; out vec4 result;\n"
+    "in vec3 v_at, v_normal, v_color, v_shade; in vec2 v_uv; uniform sampler2DShadow shadow; uniform sampler2D picture; uniform vec3 eye, sun, sky; uniform float haze_end; out vec4 result;\n"
     "float sunlight() {\n"
     "  vec2 edge = abs(v_shade.xy - 0.5) * 2.0;\n"
     "  float inside = 1.0 - smoothstep(0.85, 0.98, max(edge.x, edge.y));\n"
@@ -68,7 +68,7 @@ static const char *FRAGMENT = SHADER_HEADER
     "  vec3 color = v_color * texture(picture, v_uv).rgb;\n"
     "  vec3 n = normalize(v_normal);\n"
     "  float light = max(dot(n, sun), 0.0) * sunlight() * 0.75 + mix(0.22, 0.38, n.y * 0.5 + 0.5);\n"
-    "  float haze = smoothstep(18.0, 42.0, distance(eye, v_at));\n"
+    "  float haze = smoothstep(haze_end * 0.43, haze_end, distance(eye, v_at));\n"
     "  result = vec4(mix(color * light, sky, haze), 1.0);\n"
     "}\n";
 
@@ -134,7 +134,7 @@ static GLuint link(const char *vertex, const char *fragment, char *error, int si
 static int build(Program *p, const char *fragment, char *error, int size) {
     if (!(p->id = link(VERTEX, fragment, error, size))) return 0;
 #define FIND(name) p->name = glGetUniformLocation(p->id, #name)
-    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture);
+    FIND(clip); FIND(model); FIND(tint); FIND(eye); FIND(sun); FIND(sky); FIND(skinned); FIND(shade); FIND(shadow); FIND(picture); FIND(haze_end);
 #undef FIND
     p->joints = glGetUniformLocation(p->id, "joints[0]");
     return 1;
@@ -387,6 +387,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glUniform3fv(paint.eye, 1, &view.eye.x);
     glUniform3fv(paint.sun, 1, &view.light.x);
     glUniform3fv(paint.sky, 1, SKY);
+    glUniform1f(paint.haze_end, view.haze);
     for (uint32_t i = 0; i < count; i++)
         if (draws[i].mesh < mesh_count) draw_mesh(&paint, &draws[i]);
 

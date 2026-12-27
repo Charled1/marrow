@@ -32,6 +32,7 @@ want 1 no '"name":"import_scene"'
 want 2 no 'Moving a game to blood-engine'
 want 3 no 'Made examples/village'
 want 4 no '18 things, and 8 models (130 triangles)'
+grep -q '^pub const EYE' "$TRY/examples/village/level.blood" && grep -q '^pub const SUN' "$TRY/examples/village/level.blood"
 want 5 yes 'already there'
 want 6 no 'Copied to examples/village/sounds/pop.wav'
 want 7 no '11 bones'

@@ -17,10 +17,10 @@ pub struct Size { width: u32, height: u32 }
 @repr(C)
 pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32 }
 
-/// The camera, the light's view for the shadow map, the direction towards the light, and how many
-/// quads of the interface the scene wrote.
+/// The camera, the light's view for the shadow map, the direction towards the light, how many quads of
+/// the interface the scene wrote, and the distance at which haze hides everything.
 @repr(C)
-pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3, quads: u32 }
+pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3, quads: u32, haze: f32 }
 
 /// Width of the shadow map in texels. The renderer asks for it.
 pub const SHADE_SIZE: u32 = 2048
@@ -83,13 +83,25 @@ pub fn box(at: engine.space.V3, angle: f32, size: f32, tint: engine.space.V3) ->
     Draw { model: engine.space.place(at, angle, size), tint, mesh: CUBE, skinned: 0 }
 }
 
+/// How the camera sees: `angle` from the bottom of the picture to its top, and how far.
+@derive(Copy)
+pub struct Lens { angle: f32, far: f32, haze: f32 }
+
+pub const NEARBY: Lens = Lens { angle: 0.95, far: 80.0, haze: 42.0 }
+
 /// The camera at `eye`, with shadows drawn within `reach` of `around`.
 pub fn view(eye: engine.space.V3, target: engine.space.V3, aspect: f32, light: engine.space.V3, around: engine.space.V3, reach: f32) -> View {
-    let lens = engine.space.perspective(0.95, aspect, 0.1, 80.0)
+    view_through(NEARBY, eye, target, aspect, light, around, reach)
+}
+
+/// Like `view`, for a level that needs another lens or a longer sight.
+pub fn view_through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspect: f32, light: engine.space.V3, around: engine.space.V3, reach: f32) -> View {
+    // Depth is only so fine, so a longer sight must begin a little farther from the eye.
+    let lens = engine.space.perspective(l.angle, aspect, l.far / 800.0, l.far)
     View {
         clip: engine.space.mul(lens, engine.space.look_at(eye, target)),
         shade: engine.space.sun_view(around, light, reach, SHADE_SIZE.to_f32()),
-        eye, light, quads: 0,
+        eye, light, quads: 0, haze: l.haze,
     }
 }
 

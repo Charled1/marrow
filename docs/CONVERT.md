@@ -21,7 +21,7 @@ what is left out. Never pretend something came over that did not.
 | From | How |
 |---|---|
 | Blender | Export glTF Binary (`.glb`), with +Y up |
-| Unity | The free glTFast package exports a scene or an object as `.glb`. Single models can also start from their `.fbx` |
+| Unity | Add the free package `com.unity.cloud.gltfast`, copy the folder `tools/unity` into `Assets/`, open the scene and choose Tools > Export scene for blood-engine. `ExportForBlood.cs` also says how to do it without a window. Things that scripts create while the game runs are not in the scene: export their models one by one |
 | Godot 4 | Scene > Export As > glTF 2.0 Scene, as `.glb` |
 | Unreal | The glTF Exporter plugin, as `.glb` |
 | `.fbx`, `.obj`, `.blend`, `.usd`, `.stl`, `.ply` | `blender --background --factory-startup --python tools/to_glb.py -- in.fbx out.glb` |
@@ -43,8 +43,8 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | `Start`, `_ready`, `BeginPlay` | `open` |
 | `Update`, `FixedUpdate`, `_process`, `Tick` | `step`, always 1/60 s (`engine.clock.STEP`). Never use the frame's own time for rules |
 | Drawing between two steps | `before` and `now` in `State`, mixed in `frame` with `engine.clock.part` |
-| Camera | `engine.draw.view` in `frame`; `engine.orbit` for one that follows and turns |
-| Directional light | The light's direction in `engine.draw.view` |
+| Camera | `import_scene` keeps the scene's own as `EYE`, `AHEAD` and `ANGLE`; `engine.draw.view` in `frame`; `engine.orbit` for one that follows and turns |
+| Directional light | `import_scene` keeps it as `SUN`; the light's direction in `engine.draw.view` |
 | Input, touch, mouse | `pointer` and `keys`; `engine.hands` gives a walking thumb and a looking thumb |
 | Character controller | `engine.walker`: walks and slides along circles and boxes on flat ground |
 | Animator with idle and walk | Clips named `idle` and `walk` in the character's `.glb`; `engine.rig.pose` blends them |
@@ -63,7 +63,8 @@ above already turn the models. Turn numbers you copy from scripts by hand: `z` b
 - Physics: no falling, pushing, joints or slopes. Walking is on flat ground.
 - More than one animated character, more than 32 bones, or clips other than `idle` and `walk`.
 - Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
-- Terrain tools, level of detail, hiding what is out of view. The camera sees 80 m; haze hides everything past 42 m.
+- Terrain tools, level of detail, hiding what is out of view. The camera sees 80 m, with haze
+  from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.
 - One model holds 21,845 triangles, 16 pictures of up to 2048 x 2048, and always repeats them. `import_scene` splits larger
   meshes by itself. A game holds 255 models and 1,024 things on screen.
 - Networking, video, vibration, shops and advertisements.

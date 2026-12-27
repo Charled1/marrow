@@ -21,7 +21,11 @@ pub struct Model { name: str, file: Vec<u8>, triangles: u64 }
 
 pub struct Placed { name: str, thing: engine.level.Thing }
 
-pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, low: engine.space.V3, high: engine.space.V3 }
+pub struct Level { models: Vec<Model>, things: Vec<Placed>, skinned: Vec<str>, flat: Vec<str>, low: engine.space.V3, high: engine.space.V3, camera: Option<Camera>, sun: Option<engine.space.V3> }
+
+/// Where the file's first camera stands, a point ahead of it, and its angle from bottom to top.
+@derive(Copy)
+pub struct Camera { eye: engine.space.V3, ahead: engine.space.V3, angle: f32 }
 
 /// An object of the file with where it ends up in the world.
 struct Found { name: str, mesh: u64, skinned: bool, at: engine.space.Mat4 }
@@ -29,7 +33,18 @@ struct Found { name: str, mesh: u64, skinned: bool, at: engine.space.Mat4 }
 /// A mesh with its tilt and stretch. Objects that share both share the model.
 struct Kind { mesh: u64, shape: engine.space.Mat4, first: u32, count: u32, low: engine.space.V3, high: engine.space.V3 }
 
-fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Vec<Found>, depth: u32, mut visits: u64)
+/// What the walk through the file met besides things.
+struct Seen { found: Vec<Found>, camera: Option<Camera>, sun: Option<engine.space.V3> }
+
+/// Whether a node carries a lamp that shines evenly from one side, like the sun.
+fn sunny(doc: std.json.Cursor, node: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(own) = node.opt_field("extensions")? else { return false }
+    let .Some(lamp) = own.opt_field("KHR_lights_punctual")? else { return false }
+    let id = lamp.field("light")?.as_u64()?
+    doc.field("extensions")?.field("KHR_lights_punctual")?.field("lights")?.index(id)?.field("type")?.as_str()? == "directional"
+}
+
+fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Seen, depth: u32, mut visits: u64)
     fails { std.json.Bad, engine.glb.Unsupported } {
     visits += 1
     engine.glb.need(depth < 32 && visits < VISITS, 30)?
@@ -37,8 +52,17 @@ fn walk(doc: std.json.Cursor, id: u64, parent: engine.space.Mat4, mut out: Vec<F
     let at = engine.space.mul(parent, engine.glb.local(node)?)
     if node.opt_u64("mesh")? is .Some(mesh) {
         let name = if node.opt_field("name")? is .Some(n) { n.as_str()? } else { "object" }
-        out.push(Found { name: tidy(name), mesh, skinned: node.opt_u64("skin")? is .Some(_), at })
+        out.found.push(Found { name: tidy(name), mesh, skinned: node.opt_u64("skin")? is .Some(_), at })
     }
+    // Cameras and lamps look along their own -z.
+    let back = engine.space.unit(axis(at.c))
+    if out.camera is .None && node.opt_u64("camera")? is .Some(c) {
+        // A camera without perspective has no angle; the engine's own one stands in.
+        let angle = if doc.field("cameras")?.index(c)?.opt_field("perspective")? is .Some(p) { p.field("yfov")?.as_f64()?.to_f32() } else { engine.draw.NEARBY.angle }
+        let eye = axis(at.d)
+        out.camera = .Some(Camera { eye, ahead: engine.space.sub(eye, engine.space.scale(back, 10.0)), angle })
+    }
+    if out.sun is .None && sunny(doc, node)? { out.sun = .Some(back) }
     if node.opt_field("children")? is .Some(found) {
         let children = found
         while children.next_elem()? is .Some(child) { walk(doc, child.as_u64()?, at, mut out, depth + 1, mut visits)? }
@@ -173,14 +197,14 @@ pub fn take(file: [u8]) -> Level fails { std.json.Bad, engine.glb.Unsupported, R
     let doc = std.json.Cursor.new(file[json..json_end])
     let bin = file[data..data_end]
     engine.glb.plain(doc)?
-    let found: Vec<Found> = []
+    let seen = Seen { found: [], camera: .None, sun: .None }
     let visits = 0u64
     let roots = doc.field("scenes")?.index(doc.u64_or("scene", 0)?)?.field("nodes")?
-    while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut found, 0, mut visits)? }
+    while roots.next_elem()? is .Some(root) { walk(doc, root.as_u64()?, engine.space.identity(), mut seen, 0, mut visits)? }
 
     let kinds: Vec<Kind> = []
-    let out = Level { models: [], things: [], skinned: [], flat: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9) }
-    for f in found {
+    let out = Level { models: [], things: [], skinned: [], flat: [], low: engine.space.v3(1.0e9, 1.0e9, 1.0e9), high: engine.space.v3(-1.0e9, -1.0e9, -1.0e9), camera: seen.camera, sun: seen.sun }
+    for f in seen.found {
         if f.skinned {
             out.skinned.push(f.name.clone())
             continue
@@ -242,6 +266,16 @@ fn short(mut s: str, x: f32) {
     s.push(part)
 }
 
+fn point(mut s: str, name: str, p: engine.space.V3) {
+    s.push("pub const $name: engine.space.V3 = engine.space.V3 { x: ")
+    short(mut s, p.x)
+    s.push(", y: ")
+    short(mut s, p.y)
+    s.push(", z: ")
+    short(mut s, p.z)
+    s.push(" }\n")
+}
+
 /// The level as Blood source for the game `game`. `from` is the name of the file it came from.
 pub fn source(level: Level, game: str, from: str) -> str {
     let s = "// Made from $from by tools/convert. Import again instead of changing it by hand.\n/// The things of a level and where they stand.\nnamespace $game.level;\n\npub const MODELS: u32 = ${level.models.len()}\nconst FILES: [str; ${level.models.len()}] = [\n"
@@ -261,7 +295,20 @@ pub fn source(level: Level, game: str, from: str) -> str {
         short(mut s, t.size)
         s.push(" }, // ${p.name}\n")
     }
-    s.push("]\n\n/// Model files of the level; an empty name ends the list.\npub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { \"\" } }\n\n/// Adds the level to `out` from place `from` on. `first` is the number of its first model.\npub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }\n")
+    s.push("]\n")
+    if level.camera is .Some(c) {
+        s.push("\n/// The camera of the scene: where it stands, a point ahead of it, and its angle from bottom to top.\n")
+        point(mut s, "EYE", c.eye)
+        point(mut s, "AHEAD", c.ahead)
+        s.push("pub const ANGLE: f32 = ")
+        short(mut s, c.angle)
+        s.push("\n")
+    }
+    if level.sun is .Some(d) {
+        s.push("\n/// The direction towards the sun.\n")
+        point(mut s, "SUN", d)
+    }
+    s.push("\n/// Model files of the level; an empty name ends the list.\npub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { \"\" } }\n\n/// Adds the level to `out` from place `from` on. `first` is the number of its first model.\npub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }\n")
     s
 }
 
