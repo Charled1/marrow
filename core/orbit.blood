@@ -49,8 +49,10 @@ fn gap(o: Orbit) -> f32 {
     (x * x + y * y).sqrt()
 }
 
-/// Feeds one finger event, in screen heights. Returns true when it completes a tap.
-pub fn pointer(mut o: Orbit, id: u32, phase: u32, x: f32, y: f32) -> bool {
+/// Feeds one finger event, in screen heights. Returns true when it completes a tap. The mouse counts as
+/// the first finger, so a game may pass on what the host gives it.
+pub fn pointer(mut o: Orbit, from: u32, phase: u32, x: f32, y: f32) -> bool {
+    let id = if from == engine.hands.MOUSE { 0u32 } else { from }
     if id > 1 { return false }
     let old = if id == 0 { o.one } else { o.two }
     let new = Finger { x, y, down: if phase == UP { 0 } else { 1 } }
@@ -101,6 +103,16 @@ test "a still touch is a tap and a drag turns the camera instead" {
     assert !pointer(mut o, 0, DOWN, 0.2, 0.5)
     assert !pointer(mut o, 0, MOVE, 0.3, 0.5)
     assert !pointer(mut o, 0, UP, 0.3, 0.5)
+    assert o.yaw < yaw
+}
+
+test "the mouse turns the camera and taps" {
+    let o = start()
+    let yaw = o.yaw
+    let _ = pointer(mut o, engine.hands.MOUSE, DOWN, 0.2, 0.5)
+    assert pointer(mut o, engine.hands.MOUSE, UP, 0.2, 0.5)
+    let _ = pointer(mut o, engine.hands.MOUSE, DOWN, 0.2, 0.5)
+    let _ = pointer(mut o, engine.hands.MOUSE, MOVE, 0.4, 0.5)
     assert o.yaw < yaw
 }
 
