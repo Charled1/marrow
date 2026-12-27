@@ -6,8 +6,14 @@ pub const MODELS: u32 = 0
 const FILES: [str; 0] = []
 pub const THINGS: [engine.level.Thing; 0] = []
 
+/// How each model stands in the way of a character, in the order of the files. The editor measures new models.
+pub const SOLIDS: [engine.level.Solid; 0] = []
+
 /// Model files of the level; an empty name ends the list.
 pub fn model_name(id: u32) -> str { if id < MODELS { FILES[id.to_u64()] } else { "" } }
 
 /// Adds the level to `out` from place `from` on. `first` is the number of its first model.
 pub fn draw(first: u32, mut out: [engine.draw.Draw], from: u32) -> u32 { engine.level.draw(THINGS, first, mut out, from) }
+
+/// Keeps a character out of the level's things. `floor` is the height it walks at.
+pub fn avoid(mut w: engine.walker.Walker, floor: f32) { engine.level.avoid(mut w, THINGS, SOLIDS, floor) }

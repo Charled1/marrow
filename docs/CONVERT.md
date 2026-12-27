@@ -39,6 +39,7 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | There | Here |
 |---|---|
 | Scene, level | `level.blood`, made by `import_scene`: a list of models and places. `scripts/edit.sh <game>` opens it in the scene editor |
+| Collider on something that stands still | `SOLIDS` in `level.blood`: a circle or a box for each model; see "What is solid" |
 | Empty object used as a marker | `MARKS` in `level.blood`: spawn points, paths |
 | Raycast from the mouse to the ground | `engine.draw.ground`; `engine.draw.on_screen` goes the other way |
 | `Instantiate`, `Destroy` | A fixed list in `State` with a flag for each place in it |
@@ -50,7 +51,7 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | Camera | `import_scene` keeps the scene's own as `EYE`, `AHEAD` and `ANGLE`; `engine.draw.view` in `frame`; `engine.orbit` for one that follows and turns |
 | Directional light | `import_scene` keeps it as `SUN`; the light's direction in `engine.draw.view` |
 | Input, touch, mouse | `pointer` and `keys`; `engine.hands` gives a walking thumb and a looking thumb |
-| Character controller | `engine.walker`: walks and slides along circles and boxes on flat ground |
+| Character controller | `engine.walker`: walks on flat ground, and `avoid` in `level.blood` lets it slide along the level's things |
 | Animator with idle and walk | Clips named `idle` and `walk` in the character's `.glb`; `engine.rig.pose` blends them |
 | Audio source | `cues`, with loudness for left and right, and pitch |
 | Canvas, control nodes | `engine.ui` plates, buttons and text |
@@ -61,6 +62,44 @@ Only bring over work the owner has the right to use. Many asset store licences a
 **Numbers from scripts.** Unity is left-handed and the engine is not. `tools/unity` already mirrors the scene along x, so a place in a
 script changes in the same way: Unity's `(x, y, z)` is `(-x, y, z)` here, and a heading in degrees becomes `-degrees * 3.14159 / 180`.
 Forward stays `+z`. Sizes, speeds and times stay as they are. Check with one object you can find in both lists.
+
+## What is solid
+
+The colliders of the old project do not come over. `import_scene` measures every model instead: it takes the slice between 0.3 and
+0.6 m above the model's lowest point and puts the smaller of a circle and a box around it. A tree is as wide as its trunk, and
+grass and low steps are free. The shapes are `SOLIDS` in `level.blood`, one for each model, and every thing with that model is solid
+where it stands, turned and sized with it. After `engine.walker.step`, one line keeps the character out of all of them:
+
+```blood
+village.level.avoid(mut s.walker, 0.0) // the height of the ground it walks on
+```
+
+What ends less than 0.3 m above that height is stepped over, and what begins 1.7 m above it is walked under. There is one shape for
+each model, so an arch, a room or an L-shaped house is filled up; make such a thing from several objects. A shape of 100 square
+metres or more with other things standing inside it is taken for ground and left open; `import_scene` names it.
+
+The scene editor measures a model that is new to the level in the same way, and keeps every line of `SOLIDS` that is there.
+
+**When a shape is wrong**, change its line in `SOLIDS`. If you mean to import the level again, which writes the list anew, correct it in
+the game instead:
+
+```blood
+const LAMP: u64 = 3 // the lamp's place in SOLIDS
+
+fn solids() -> [engine.level.Solid; 8] {
+    let all = village.level.SOLIDS
+    all[LAMP] = engine.level.open() // or post(radius), or block(half_width, half_depth), at size one
+    all
+}
+```
+
+and call `engine.level.avoid(mut s.walker, village.level.THINGS, solids(), 0.0)`. An import can change the order of the models, so look at the
+number again after one. A level written by hand works the same way; `examples/farm/scene.blood` has one. A `level.blood` from before
+`SOLIDS` still compiles, and gets them when it is imported again. Or add this line, and save it once in the editor after any change:
+
+```blood
+pub const SOLIDS: [engine.level.Solid; 0] = []
+```
 
 ## What the engine cannot do yet
 

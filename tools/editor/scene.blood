@@ -68,7 +68,10 @@ pub fn level(mut s: State, source: str) -> u32 {
 }
 
 pub fn ready(mut s: State, model: u32, vertices: [engine.draw.Vertex]) {
-    if model.to_u64() < editor.document.FILES { s.boxes[model.to_u64()] = editor.look.around(vertices) }
+    if model.to_u64() >= editor.document.FILES { return }
+    let box = editor.look.around(vertices)
+    s.boxes[model.to_u64()] = box
+    editor.document.measure(mut s.doc, model.to_u64(), vertices, box.low.y, box.high.y)
 }
 
 fn say(s: State, move english: str, move turkish: str) -> str { if s.turkish == 1 { turkish } else { english } }

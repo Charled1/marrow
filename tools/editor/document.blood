@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// A `level.blood` while it is being changed. Only its lists of files, things and marks are read and written
-/// again; every other line stays as it is. A line the editor does not understand is refused, never dropped.
+/// again, and new models get a line in `SOLIDS`; every other line stays as it is. A line the editor does not understand is refused, never dropped.
 namespace editor.document;
 
 pub const MOST: u64 = 1000
@@ -29,11 +29,18 @@ const REMOVE: u32 = 2
 @repr(C) @derive(Copy)
 struct Step { kind: u32, at: u32, before: Item, after: Item }
 
+/// The heights a new model is measured for, in metres, because its size is not known before it is placed.
+const HEIGHTS: [f32; 8] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+
+/// How a model stands in the way at each of `HEIGHTS`, and how high it is at size one.
+@repr(C) @derive(Copy)
+pub struct Shapes { solids: [engine.level.Solid; 8], high: f32 }
+
 /// `own` files are in the level already; those after them only lie in the game's folder. `done` counts the
 /// steps up to now, `newest` those that can still be repeated and `saved` those in the file.
 @repr(C)
 pub struct Document {
-    items: [Item; 1000], count: u32, files: [Name; 250], models: u32, own: u32,
+    items: [Item; 1000], count: u32, files: [Name; 250], shapes: [Shapes; 250], models: u32, own: u32,
     steps: [Step; 128], done: u32, newest: u32, oldest: u32, saved: u32,
 }
 
@@ -52,7 +59,7 @@ pub fn text(n: Name) -> str {
 pub fn start() -> Document {
     let none = Item { model: 0, x: 0.0, y: 0.0, z: 0.0, angle: 0.0, size: 1.0, name: named("") }
     Document {
-        items: [none; 1000], count: 0, files: [named(""); 250], models: 0, own: 0,
+        items: [none; 1000], count: 0, files: [named(""); 250], shapes: [Shapes { solids: [engine.level.open(); 8], high: 0.0 }; 250], models: 0, own: 0,
         steps: [Step { kind: CHANGE, at: 0, before: none, after: none }; 128], done: 0, newest: 0, oldest: 0, saved: 0,
     }
 }
@@ -68,6 +75,26 @@ pub fn add_file(mut d: Document, name: str) -> bool {
     d.files[d.models.to_u64()] = named(name)
     d.models += 1
     true
+}
+
+/// Measures model `at` for the day it joins the level.
+pub fn measure(mut d: Document, at: u64, vertices: [engine.draw.Vertex], low: f32, high: f32) {
+    if at >= FILES || !(high - low > 0.0001) { return }
+    d.shapes[at].high = high - low
+    for k in 0..HEIGHTS.len() { d.shapes[at].solids[k] = engine.level.measure(vertices, low, high, HEIGHTS[k] / (high - low)) }
+}
+
+/// The shape of a model at the size it first stands in the level.
+fn solid(d: Document, model: u32, things: [engine.level.Thing]) -> engine.level.Solid {
+    let s = d.shapes[model.to_u64()]
+    for t in things {
+        if t.model != model { continue }
+        let k = 0u64
+        // The nearest of the heights, each twice the one before.
+        while k + 1 < HEIGHTS.len() && s.high * t.size > HEIGHTS[k] * 1.4142 { k += 1 }
+        return if engine.level.ground(t, s.solids[k], things) { engine.level.open() } else { s.solids[k] }
+    }
+    s.solids[2]
 }
 
 /// The number after `key` in a line. It must be a plain number, so that writing it again loses nothing.
@@ -115,11 +142,12 @@ const OUTSIDE: u32 = 0
 const IN_FILES: u32 = 1
 const IN_THINGS: u32 = 2
 const IN_MARKS: u32 = 3
+const IN_SOLIDS: u32 = 4
 
 /// Which list a line begins.
 fn begins(line: str) -> u32 {
     let l = if line.starts_with("pub ") { line[4..line.len()] } else { line }
-    if l.starts_with("const FILES: ") { IN_FILES } else if l.starts_with("const THINGS: ") { IN_THINGS } else if l.starts_with("const MARKS: ") { IN_MARKS } else { OUTSIDE }
+    if l.starts_with("const FILES: ") { IN_FILES } else if l.starts_with("const THINGS: ") { IN_THINGS } else if l.starts_with("const MARKS: ") { IN_MARKS } else if l.starts_with("const SOLIDS: ") { IN_SOLIDS } else { OUTSIDE }
 }
 
 /// Fills a fresh document. Returns `GOOD`, the number of the first line it cannot keep, or another reason.
@@ -145,6 +173,11 @@ pub fn read(mut d: Document, source: str) -> u32 {
         if place == IN_FILES {
             if !l.starts_with("\"") || !l.ends_with("\",") || l.len() < 4 || !add_file(mut d, l[1..l.len() - 2]) { return number }
             d.own = d.models
+            continue
+        }
+        if place == IN_SOLIDS {
+            // These stay as they are, but one on each line, so that they can be counted.
+            if !l.starts_with("engine.level.") || l[13..l.len()].contains("engine.level.") || !l.contains("),") && !l.contains("},") { return number }
             continue
         }
         let .Some(i) = item(l, d.own) else { return number }
@@ -210,8 +243,29 @@ pub fn write(d: Document, source: str) -> str {
             used += 1
         } else { numbers[m] = MARK }
     }
+    let things: Vec<engine.level.Thing> = []
+    for i in 0..d.count.to_u64() {
+        let t = d.items[i]
+        if t.model != MARK { things.push(engine.level.Thing { model: t.model, x: t.x, y: t.y, z: t.z, angle: t.angle, size: t.size }) }
+    }
     let had_marks = false
-    for line in source.lines() { if begins(line) == IN_MARKS { had_marks = true } }
+    let solids: Vec<str> = []
+    let place = OUTSIDE
+    for line in source.lines() {
+        if place == OUTSIDE {
+            place = begins(line)
+            if place == IN_MARKS { had_marks = true }
+            if line.ends_with("= []") { place = OUTSIDE }
+        } else if line == "]" { place = OUTSIDE } else if place == IN_SOLIDS { solids.push(line.clone()) }
+    }
+    // A model without a shape gets the one measured from its triangles.
+    for m in 0..d.models.to_u64() {
+        if numbers[m] == MARK || numbers[m].to_u64() < solids.len() { continue }
+        let line = "    "
+        engine.level.write_solid(mut line, solid(d, m.to_u32(), things))
+        line.push(", // ${short(text(d.files[m]))}")
+        solids.push(line)
+    }
     let s = ""
     let skipping = false
     for line in source.lines() {
@@ -255,6 +309,14 @@ pub fn write(d: Document, source: str) -> str {
                 s.push("\n/// Places without a model, such as starting places and paths.\n")
                 write_marks(d, mut s)
             }
+        } else if list == IN_SOLIDS {
+            s.push("pub const SOLIDS: [engine.level.Solid; ${solids.len()}] = [")
+            if solids.len() > 0 { s.push("\n") }
+            for l in solids {
+                s.push(l)
+                s.push("\n")
+            }
+            s.push("]\n")
         } else { write_marks(d, mut s) }
     }
     s
@@ -392,6 +454,42 @@ test "new files join when they are used, and marks get their own list" {
     remove(mut e, 3)
     let empty = write(e, s)
     assert empty.contains("Mark; 0] = []\n") && write(opened(empty), empty) == empty
+}
+
+/// A thin board up to half its height and a wide one above, both from corner to corner.
+priv fn lamp() -> Vec<engine.draw.Vertex> {
+    let out: Vec<engine.draw.Vertex> = []
+    let o = engine.space.v3(0.0, 0.0, 0.0)
+    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
+    for (r, low, high) in [(0.25f32, 0.0f32, 1.0f32), (1.0, 1.0, 2.0)] {
+        for (x, y, z) in [(-r, low, -r), (r, low, r), (r, high, r), (-r, low, -r), (r, high, r), (-r, high, -r)] {
+            out.push(engine.draw.Vertex { at: engine.space.v3(x, y, z), normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0 })
+        }
+    }
+    out
+}
+
+test "a new model gets a shape, and shapes that are there stay" {
+    let mine = "pub const SOLIDS: [engine.level.Solid; 2] = [\n    engine.level.post(0.3), // by hand\n    engine.level.open(),\n]\n"
+    let source = "$SAMPLE\n$mine"
+    let d = opened(source)
+    assert body(write(d, source)) == body(source)
+    assert add_file(mut d, "alt.glb") && add_file(mut d, "lamp.glb")
+    measure(mut d, 3, lamp(), 0.0, 2.0)
+    assert add(mut d, Item { model: 3, x: 1.0, y: 0.0, z: 2.0, angle: 0.0, size: 1.0, name: named("") }) is .Some(2)
+    let s = write(d, source)
+    assert s.contains("Solid; 3] = [\n    engine.level.post(0.3), // by hand\n    engine.level.open(),\n    engine.level.Solid { round: false, x: 0.0, z: 0.0, wide: 0.25, deep: 0.25, low: 0.0, high: 2.0 }, // lamp\n]\n")
+    // At a quarter of the size the wide top hangs at the knees.
+    d.items[2].size = 0.25
+    assert write(d, source).contains("wide: 1.0, deep: 1.0, low: 0.0, high: 2.0 }, // lamp\n")
+    assert write(opened(s), s) == s
+    // An empty list is filled for every model, and a level without one stays without.
+    let empty = "$SAMPLE\npub const SOLIDS: [engine.level.Solid; 0] = []\n"
+    assert write(opened(empty), empty).contains("Solid; 2] = [\n    engine.level.open(), // tree\n    engine.level.open(), // ev\n]\n")
+    assert !write(opened(SAMPLE), SAMPLE).contains("SOLIDS")
+    // Two on a line could not be counted.
+    let two = start()
+    assert read(mut two, source.replace("post(0.3), // by hand", "post(0.3), engine.level.open(),")) == 21
 }
 
 test "steps go back and forth, and the file knows when it is up to date" {
