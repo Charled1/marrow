@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-/// The walking character: speed, facing, animation timing and what it bumps into.
+/// A walking character: speed, facing and what it bumps into. How that looks is in `engine.act`.
 namespace engine.walker;
 
 @repr(C) @derive(Copy)
-pub struct Walker { x: f32, z: f32, vx: f32, vz: f32, facing: f32, idle: f32, walk: f32 }
+pub struct Walker { x: f32, z: f32, vx: f32, vz: f32, facing: f32 }
 
 /// A round obstacle on the ground.
 @derive(Copy)
@@ -14,39 +14,42 @@ pub struct Post { x: f32, z: f32, radius: f32 }
 pub struct Block { x: f32, z: f32, angle: f32, wide: f32, deep: f32 }
 
 pub const SPEED: f32 = 2.4
+/// A quick run.
+pub const RUN: f32 = 4.6
 /// How far the body reaches to each side.
 pub const BODY: f32 = 0.28
 const PI: f32 = 3.1415927
 
-pub fn start() -> Walker { Walker { x: 0.6, z: 3.4, vx: 0.0, vz: 0.0, facing: PI, idle: 0.0, walk: 0.0 } }
+pub fn start() -> Walker { Walker { x: 0.6, z: 3.4, vx: 0.0, vz: 0.0, facing: PI } }
+
+/// Metres a second.
+pub fn speed(w: Walker) -> f32 { (w.vx * w.vx + w.vz * w.vz).sqrt() }
 
 /// From standing at zero to full walking speed at one.
 pub fn pace(w: Walker) -> f32 {
-    let p = (w.vx * w.vx + w.vz * w.vz).sqrt() / SPEED
+    let p = speed(w) / SPEED
     if p > 1.0 { 1.0 } else { p }
 }
 
-/// Moves towards the wanted direction (length zero to one), turning the short way round.
-pub fn step(mut w: Walker, wish_x: f32, wish_z: f32, dt: f32, idle_length: f32, walk_length: f32) {
+/// Moves towards the wanted direction, whose length is a part of `fast`, from zero to one.
+pub fn step(mut w: Walker, wish_x: f32, wish_z: f32, fast: f32, dt: f32) {
     let quick = if dt * 10.0 > 1.0 { 1.0 } else { dt * 10.0 }
-    w.vx = w.vx + (wish_x * SPEED - w.vx) * quick
-    w.vz = w.vz + (wish_z * SPEED - w.vz) * quick
+    w.vx = w.vx + (wish_x * fast - w.vx) * quick
+    w.vz = w.vz + (wish_z * fast - w.vz) * quick
     w.x = w.x + w.vx * dt
     w.z = w.z + w.vz * dt
-    if wish_x * wish_x + wish_z * wish_z > 0.0001 {
-        let gap = wish_x.atan2(wish_z) - w.facing
-        if gap > PI { gap = gap - 2.0 * PI }
-        if gap < -PI { gap = gap + 2.0 * PI }
-        w.facing = w.facing + gap * quick
-        if w.facing > PI { w.facing = w.facing - 2.0 * PI }
-        if w.facing < -PI { w.facing = w.facing + 2.0 * PI }
-    }
-    w.idle = w.idle + dt
-    if w.idle >= idle_length { w.idle = 0.0 }
-    // The feet keep up with the ground: a slow walk plays slowly.
-    w.walk = w.walk + dt * pace(w) * 1.15
-    if w.walk >= walk_length { w.walk = w.walk - walk_length }
-    if w.walk >= walk_length { w.walk = 0.0 }
+    if wish_x * wish_x + wish_z * wish_z > 0.0001 { face(mut w, wish_x, wish_z, dt) }
+}
+
+/// Turns towards a direction, the short way round.
+pub fn face(mut w: Walker, x: f32, z: f32, dt: f32) {
+    let quick = if dt * 10.0 > 1.0 { 1.0 } else { dt * 10.0 }
+    let gap = x.atan2(z) - w.facing
+    if gap > PI { gap = gap - 2.0 * PI }
+    if gap < -PI { gap = gap + 2.0 * PI }
+    w.facing = w.facing + gap * quick
+    if w.facing > PI { w.facing = w.facing - 2.0 * PI }
+    if w.facing < -PI { w.facing = w.facing + 2.0 * PI }
 }
 
 /// Between two steps of the game, for drawing. `t` runs from zero to one.
@@ -58,23 +61,8 @@ pub fn between(a: Walker, b: Walker, t: f32) -> Walker {
     w.x = a.x + (b.x - a.x) * t
     w.z = a.z + (b.z - a.z) * t
     w.facing = a.facing + gap * t
-    // A clip that just started over has nothing to mix with.
-    if b.idle > a.idle { w.idle = a.idle + (b.idle - a.idle) * t }
-    if b.walk > a.walk { w.walk = a.walk + (b.walk - a.walk) * t }
     w
 }
-
-/// Whether a foot came down while the walk clip went from `before` to `now`. The left heel lands a
-/// little after a quarter of the clip and the right one half a clip later.
-pub fn landed(before: f32, now: f32, length: f32) -> bool {
-    if length <= 0.0 || before == now { return false }
-    let a = footfall(before, length)
-    let b = footfall(now, length)
-    // Starting the clip over is not a step by itself.
-    a != b && !(now < before && b + 2 == a)
-}
-
-fn footfall(t: f32, length: f32) -> i32 { ((t / length - 0.29) * 2.0).floor().to_i32() }
 
 pub fn avoid_post(mut w: Walker, p: Post) {
     let x = w.x - p.x
@@ -123,11 +111,11 @@ pub fn stay_within(mut w: Walker, half: f32) {
 test "it walks where it is told, faces that way, and stops" {
     let w = start()
     let x = w.x
-    for _ in 0..60 { step(mut w, 1.0, 0.0, 1.0 / 60.0, 3.0, 0.8) }
+    for _ in 0..60 { step(mut w, 1.0, 0.0, SPEED, 1.0 / 60.0) }
     assert w.x > x + 1.5
     assert (w.facing - PI / 2.0).abs() < 0.05
     assert pace(w) > 0.95
-    for _ in 0..60 { step(mut w, 0.0, 0.0, 1.0 / 60.0, 3.0, 0.8) }
+    for _ in 0..60 { step(mut w, 0.0, 0.0, SPEED, 1.0 / 60.0) }
     assert pace(w) < 0.01
 }
 
@@ -136,13 +124,13 @@ test "it slides along a tree and a turned house instead of entering them" {
     let post = Post { x: 3.0, z: 3.45, radius: 0.4 }
     let house = Block { x: 0.0, z: -1.0, angle: 0.35, wide: 2.0, deep: 1.7 }
     for _ in 0..240 {
-        step(mut w, 1.0, 0.0, 1.0 / 60.0, 3.0, 0.8)
+        step(mut w, 1.0, 0.0, SPEED, 1.0 / 60.0)
         avoid_post(mut w, post)
         let x = w.x - post.x
         let z = w.z - post.z
         assert (x * x + z * z).sqrt() > 0.67
     }
-    w = Walker { x: 0.1, z: -1.2, vx: 0.0, vz: 0.0, facing: 0.0, idle: 0.0, walk: 0.0 }
+    w = Walker { x: 0.1, z: -1.2, vx: 0.0, vz: 0.0, facing: 0.0 }
     avoid_block(mut w, house)
     let before = w
     avoid_block(mut w, house)
@@ -157,27 +145,12 @@ test "a wall built from pieces is as smooth as one" {
         w.x = -1.5 * way
         w.z = 0.6
         for _ in 0..240 {
-            step(mut w, 0.4 * way, -0.9, 1.0 / 60.0, 3.0, 0.8)
+            step(mut w, 0.4 * way, -0.9, SPEED, 1.0 / 60.0)
             for i in 0..4 { avoid_block(mut w, Block { x: i.to_f32() - 1.5, z: 0.0, angle: 0.0, wide: 0.5, deep: 0.2 }) }
             assert w.z > 0.2 + BODY - 0.001 || w.x.abs() > 2.0
         }
         assert w.x * way > 1.5
     }
-}
-
-test "each round of the walk puts two feet down" {
-    let w = start()
-    let steps = 0i32
-    let rounds = 0i32
-    for _ in 0..600 {
-        let before = w.walk
-        step(mut w, 0.7, 0.0, 1.0 / 60.0, 3.0, 0.8)
-        if landed(before, w.walk, 0.8) { steps += 1 }
-        if w.walk < before { rounds += 1 }
-    }
-    assert rounds > 5
-    assert steps >= rounds * 2 && steps <= rounds * 2 + 2
-    assert !landed(0.3, 0.3, 0.8)
 }
 
 test "drawing between two steps turns the short way round" {

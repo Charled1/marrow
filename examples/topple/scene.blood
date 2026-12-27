@@ -326,7 +326,7 @@ fn slab(at: engine.space.V3, wide: engine.space.V3, tint: engine.space.V3) -> en
 
 /// Runs the steps that are due, then writes the camera, the things to draw and the signs.
 pub fn frame(
-    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut s: State, dt: f32, aspect: f32, _: [engine.rig.Rig], _: [engine.space.Mat4], font: [engine.font.Glyph],
     mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
 ) -> u32 {
     s.aspect = aspect

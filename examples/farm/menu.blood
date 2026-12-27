@@ -128,8 +128,8 @@ pub fn draw(m: Menu, font: [engine.font.Glyph], aspect: f32, mut out: [engine.ui
     let k = unit(aspect)
     if m.hint > 0.0 && m.drop == 0.0 {
         let text = if m.touch == 1 {
-            say(m, "Walk with your left thumb, look around with your right", "Sol başparmağınla yürü, sağınla etrafa bak")
-        } else { say(m, "Walk with W A S D, drag to look around", "W A S D ile yürü, sürükleyerek etrafa bak") }
+            say(m, "Left thumb walks, pushed far it runs. Right thumb looks.", "Sol başparmakla yürü, uca itince koş. Sağla etrafa bak.")
+        } else { say(m, "W A S D to walk, Shift to run, drag to look", "Yürü: W A S D, koş: Shift, bak: sürükle") }
         let size = 0.052 * k
         // Beside the pause button on a wide screen, below it on a tall one.
         let tall = aspect < 1.2

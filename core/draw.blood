@@ -12,8 +12,9 @@ pub struct Vertex {
 @repr(C) @derive(Copy)
 pub struct Size { width: u32, height: u32 }
 
-/// One mesh to draw this frame. `tint` multiplies the vertex colours. `skinned` is 1 when the mesh
-/// follows this frame's joints. `hidden` is 1 for what only casts its shadow, such as a tree in front of the camera.
+/// One mesh to draw this frame. `tint` multiplies the vertex colours. `skinned` is what
+/// `engine.act.pose` returns for a character, and zero for a thing. `hidden` is 1 for what only casts its
+/// shadow, such as a tree in front of the camera.
 @repr(C)
 pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32, hidden: u32 }
 

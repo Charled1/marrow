@@ -17,7 +17,7 @@
 
 A game is one Blood file and a folder of models and sounds. The same code runs on a phone and on a PC.
 
-![A farmer in front of a house and trees, drawn by Marrow on Windows](docs/scene.png)
+![A farmer, two villagers and hens in front of a house and trees, drawn by Marrow on Windows](docs/scene.png)
 
 ## Three questions first
 
@@ -52,7 +52,7 @@ The crates above are held up and knocked over by [`core/body.blood`](core/body.b
 The goal is a small engine in which everything that can be Blood is Blood, down to the file readers, and which a small team
 can build a real 3D phone game with. C stays only where the operating system and the graphics driver begin, and that part shrinks over time.
 
-A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Next come several animated characters at once.
+A small Unity game already runs on it, and its level can be changed in the [scene editor](#the-scene-editor) and played from there with one click. Many animated characters can now move at once; next the walking character learns to push crates.
 
 ## What works in detail
 
@@ -63,7 +63,7 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Game loop | Rules run 60 times a second on any screen; the picture is drawn between two steps |
 | Models from Blender (`.glb`) | Meshes, node transforms, normals, one colour and one picture per material |
 | Textures | PNG inside the `.glb`, up to 2048 x 2048, always repeating. No JPEG, normal maps or see-through materials |
-| Skeletal animation | One character, up to 32 bones, blends between an `idle` and a `walk` clip |
+| Skeletal animation | Many characters at once, each up to 72 bones and 24 named clips, blending from one move to the next. No separate moves for upper and lower body, no feet fitted to the ground |
 | Walking | Touch stick or WASD; slides along whatever stands in the way, on flat ground |
 | Collision | A thing placed in a level is solid as well: one circle or box for each model, measured by the converter and the editor or written by hand |
 | Camera | Follows the character; drag to turn, pinch or wheel to zoom; a game leaves out what blocks the view, and its shadow stays |
@@ -172,8 +172,8 @@ adding a system, means writing one folder in `platform/`.
 2. Put the file in the `models/` folder of your game and add its name to `model_name` in `scene.blood`.
 3. Add an `engine.draw.thing(...)` line for it in `frame`.
 
-An animated character needs one armature and two actions named `idle` and `walk`;
-[`examples/farm/models/make_player.py`](examples/farm/models/make_player.py) builds the farmer that way.
+An animated character needs one armature and an action per move; code plays them by name (`engine.act.play(a, rig, "wave")`).
+[`examples/farm/models/make_player.py`](examples/farm/models/make_player.py) builds the farmer and the villagers that way.
 
 Compressed meshes, outside buffers and shapes other than triangles are refused with a numbered error, never guessed at.
 

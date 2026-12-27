@@ -93,10 +93,14 @@ static int damage(const char *path) {
     fclose(f);
     static engine_space_Mat4 poses[8192];
     engine_rig_Rig rig = {0};
-    int bones = strstr(path, "player") != NULL;
-    int count = engine_model(file, size, out, ROOM), traps = 0, refused = 0;
+    int count = engine_model(file, size, out, ROOM), traps = 0, refused = 0, bones = 0;
+    for (int i = 0; i < count; i++) bones |= out[i].weights.x > 0;
     int broken = count <= 0 || blood_last_trap_code() || engine_model(file, size, out, (size_t)count - 1) >= 0;
-    if (bones) broken |= engine_rig(file, size, &rig, poses, 8192) <= 0 || rig.joints != 11 || rig.idle.frames != 91 || rig.walk.frames != 25;
+    if (bones) {
+        broken |= engine_rig(file, size, &rig, poses, 8192) <= 0 || !rig.joints || !rig.count;
+        for (uint32_t i = 0; i < rig.count; i++) broken |= rig.clips[i].frames < 2 || (rig.clips[i].start + rig.clips[i].frames * rig.joints) > 8192;
+        printf("%s: %u bones, %u clips\n", path, rig.joints, rig.count);
+    }
     float low = 1e9f, high = -1e9f;
     count = engine_model(file, size, out, ROOM);
     for (int i = 0; i < count; i++) {
@@ -174,9 +178,9 @@ static int check_save(const char *folder) {
     static engine_draw_Draw draws[1024];
     static engine_ui_Quad quads[1024];
     engine_draw_View view;
-    engine_rig_Rig rig = {0};
-    engine_space_Mat4 joints[32];
-    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, &rig, NULL, 0, NULL, 0, &view, joints, 32, draws, 1024, quads, 1024);
+    static engine_rig_Rig rigs[256];
+    static engine_space_Mat4 joints[4096];
+    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024);
     EXPECT(save_now(s, error, sizeof error));
     size_t second = get(current, two);
     EXPECT(first && first == second && memcmp(one, two, first));
@@ -211,7 +215,7 @@ static int check_save(const char *folder) {
         memcpy(now + 12, &c, 4);
         engine_open(s, 0, 0);
         EXPECT(engine_load(s, now, second) == 1);
-        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, &rig, NULL, 0, NULL, 0, &view, joints, 32, draws, 1024, quads, 1024);
+        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024);
         if ((blood_last_trap_code() || !count || !isfinite(view.eye.x + view.eye.y + view.eye.z)) && !traps++) printf("save: trap in round %d: %s\n", round, blood_last_trap_msg());
     }
     remove(current);

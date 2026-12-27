@@ -34,7 +34,8 @@ static void pointer(uint32_t phase, LPARAM l) { button(1000 /* MOUSE in core/han
 
 static int held(int a, int b) { return (GetKeyState(a) | GetKeyState(b)) & 0x8000 ? 1 : 0; }
 static void keys(void) {
-    engine_keys(scene, (float)(held('D', VK_RIGHT) - held('A', VK_LEFT)), (float)(held('S', VK_DOWN) - held('W', VK_UP)));
+    float hurry = held(VK_SHIFT, VK_SHIFT) ? 2.0f : 1.0f; // Shift is for hurrying
+    engine_keys(scene, hurry * (float)(held('D', VK_RIGHT) - held('A', VK_LEFT)), hurry * (float)(held('S', VK_DOWN) - held('W', VK_UP)));
 }
 
 // The two letters of the player's language.

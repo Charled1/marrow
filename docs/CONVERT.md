@@ -52,7 +52,7 @@ Only bring over work the owner has the right to use. Many asset store licences a
 | Directional light | `import_scene` keeps it as `SUN`; the light's direction in `engine.draw.view` |
 | Input, touch, mouse | `pointer` and `keys`; `engine.hands` gives a walking thumb and a looking thumb |
 | Character controller | `engine.walker`: walks on flat ground, and `avoid` in `level.blood` lets it slide along the level's things |
-| Animator with idle and walk | Clips named `idle` and `walk` in the character's `.glb`; `engine.rig.pose` blends them |
+| Animator | Every clip in the character's `.glb`, by name: `engine.act.play` for what repeats, `once` for what does not, `go` for standing, walking and running by speed. States and transitions are plain code |
 | Audio source | `cues`, with loudness for left and right, and pitch |
 | Canvas, control nodes | `engine.ui` plates, buttons and text |
 | PlayerPrefs, saved games | `save` and `load` with numbered fields |
@@ -104,7 +104,7 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 ## What the engine cannot do yet
 
 - Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it, on flat ground, and pushes nothing.
-- More than one animated character, more than 32 bones, or clips other than `idle` and `walk`.
+- Characters with more than 72 bones or 24 clips, two moves at once on different parts of the body, feet that fit the ground, shape keys.
 - Point and spot lamps, normal maps, metal, glow, see-through or cut-out materials, custom shaders, particles.
 - Terrain tools, level of detail. The camera sees 80 m, with haze
   from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.

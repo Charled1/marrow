@@ -623,7 +623,7 @@ fn signs(s: State, font: [engine.font.Glyph], over: u32, mut out: [engine.ui.Qua
 }
 
 pub fn frame(
-    mut s: State, dt: f32, aspect: f32, _: engine.rig.Rig, _: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut s: State, dt: f32, aspect: f32, _: [engine.rig.Rig], _: [engine.space.Mat4], font: [engine.font.Glyph],
     mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
 ) -> u32 {
     s.aspect = aspect

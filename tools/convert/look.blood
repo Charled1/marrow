@@ -60,14 +60,6 @@ pub fn lost(file: [u8]) -> str fails { std.json.Bad, engine.glb.Unsupported } {
     s
 }
 
-fn clip(mut s: str, name: str, c: engine.rig.Clip) {
-    if c.frames < 2 { s.push(" No `$name` clip: the character stands still for it.") } else {
-        s.push(" `$name` lasts ")
-        std.text.push_f64_trimmed(mut s, engine.rig.seconds(c).to_f64(), 2)
-        s.push(" s.")
-    }
-}
-
 pub fn size(mut s: str, low: engine.space.V3, high: engine.space.V3) {
     std.text.push_f64_trimmed(mut s, (high.x - low.x).to_f64(), 2)
     s.push(" wide, ")
@@ -102,14 +94,19 @@ fn model(file: [u8]) -> Report fails { std.json.Bad, engine.glb.Unsupported } {
         s.push("Picture $id: ${image.width} x ${image.height}.\n")
     }
     if bones {
-        let rig = engine.rig.Rig { joints: 0, idle: engine.rig.Clip { start: 0, frames: 0 }, walk: engine.rig.Clip { start: 0, frames: 0 } }
+        let rig = engine.rig.none()
         let poses: Vec<engine.space.Mat4> = []
-        for _ in 0..8192 { poses.push(engine.space.identity()) }
+        for _ in 0..16384 { poses.push(engine.space.identity()) }
         let _ = engine.rig.read(file, mut rig, mut poses)?
         s.push("It has a skeleton of ${rig.joints} bones.")
-        clip(mut s, "idle", rig.idle)
-        clip(mut s, "walk", rig.walk)
-        s.push(" A game can have one such character.\n")
+        let names = engine.rig.names(file)?
+        if names.len() == 0 { s.push(" It has no clips, so it stands still.") }
+        for i in 0..names.len() {
+            s.push("${if i == 0 { " Its clips: " } else { ", " }}`${names[i]}` ")
+            std.text.push_f64_trimmed(mut s, engine.rig.seconds(rig.clips[i]).to_f64(), 2)
+            s.push(" s")
+        }
+        s.push(if names.len() == 0 { "\n" } else { ". `engine.act` plays them by these names.\n" })
     }
     if !bones {
         let solid = engine.level.measure(all[0..n], low.y, high.y, 1.0)

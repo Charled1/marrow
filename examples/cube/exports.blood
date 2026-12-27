@@ -26,7 +26,8 @@ pub fn release(mut s: cube.scene.State) { cube.scene.release(mut s) }
 @export("engine_pointer")
 pub fn pointer(mut s: cube.scene.State, id: u32, phase: u32, x: f32, y: f32) { cube.scene.pointer(mut s, id, phase, x, y) }
 
-/// The keyboard's direction: x to the right, y towards the player, each from -1 to 1.
+/// The keyboard's direction: x to the right, y towards the player, each from -1 to 1, and
+/// twice that while Shift is held.
 @export("engine_keys")
 pub fn keys(mut s: cube.scene.State, x: f32, y: f32) { cube.scene.keys(mut s, x, y) }
 
@@ -65,9 +66,9 @@ pub fn zoom(mut s: cube.scene.State, factor: f32) { cube.scene.zoom(mut s, facto
 
 @export("engine_frame")
 pub fn frame(
-    mut s: cube.scene.State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut s: cube.scene.State, dt: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], font: [engine.font.Glyph],
     mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
-) -> u32 { cube.scene.frame(mut s, dt, aspect, rig, baked, font, mut view, mut joints, mut out, mut flat) }
+) -> u32 { cube.scene.frame(mut s, dt, aspect, rigs, baked, font, mut view, mut joints, mut out, mut flat) }
 
 @export("engine_cues")
 pub fn cues(mut s: cube.scene.State, mut out: [engine.sound.Cue]) -> u32 { cube.scene.cues(mut s, mut out) }

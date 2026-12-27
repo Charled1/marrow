@@ -2,7 +2,7 @@
 
 > Open-source 3D game engine written in the Blood programming language (blood-lang.org), for Android (arm64, OpenGL ES 3.0) and Windows (x64, OpenGL 3.3). Early stage. License: MPL-2.0; closed-source games may use it.
 
-A skinned character walks through a lit, textured 3D scene with real-time shadows exported from Blender (.glb), with a touch stick or keyboard, a follow camera, a fixed-step game loop, sound, text, a menu and saving. A scene editor for Windows places models and writes plain Blood source. Boxes and balls fall, tumble and stack with its own rigid-body physics. It is not related to the 1997 game Blood, the Build engine or Unity.
+Skinned characters walk through a lit, textured 3D scene with real-time shadows exported from Blender (.glb), with a touch stick or keyboard, a follow camera, a fixed-step game loop, sound, text, a menu and saving. A scene editor for Windows places models and writes plain Blood source. Boxes and balls fall, tumble and stack with its own rigid-body physics. It is not related to the 1997 game Blood, the Build engine or Unity.
 
 ## Docs
 
@@ -26,7 +26,7 @@ A skinned character walks through a lit, textured 3D scene with real-time shadow
 - [core/font.blood](core/font.blood): TrueType reader that turns letters into distance pictures, in pure Blood
 - [core/ui.blood](core/ui.blood): plates, shadows and text on the screen; [examples/farm/menu.blood](examples/farm/menu.blood) is a whole menu
 - [core/save.blood](core/save.blood): save format; [platform/save/save.c](platform/save/save.c) writes the file safely
-- [core/rig.blood](core/rig.blood): skeletal animation
+- [core/rig.blood](core/rig.blood), [core/act.blood](core/act.blood): skeletons and named clips; which move a character is in and how it blends. [examples/farm/folk.blood](examples/farm/folk.blood) has villagers and hens
 - [core/walker.blood](core/walker.blood): walking and collision
 - [core/orbit.blood](core/orbit.blood), [core/hands.blood](core/hands.blood): camera, gestures and touch stick
 - [platform/render/render.c](platform/render/render.c): OpenGL renderer

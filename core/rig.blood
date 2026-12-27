@@ -1,18 +1,47 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Skeletal animation. A clip is sampled once, when its file is read, into ready skinning matrices;
-/// playing it only mixes the two nearest samples.
+/// Skeletal animation. Every clip of a model is sampled once, when its file is read, into ready skinning
+/// matrices; playing it only mixes the nearest samples. What a character plays when is in `engine.act`.
 namespace engine.rig;
 
-pub const JOINTS: u32 = 32
+/// The most bones of one skeleton, and the most clips of one model.
+pub const JOINTS: u32 = 72
+pub const CLIPS: u32 = 24
 const RATE: f32 = 30.0
 const LONGEST: f32 = 20.0
 
-/// `frames` samples of every joint, starting at matrix `start`. The last sample closes the loop.
+/// `frames` samples of every joint, starting at matrix `start`. The last sample closes the loop. `name` is the
+/// `tag` of what the clip is called.
 @repr(C) @derive(Copy)
-pub struct Clip { start: u32, frames: u32 }
+pub struct Clip { name: u32, start: u32, frames: u32 }
 
-@repr(C) @derive(Copy)
-pub struct Rig { joints: u32, idle: Clip, walk: Clip }
+/// The skeleton of one model. `frame` gets one for every mesh, under the mesh's number; without bones `joints` is zero.
+@repr(C)
+pub struct Rig { joints: u32, count: u32, clips: [Clip; 24] }
+
+pub fn none() -> Rig { Rig { joints: 0, count: 0, clips: [Clip { name: 0, start: 0, frames: 0 }; 24] } }
+
+/// The name as other programs write it, such as `Armature|Walk`, without what stands before the bar.
+fn own_name(name: str) -> str {
+    let parts = name.split("|")
+    if parts.len() == 0 { "" } else { parts[parts.len() - 1].clone() }
+}
+
+/// A number for a clip's name. Capital letters make no difference.
+pub fn tag(name: str) -> u32 {
+    let h = 2166136261u64
+    for i in 0..name.len() {
+        let c = name.byte(i).to_u64()
+        h = ((h ^ (if c >= 65 && c <= 90 { c + 32 } else { c })) * 16777619) % 4294967296
+    }
+    h.to_u32()
+}
+
+/// The number of the clip with this name, if the model has it.
+pub fn find(rig: Rig, name: str) -> Option<u32> {
+    let t = tag(name)
+    for i in 0..rig.count { if rig.clips[i.to_u64()].name == t { return .Some(i) } }
+    .None
+}
 
 @derive(Copy)
 struct Rest { t: engine.space.V3, q: engine.space.V4, s: engine.space.V3, parent: u64 }
@@ -67,7 +96,9 @@ fn tracks(doc: std.json.Cursor, animation: std.json.Cursor, nodes: u64, bin: [u8
         let path = if name == "translation" { 0u32 } else if name == "rotation" { 1u32 } else if name == "scale" { 2u32 } else { 3u32 }
         let sampler = animation.field("samplers")?.index(channel.field("sampler")?.as_u64()?)?
         let kind = sampler.str_or("interpolation", "LINEAR")?
-        engine.glb.need(node < nodes && path < 3 && (kind == "LINEAR" || kind == "STEP"), 44)?
+        // Shape keys are not bones; what they would do is left out.
+        if path == 3 { continue }
+        engine.glb.need(node < nodes && (kind == "LINEAR" || kind == "STEP"), 44)?
         let times = engine.glb.accessor(doc, sampler.field("input")?.as_u64()?, bin)?
         let values = engine.glb.accessor(doc, sampler.field("output")?.as_u64()?, bin)?
         engine.glb.need(times.kind == engine.glb.FLOAT && times.lanes == 1 && times.count > 0, 45)?
@@ -114,36 +145,45 @@ fn global(nodes: Vec<Rest>, id: u64) -> engine.space.Mat4 fails { engine.glb.Uns
     fail engine.glb.Unsupported { at: 47 }
 }
 
-fn bake(doc: std.json.Cursor, name: str, joints: Vec<u64>, inverse: Vec<engine.space.Mat4>, bin: [u8], mut out: [engine.space.Mat4], start: u64) -> Clip
+fn bake(doc: std.json.Cursor, animation: std.json.Cursor, joints: Vec<u64>, inverse: Vec<engine.space.Mat4>, bin: [u8], mut out: [engine.space.Mat4], start: u64) -> Clip
     fails { std.json.Bad, engine.glb.Unsupported } {
-    let animations = doc.field("animations")?
-    while animations.next_elem()? is .Some(animation) {
-        if animation.str_or("name", "")? != name { continue }
-        let nodes = skeleton(doc)?
-        let list = tracks(doc, animation, nodes.len(), bin)?
-        let length = 0.0f32
-        for t in list {
-            let end = time_at(bin, t.times, t.times.count - 1)
-            engine.glb.need(end >= 0.0 && end <= LONGEST, 48)?
-            if end > length { length = end }
-        }
-        let frames = (length * RATE + 0.5).to_u64() + 1
-        engine.glb.need(frames > 1 && frames * joints.len() <= out.len() - start, 49)?
-        let n = start
-        for f in 0..frames {
-            let time = f.to_f32() / RATE
-            for t in list { play(t, time, bin, mut nodes) }
-            for k in 0..joints.len() {
-                out[n] = engine.space.mul(global(nodes, joints[k])?, inverse[k])
-                n += 1
-            }
-        }
-        return Clip { start: start.to_u32(), frames: frames.to_u32() }
+    let nodes = skeleton(doc)?
+    let list = tracks(doc, animation, nodes.len(), bin)?
+    let length = 0.0f32
+    for t in list {
+        let end = time_at(bin, t.times, t.times.count - 1)
+        engine.glb.need(end >= 0.0 && end <= LONGEST, 48)?
+        if end > length { length = end }
     }
-    fail engine.glb.Unsupported { at: 50 }
+    let frames = (length * RATE + 0.5).to_u64() + 1
+    // A single pose is a clip that stands still.
+    if frames < 2 { frames = 2 }
+    engine.glb.need(frames * joints.len() <= out.len() - start, 49)?
+    let n = start
+    for f in 0..frames {
+        let time = f.to_f32() / RATE
+        for t in list { play(t, time, bin, mut nodes) }
+        for k in 0..joints.len() {
+            out[n] = engine.space.mul(global(nodes, joints[k])?, inverse[k])
+            n += 1
+        }
+    }
+    Clip { name: tag(own_name(animation.str_or("name", "")?)), start: start.to_u32(), frames: frames.to_u32() }
 }
 
-/// Reads the first skin and its "idle" and "walk" clips. Returns the number of matrices written.
+/// The names of all clips in a file, for people.
+pub fn names(file: [u8]) -> Vec<str> fails { std.json.Bad, engine.glb.Unsupported } {
+    let (json, json_end, _, _) = engine.glb.chunks(file)?
+    let doc = std.json.Cursor.new(file[json..json_end])
+    let out: Vec<str> = []
+    if doc.opt_field("animations")? is .Some(found) {
+        let list = found
+        while list.next_elem()? is .Some(animation) { out.push(own_name(animation.str_or("name", "")?)) }
+    }
+    out
+}
+
+/// Reads the first skin and every clip. Returns the number of matrices written.
 pub fn read(file: [u8], mut rig: Rig, mut out: [engine.space.Mat4]) -> u64 fails { std.json.Bad, engine.glb.Unsupported } {
     let (json, json_end, data, data_end) = engine.glb.chunks(file)?
     let doc = std.json.Cursor.new(file[json..json_end])
@@ -165,11 +205,20 @@ pub fn read(file: [u8], mut rig: Rig, mut out: [engine.space.Mat4]) -> u64 fails
         joints.push(id)
     }
     engine.glb.need(joints.len() > 0, 53)?
-    let idle = bake(doc, "idle", joints, inverse, bin, mut out, 0)?
-    let after = idle.frames.to_u64() * joints.len()
-    let walk = bake(doc, "walk", joints, inverse, bin, mut out, after)?
-    rig = Rig { joints: joints.len().to_u32(), idle, walk }
-    after + walk.frames.to_u64() * joints.len()
+    rig = none()
+    rig.joints = joints.len().to_u32()
+    let n = 0u64
+    if doc.opt_field("animations")? is .Some(found) {
+        let list = found
+        while list.next_elem()? is .Some(animation) {
+            engine.glb.need(rig.count < CLIPS, 50)?
+            let c = bake(doc, animation, joints, inverse, bin, mut out, n)?
+            rig.clips[rig.count.to_u64()] = c
+            rig.count += 1
+            n += c.frames.to_u64() * joints.len()
+        }
+    }
+    n
 }
 
 fn column(bin: [u8], p: u64) -> engine.space.V4 {
@@ -178,33 +227,22 @@ fn column(bin: [u8], p: u64) -> engine.space.V4 {
 
 pub fn seconds(c: Clip) -> f32 { if c.frames < 2 { 1.0 } else { (c.frames - 1).to_f32() / RATE } }
 
-fn sample(rig: Rig, clip: Clip, baked: [engine.space.Mat4], time: f32, joint: u64) -> engine.space.Mat4 {
+/// Joint `joint` of a clip at `time`, which runs from zero to the clip's length.
+pub fn sample(rig: Rig, clip: Clip, baked: [engine.space.Mat4], time: f32, joint: u64) -> engine.space.Mat4 {
     let place = time * RATE
     let last = (clip.frames - 2).to_f32()
-    let whole = if place > last { last } else { place.floor() }
+    let whole = if place > last { last } else if place > 0.0 { place.floor() } else { 0.0f32 }
     let k = place - whole
     let at = clip.start.to_u64() + whole.to_u64() * rig.joints.to_u64() + joint
-    engine.space.mix(baked[at], baked[at + rig.joints.to_u64()], if k > 1.0 { 1.0 } else { k })
+    engine.space.mix(baked[at], baked[at + rig.joints.to_u64()], if k > 1.0 { 1.0 } else if k > 0.0 { k } else { 0.0 })
 }
 
-/// Writes the pose `walking` of the way from idle to walk. Both times run from zero to the clip's length.
-pub fn pose(rig: Rig, baked: [engine.space.Mat4], idle: f32, walk: f32, walking: f32, mut out: [engine.space.Mat4]) -> u32 {
-    let n = rig.joints.to_u64()
-    if n == 0 || n > out.len() || rig.idle.frames < 2 || rig.walk.frames < 2 { return 0 }
-    for j in 0..n {
-        out[j] = engine.space.mix(sample(rig, rig.idle, baked, idle, j), sample(rig, rig.walk, baked, walk, j), walking)
-    }
-    rig.joints
-}
-
-priv fn raised(y: f32) -> engine.space.Mat4 { engine.space.place(engine.space.v3(0.0, y, 0.0), 0.0, 1.0) }
-
-test "a pose halfway between two samples is their middle" {
-    let baked: Vec<engine.space.Mat4> = [raised(0.0), raised(2.0), raised(10.0), raised(20.0)]
-    let rig = Rig { joints: 1, idle: Clip { start: 0, frames: 2 }, walk: Clip { start: 2, frames: 2 } }
-    let out: Vec<engine.space.Mat4> = [engine.space.identity()]
-    assert pose(rig, baked, 0.5 / RATE, 0.0, 0.0, mut out) == 1
-    assert (out[0].d.y - 1.0).abs() < 0.001
-    let _ = pose(rig, baked, 0.0, 1.0 / RATE, 0.5, mut out)
-    assert (out[0].d.y - 10.0).abs() < 0.001
+test "a clip is found by its name, however it is written" {
+    assert tag("Walk") == tag("walk") && tag("walk") != tag("wall")
+    assert own_name("Armature|mixamo|Run") == "Run" && own_name("run") == "run"
+    let rig = none()
+    assert find(rig, "walk") is .None
+    rig.count = 2
+    rig.clips[1].name = tag("WALK")
+    assert find(rig, "walk") is .Some(1)
 }

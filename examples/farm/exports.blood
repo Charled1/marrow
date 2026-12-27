@@ -26,7 +26,8 @@ pub fn release(mut s: farm.scene.State) { farm.scene.release(mut s) }
 @export("engine_pointer")
 pub fn pointer(mut s: farm.scene.State, id: u32, phase: u32, x: f32, y: f32) { farm.scene.pointer(mut s, id, phase, x, y) }
 
-/// The keyboard's direction: x to the right, y towards the player, each from -1 to 1.
+/// The keyboard's direction: x to the right, y towards the player, each from -1 to 1, and
+/// twice that while Shift is held.
 @export("engine_keys")
 pub fn keys(mut s: farm.scene.State, x: f32, y: f32) { farm.scene.keys(mut s, x, y) }
 
@@ -65,9 +66,9 @@ pub fn zoom(mut s: farm.scene.State, factor: f32) { farm.scene.zoom(mut s, facto
 
 @export("engine_frame")
 pub fn frame(
-    mut s: farm.scene.State, dt: f32, aspect: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4], font: [engine.font.Glyph],
+    mut s: farm.scene.State, dt: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], font: [engine.font.Glyph],
     mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut flat: [engine.ui.Quad],
-) -> u32 { farm.scene.frame(mut s, dt, aspect, rig, baked, font, mut view, mut joints, mut out, mut flat) }
+) -> u32 { farm.scene.frame(mut s, dt, aspect, rigs, baked, font, mut view, mut joints, mut out, mut flat) }
 
 @export("engine_cues")
 pub fn cues(mut s: farm.scene.State, mut out: [engine.sound.Cue]) -> u32 { farm.scene.cues(mut s, mut out) }

@@ -5,16 +5,18 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_MESHES 256
 #define MAX_VERTICES 65536
 #define MAX_DRAWS 2048
 #define MAX_QUADS 1024
 #define MAX_GLYPHS 256
-#define MAX_POSES 8192
+#define MAX_POSES 65536 // samples of all clips of all models
 #define MAX_PICTURES 16 // the same as PICTURES in core/glb.blood
 #define MAX_PARTS 32
-#define MAX_JOINTS 32 // the same as JOINTS in core/rig.blood
+#define MAX_JOINTS 72 // the same as JOINTS in core/rig.blood
+#define MAX_POSED 4096 // joints of all characters in one picture
 
 // A part is a run of vertices that share a picture.
 typedef struct { GLint first; GLsizei count; GLuint picture; } Part;
@@ -33,21 +35,24 @@ static GLuint flat_program, flat_array, flat_buffer, letters;
 static GLint flat_screen, flat_letters;
 static engine_font_Glyph glyphs[MAX_GLYPHS];
 static size_t glyph_count;
-static engine_rig_Rig rig;
-static engine_space_Mat4 baked[MAX_POSES];
+static engine_rig_Rig rigs[MAX_MESHES]; // of each mesh; most have no joints
+static engine_space_Mat4 baked[MAX_POSES], posed[MAX_POSED];
 static size_t baked_count;
 static const float SKY[3] = {0.62f, 0.76f, 0.88f};
 
 static const char *VERTEX = SHADER_HEADER
     "layout(location=0) in vec3 at; layout(location=1) in vec3 normal; layout(location=2) in vec3 color;\n"
     "layout(location=3) in vec4 bones; layout(location=4) in vec4 weights; layout(location=5) in vec2 uv;\n"
-    "uniform mat4 clip, model, shade, joints[32]; uniform vec3 tint; uniform float skinned;\n"
+    "uniform mat4 clip, model, shade; uniform vec4 joints[216]; uniform vec3 tint; uniform float skinned;\n"
     "out vec3 v_at, v_normal, v_color, v_shade; out vec2 v_uv;\n"
     "void main() {\n"
     "  mat4 place = model;\n"
     "  if (skinned > 0.5) {\n"
-    "    ivec4 b = ivec4(bones + 0.5);\n"
-    "    place = model * (joints[b.x] * weights.x + joints[b.y] * weights.y + joints[b.z] * weights.z + joints[b.w] * weights.w);\n"
+    "    // Three rows for each joint, because a phone may have room for no more than 256 of them in all.\n"
+    "    ivec4 b = ivec4(bones + 0.5) * 3;\n"
+    "    vec4 row[3];\n"
+    "    for (int i = 0; i < 3; i++) row[i] = joints[b.x + i] * weights.x + joints[b.y + i] * weights.y + joints[b.z + i] * weights.z + joints[b.w + i] * weights.w;\n"
+    "    place = model * transpose(mat4(row[0], row[1], row[2], vec4(0.0, 0.0, 0.0, 1.0)));\n"
     "  }\n"
     "  vec4 world = place * vec4(at, 1.0);\n"
     "  v_at = world.xyz; v_normal = mat3(place) * normal; v_color = color * tint; v_uv = uv;\n"
@@ -228,9 +233,8 @@ static void measure(int mesh, const Vertex *vertices, int count) {
     meshes[mesh].radius = sqrtf(most);
 }
 
-// Whether any of the mesh may lie inside the view `clip`. Bones can carry a mesh anywhere, so those always may.
+// Whether any of the mesh may lie inside the view `clip`. Bones can reach out, so a character counts as twice its size.
 static int in_view(const engine_space_Mat4 *clip, const Draw *draw) {
-    if (draw->skinned) return 1;
     const float *m = &draw->model.a.x, *v = &clip->a.x, *c = meshes[draw->mesh].centre;
     float at[3], size = 0;
     for (int k = 0; k < 3; k++) at[k] = m[k] * c[0] + m[4 + k] * c[1] + m[8 + k] * c[2] + m[12 + k];
@@ -240,7 +244,7 @@ static int in_view(const engine_space_Mat4 *clip, const Draw *draw) {
         for (int b = 0; b < 3; b++) sum += fabsf(m[a * 4] * m[b * 4] + m[a * 4 + 1] * m[b * 4 + 1] + m[a * 4 + 2] * m[b * 4 + 2]);
         if (sum > size) size = sum;
     }
-    float radius = meshes[draw->mesh].radius * sqrtf(size) * 1.001f;
+    float radius = meshes[draw->mesh].radius * sqrtf(size) * (draw->skinned ? 2.0f : 1.001f);
     // Each side of the view is the last row of the matrix plus or minus one of the others.
     for (int side = 0; side < 6; side++) {
         float p[4], sign = side & 1 ? -1.0f : 1.0f;
@@ -280,20 +284,17 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
     int trapped = render_trapped(name, error, size);
     int skinned = 0;
 #ifndef MARROW_EDITOR
-    // The model that has bones brings the animation along. In the editor everything stands still.
+    // A model with bones brings its clips along. In the editor everything stands still.
     for (int32_t i = 0; i < count && !skinned; i++) skinned = vertices[i].weights.x > 0;
 #endif
-    if (!trapped && skinned && rig.joints) {
-        // There is one set of joints, so a second skeleton would bend the first model.
-        snprintf(error, size, "%s has bones, but another model already does; a game can have one", name);
-        trapped = 1;
-    }
     if (!trapped && skinned) {
-        int32_t poses = engine_rig(file, bytes, &rig, baked, MAX_POSES);
+        int32_t poses = engine_rig(file, bytes, &rigs[id], baked + baked_count, MAX_POSES - baked_count);
         trapped = render_trapped(name, error, size);
-        if (!trapped && poses <= 0) snprintf(error, size, "cannot use the animation in %s (%d)", name, (int)poses);
-        trapped |= poses <= 0;
-        baked_count = (size_t)(poses > 0 ? poses : 0);
+        if (!trapped && poses < 0) snprintf(error, size, "cannot use the animation in %s (%d)", name, (int)poses);
+        trapped |= poses < 0;
+        // All models share one store, so the clips move to where theirs begins.
+        for (uint32_t i = 0; i < rigs[id].count && !trapped; i++) rigs[id].clips[i].start += (uint32_t)baked_count;
+        if (!trapped) baked_count += (size_t)poses;
     }
     if (!trapped && count > 0) trapped = !load_pictures(file, bytes, name, error, size);
     free(file);
@@ -361,7 +362,7 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     const unsigned char blank[4] = {255, 255, 255, 255};
     white = make_picture(blank, 1, 1);
     int ok = 1;
-    rig = (engine_rig_Rig){0};
+    memset(rigs, 0, sizeof rigs);
     baked_count = 0;
     // One round more than there is room for, which must find nothing.
     for (mesh_count = 0; mesh_count <= MAX_MESHES; mesh_count++) {
@@ -394,7 +395,19 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
 }
 
 static void draw_mesh(const Program *p, const Draw *draw) {
-    glUniform1f(p->skinned, draw->skinned ? 1.0f : 0.0f);
+    uint32_t joints = rigs[draw->mesh].joints;
+    // A place outside the poses would show rubbish; the model stands still instead.
+    int skinned = draw->skinned && joints && draw->skinned - 1 <= MAX_POSED - joints;
+    glUniform1f(p->skinned, skinned ? 1.0f : 0.0f);
+    if (skinned) {
+        float rows[MAX_JOINTS * 12];
+        for (uint32_t j = 0; j < joints; j++) {
+            const float *m = &posed[draw->skinned - 1 + j].a.x;
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 4; c++) rows[j * 12 + (uint32_t)(r * 4 + c)] = m[c * 4 + r];
+        }
+        glUniform4fv(p->joints, (GLsizei)joints * 3, rows);
+    }
     glUniformMatrix4fv(p->model, 1, GL_FALSE, &draw->model.a.x);
     glUniform3fv(p->tint, 1, &draw->tint.x);
     glBindVertexArray(meshes[draw->mesh].array);
@@ -407,20 +420,19 @@ static void draw_mesh(const Program *p, const Draw *draw) {
     }
 }
 
-static void use(const Program *p, const engine_space_Mat4 *clip, const engine_space_Mat4 *joints) {
+static void use(const Program *p, const engine_space_Mat4 *clip) {
     glUseProgram(p->id);
     glUniformMatrix4fv(p->clip, 1, GL_FALSE, &clip->a.x);
-    if (rig.joints) glUniformMatrix4fv(p->joints, (GLsizei)rig.joints, GL_FALSE, &joints[0].a.x);
 }
 
 // Models that stand on the interface: no haze, no shadows, and always the same light.
-static void draw_front(const View *view, const Draw *draws, uint32_t count, const engine_space_Mat4 *joints) {
+static void draw_front(const View *view, const Draw *draws, uint32_t count) {
     static const engine_space_Mat4 unshaded = {.d = {9, 9, 9, 1}};
     const float sun[3] = {-0.35f, 0.75f, 0.56f};
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glClear(GL_DEPTH_BUFFER_BIT);
-    use(&paint, &view->front, joints);
+    use(&paint, &view->front);
     glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &unshaded.a.x);
     glUniform3fv(paint.sun, 1, sun);
     glUniform1f(paint.haze_end, 1e9f);
@@ -432,10 +444,9 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     static Draw draws[MAX_DRAWS];
     static Quad quads[MAX_QUADS];
     static View view;
-    static engine_space_Mat4 joints[MAX_JOINTS];
     // After a pause, continue from where the scene stopped.
-    uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, &rig, baked, baked_count,
-                                  glyphs, glyph_count, &view, joints, MAX_JOINTS, draws, MAX_DRAWS, quads, MAX_QUADS);
+    uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, rigs, MAX_MESHES, baked, baked_count,
+                                  glyphs, glyph_count, &view, posed, MAX_POSED, draws, MAX_DRAWS, quads, MAX_QUADS);
     if (render_trapped("engine_frame", error, size)) return 0;
     if (count > MAX_DRAWS) count = MAX_DRAWS;
     if (view.quads > MAX_QUADS) view.quads = MAX_QUADS;
@@ -451,7 +462,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.5f, 2.0f);
-    use(&cast, &view.shade, joints);
+    use(&cast, &view.shade);
     for (uint32_t i = 0; i < count; i++)
         if (draws[i].mesh < mesh_count && in_view(&view.shade, &draws[i])) draw_mesh(&cast, &draws[i]);
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -461,7 +472,7 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
     glViewport(0, 0, width, height);
     glClearColor(SKY[0], SKY[1], SKY[2], 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    use(&paint, &view.clip, joints);
+    use(&paint, &view.clip);
     glUniformMatrix4fv(paint.shade, 1, GL_FALSE, &view.shade.a.x);
     glUniform1i(paint.picture, 0);
     glUniform1i(paint.shadow, 1);
@@ -490,6 +501,6 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)view.quads);
         glEnable(GL_CULL_FACE);
     }
-    if (fronts) draw_front(&view, draws + count, fronts, joints);
+    if (fronts) draw_front(&view, draws + count, fronts);
     return 1;
 }
