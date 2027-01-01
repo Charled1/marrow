@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "files.h"
 #include "save.h"
 #include "sound.h"
 
@@ -162,6 +163,10 @@ static void draw(Host *h) {
         h->ready = 0;
         return;
     }
+    int replaced = 0;
+    const char *called = files_scene(h->scene, &replaced);
+    if (called) check(h, called);
+    if (replaced && !h->error[0] && !save_now(h->scene, h->error, sizeof h->error)) { LOG("failed: %s", h->error); h->error[0] = 0; }
     if (!eglSwapBuffers(h->display, h->surface)) {
         EGLint reason = eglGetError();
         LOG("swap failed: 0x%x", reason);
@@ -231,6 +236,7 @@ void android_main(struct android_app *app) {
     check(&h, "start");
     snprintf(folder, sizeof folder, "%s/", app->activity->internalDataPath);
     save_open(folder);
+    files_open(app->activity, folder);
     int loaded = save_load(h.scene, h.error, sizeof h.error);
     if (h.error[0]) LOG("%s", h.error);
     if (!loaded) engine_open(h.scene, 1, language);
@@ -242,6 +248,7 @@ void android_main(struct android_app *app) {
         if (r >= 0 && source) { source->process(app, source); continue; }
         if (h.ready) draw(&h);
     }
+    files_close();
     close_gpu(&h);
     free(h.scene);
 }
