@@ -188,6 +188,23 @@ An animated character needs one armature and an action per move; code plays them
 
 Compressed meshes, outside buffers and shapes other than triangles are refused with a numbered error, never guessed at.
 
+## Let players keep their save
+
+On Android a player can put the save into a file of their own, in the phone's storage or a cloud, and open it after installing the
+game again or on another phone. It needs no permission. A game joins in with two more exports:
+
+```blood
+/// Asked after every picture: 0 nothing, 1 save in a file (write a name for it to `name`), 2 ask for a file, 3 open the offered file.
+@export("engine_file_wanted")
+pub fn file_wanted(mut s: mygame.scene.State, mut name: [u8]) -> u32 { ... }
+
+/// 1 saved, 2 not saved or not read, 3 the player chose `file`, 4 open `file` now.
+@export("engine_file_news")
+pub fn file_news(mut s: mygame.scene.State, what: u32, file: [u8]) { ... }
+```
+
+Check a chosen file with `engine.save.good` and ask the player before a 3 replaces what they have. When the player cancels, nothing is heard.
+
 ## Tests
 
 GitHub runs the core tests, builds the examples for both systems and feeds them damaged files on every pull request. By hand:
