@@ -2,6 +2,7 @@
 // Android host: owns the window, touch and OpenGL ES 3. All scene logic lives in the Blood core.
 #include <EGL/egl.h>
 #include <aaudio/AAudio.h>
+#include <dlfcn.h>
 #include <GLES3/gl3.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
@@ -10,9 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "edge.h"
+#include "feel.h"
 #include "files.h"
 #include "save.h"
 #include "sound.h"
+#include "typing.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "Marrow", __VA_ARGS__)
 
@@ -24,6 +28,8 @@ typedef struct {
     EGLConfig config;
     State *scene;
     int loaded, ready, opens, frames;
+    unsigned asked; // the pace the screen was asked for
+    int edge, seen, wide; // the pixels a camera hole takes of a side, how many pictures were drawn at this width, and the width
     char error[512];
     double last, report;
     AAudioStream *speaker;
@@ -97,6 +103,7 @@ static void close_window(Host *h) {
     close_speaker(h);
     if (h->surface == EGL_NO_SURFACE) return;
     LOG("window closed");
+    h->wide = 0;
     eglMakeCurrent(h->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(h->display, h->surface);
     h->surface = EGL_NO_SURFACE;
@@ -145,8 +152,36 @@ static void open_window(Host *h) {
     h->ready = 1;
     open_speaker(h);
     h->last = h->report = now();
+    h->asked = 0;
     h->frames = 0;
     LOG("window %d open, %s", ++h->opens, glGetString(GL_RENDERER));
+}
+
+static void type(Host *h) {
+    char line[256];
+    int done = 0, length = engine_text_wanted(h->scene, (uint8_t *)line, sizeof line - 1);
+    if (length >= 0) { line[length] = 0; typing_ask(line); }
+    if (typing_news(line, sizeof line, &done)) engine_text(h->scene, (const uint8_t *)line, strlen(line), (uint32_t)done);
+    check(h, "text");
+}
+
+// Waits until the next picture is due, so that no more than `render_pace` come in a second. The screen decides the rest:
+// this wakes some milliseconds early and the swap waits for the right moment.
+static void keep_pace(const Host *h) {
+    if (!render_pace) return;
+    double left = h->last + 1.0 / render_pace - 0.006 - now();
+    if (left <= 0) return;
+    struct timespec t = {0, (long)(left * 1e9)};
+    nanosleep(&t, NULL);
+}
+
+// A screen that can do more than 60 pictures a second only does so for a window that asks. Android 11 brought the call.
+static void ask_screen(Host *h) {
+    if (h->asked == render_pace) return;
+    h->asked = render_pace;
+    int32_t (*set)(ANativeWindow *, float, int8_t) = (int32_t (*)(ANativeWindow *, float, int8_t))dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+    float rate = render_pace > 60 ? (float)render_pace : 60.0f;
+    LOG("screen asked for %.0f: %d", rate, set ? (int)set(h->app->window, rate, 0) : -1);
 }
 
 static void draw(Host *h) {
@@ -154,6 +189,16 @@ static void draw(Host *h) {
     eglQuerySurface(h->display, h->surface, EGL_WIDTH, &width);
     eglQuerySurface(h->display, h->surface, EGL_HEIGHT, &height);
     if (width < 1 || height < 1) return;
+    if (width != h->wide) { h->wide = width; h->seen = 0; }
+    // The window knows its edges only some pictures after it has opened.
+    if (h->seen <= 120 && h->seen++ % 30 == 0) {
+        int edge = edge_pixels(h->app->activity);
+        if (edge != h->edge || h->seen == 1) LOG("edge %d of %d x %d", edge, width, height);
+        h->edge = edge;
+    }
+    edge_scene(h->scene, (float)h->edge / (float)height);
+    check(h, "engine_margin");
+    keep_pace(h);
     double time = now();
     float dt = (float)(time - h->last);
     h->last = time;
@@ -163,10 +208,13 @@ static void draw(Host *h) {
         h->ready = 0;
         return;
     }
+    feel_scene(h->scene);
+    check(h, "engine_felt");
     int replaced = 0;
     const char *called = files_scene(h->scene, &replaced);
     if (called) check(h, called);
     if (replaced && !h->error[0] && !save_now(h->scene, h->error, sizeof h->error)) { LOG("failed: %s", h->error); h->error[0] = 0; }
+    ask_screen(h);
     if (!eglSwapBuffers(h->display, h->surface)) {
         EGLint reason = eglGetError();
         LOG("swap failed: 0x%x", reason);
@@ -225,7 +273,7 @@ static int32_t on_input(struct android_app *app, AInputEvent *event) {
 
 void android_main(struct android_app *app) {
     Host h = {.app = app, .display = EGL_NO_DISPLAY, .surface = EGL_NO_SURFACE, .context = EGL_NO_CONTEXT};
-    if (!(h.scene = malloc((size_t)engine_state_size()))) return;
+    if (!(h.scene = calloc(1, (size_t)engine_state_size()))) return;
     app->userData = &h;
     app->onAppCmd = on_command;
     app->onInputEvent = on_input;
@@ -237,6 +285,8 @@ void android_main(struct android_app *app) {
     snprintf(folder, sizeof folder, "%s/", app->activity->internalDataPath);
     save_open(folder);
     files_open(app->activity, folder);
+    typing_open(app->activity);
+    feel_open(app->activity);
     int loaded = save_load(h.scene, h.error, sizeof h.error);
     if (h.error[0]) LOG("%s", h.error);
     if (!loaded) engine_open(h.scene, 1, language);
@@ -246,8 +296,10 @@ void android_main(struct android_app *app) {
         struct android_poll_source *source = NULL;
         int r = ALooper_pollOnce(h.ready ? 0 : -1, NULL, NULL, (void **)&source);
         if (r >= 0 && source) { source->process(app, source); continue; }
-        if (h.ready) draw(&h);
+        if (h.ready) { type(&h); draw(&h); }
     }
+    typing_close();
+    feel_close();
     files_close();
     close_gpu(&h);
     free(h.scene);

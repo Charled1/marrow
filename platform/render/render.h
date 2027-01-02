@@ -3,7 +3,8 @@
 #pragma once
 #include "engine.h"
 
-// The scene's memory, `engine_state_size()` bytes. Only the core knows what is inside.
+// The scene's memory, `engine_state_size()` bytes. Only the core knows what is inside. It must hold zeros before `engine_open`:
+// the core refuses a yes or no that is neither.
 typedef void State;
 typedef engine_draw_Vertex Vertex;
 typedef engine_draw_Draw Draw;
@@ -17,6 +18,10 @@ int render_open(ReadAsset read, void *host, char *error, int size);
 // Reads the game's scene, if it has one, with the models it names, and hands it to the game. Call it after `render_open`,
 // and again when the files have changed: a scene with a mistake then changes nothing. The reason can take a few lines.
 int render_stage(State *scene, ReadAsset read, void *host, char *error, int size);
+// The hour a game is told instead of the real one, for pictures. Negative for the real one.
+extern float render_hour;
+extern long render_later; // seconds the clock runs ahead, for a game that plays by itself
+extern unsigned render_pace; // the most pictures a second the scene asked for, zero for no limit
 // Advances the scene by `dt` seconds and draws it. The host swaps buffers.
 int render_frame(State *scene, float dt, int width, int height, char *error, int size);
 // Reports a trap in the core since the last call into it.

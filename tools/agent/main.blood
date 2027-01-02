@@ -103,7 +103,7 @@ fn load(at: str, name: str) -> (engine.set.Model, stage.look.Known) needs { std.
     let all: Vec<engine.draw.Vertex> = []
     let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
     let zero = engine.space.v3(0.0, 0.0, 0.0)
-    for _ in 0..65535 { all.push(engine.draw.Vertex { at: zero, normal: zero, color: zero, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: 0, alpha: 1.0, glow: zero }) }
+    for _ in 0..65535 { all.push(engine.draw.Vertex { at: zero, normal: zero, color: zero, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: 0, alpha: 1.0, glow: zero, look: 0, sway: 0.0, shine: 0.0 }) }
     let (n, clips) = try {
         let n = engine.glb.read(file, mut all)?
         (n, if all[0..n].any(|v| v.weights.x > 0.0) { engine.rig.names(file)? } else { [] })

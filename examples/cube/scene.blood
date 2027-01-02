@@ -100,6 +100,12 @@ pub fn save_due(mut _: State) -> bool { false }
 pub fn model_name(_: u32) -> str { "" }
 pub fn sound_name(_: u32) -> str { "" }
 pub fn font_name() -> str { "" }
+/// The time of day does not matter here.
+pub fn now(mut _: State, _: u64, _: f32) {}
+pub fn sheet_name() -> str { "" }
+/// Nothing to type here.
+pub fn text_wanted(mut _: State) -> Option<str> { .None }
+pub fn text(mut _: State, _: str, _: bool) {}
 pub fn back(mut _: State) -> bool { false }
 pub fn volume(_: State) -> f32 { 1.0 }
 pub fn loops(_: u32) -> bool { false }

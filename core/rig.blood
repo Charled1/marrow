@@ -6,6 +6,8 @@ namespace engine.rig;
 /// The most bones of one skeleton, and the most clips of one model.
 pub const JOINTS: u32 = 72
 pub const CLIPS: u32 = 24
+/// The most joints of all characters in one picture. `Draw.skinned` is one more than the first joint of its own.
+pub const POSED: u32 = 4096
 const RATE: f32 = 30.0
 const LONGEST: f32 = 20.0
 
@@ -183,11 +185,13 @@ pub fn names(file: [u8]) -> Vec<str> fails { std.json.Bad, engine.glb.Unsupporte
     out
 }
 
-/// Reads the first skin and every clip. Returns the number of matrices written.
+/// Reads the first skin and every clip. Returns the number of matrices written, or zero for a model without clips, whose
+/// bones the game moves itself.
 pub fn read(file: [u8], mut rig: Rig, mut out: [engine.space.Mat4]) -> u64 fails { std.json.Bad, engine.glb.Unsupported } {
     let (json, json_end, data, data_end) = engine.glb.chunks(file)?
     let doc = std.json.Cursor.new(file[json..json_end])
     let bin = file[data..data_end]
+    if doc.opt_field("animations")? is .None { return 0 }
     let skin = doc.field("skins")?.index(0)?
     let a = engine.glb.accessor(doc, skin.field("inverseBindMatrices")?.as_u64()?, bin)?
     engine.glb.need(a.kind == engine.glb.FLOAT && a.lanes == 16, 51)?

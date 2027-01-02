@@ -25,6 +25,32 @@ pub fn picture_size(file: [u8], id: u32, mut size: engine.draw.Size) -> i32 {
     }
 }
 
+/// Writes the name of picture `id` when it is a file of its own, and returns its length. Zero when it is not, or
+/// the same errors as `model`.
+pub fn picture_name(file: [u8], id: u32, mut out: [u8]) -> i32 {
+    try { engine.glb.picture_name(file, id.to_u64(), mut out)?.to_i32() } catch {
+        std.json.Bad { .. } => -1,
+        engine.glb.Unsupported { at } => -100 - at.to_i32(),
+    }
+}
+
+/// Like `picture_size`, for a PNG file by itself.
+pub fn image_size(file: [u8], mut size: engine.draw.Size) -> i32 {
+    try {
+        let image = engine.png.head(file)?
+        size = engine.draw.Size { width: image.width, height: image.height }
+        engine.png.working(image).to_i32()
+    } catch { engine.glb.Unsupported { at } => -100 - at.to_i32() }
+}
+
+/// Like `picture`, for a PNG file by itself.
+pub fn image(file: [u8], mut raw: [u8], mut out: [u8]) -> i32 {
+    try {
+        engine.png.decode(file, engine.png.head(file)?, mut raw, mut out)?
+        1
+    } catch { engine.glb.Unsupported { at } => -100 - at.to_i32() }
+}
+
 /// Writes picture `id` as red, green, blue and alpha bytes, top row first. Returns 1, or like
 /// `picture_size`.
 pub fn picture(file: [u8], id: u32, mut raw: [u8], mut out: [u8]) -> i32 {

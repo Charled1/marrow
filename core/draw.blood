@@ -3,11 +3,13 @@
 namespace engine.draw;
 
 /// `image` is one more than the number of the picture in the model's file, or zero for plain colour. `clear` is
-/// `SOLID`, `CUT` or `CLEAR`, and `alpha` how much of the surface covers what is behind it. `glow` is light of its own.
+/// one of the kinds below, and `alpha` how much of the surface covers what is behind it. `glow` is light of its own. `look` adds up
+/// `WRAP` and `SIDES`. `sway` is how far the wind moves the corner, in metres, and `shine` how much it lights up in its own colour
+/// when `Mood.glow` does, such as a window at night.
 @repr(C)
 pub struct Vertex {
     at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3, bones: engine.space.V4, weights: engine.space.V4,
-    uv: engine.space.V2, image: u32, clear: u32, alpha: f32, glow: engine.space.V3,
+    uv: engine.space.V2, image: u32, clear: u32, alpha: f32, sway: f32, shine: f32, glow: engine.space.V3, look: u32,
 }
 
 /// Nothing shines through.
@@ -16,6 +18,13 @@ pub const SOLID: u32 = 0
 pub const CUT: u32 = 1
 /// Glass and water. It shines, and casts no shadow.
 pub const CLEAR: u32 = 2
+/// A lake or the sea, with waves and foam, drawn over the ground below it. The red of the colour says how deep it is: zero at the shore.
+pub const WATER: u32 = 3
+
+/// The picture is laid over the thing from three sides instead of by its own coordinates.
+pub const WRAP: u32 = 1
+/// Seen from both sides.
+pub const SIDES: u32 = 2
 
 @repr(C) @derive(Copy)
 pub struct Size { width: u32, height: u32 }
@@ -24,18 +33,46 @@ pub struct Size { width: u32, height: u32 }
 /// `engine.act.pose` returns for a character, and zero for a thing. `hidden` is 1 for what only casts its
 /// shadow, such as a tree in front of the camera. With an `alpha` below one the whole thing is see-through as
 /// if it were one skin, for what fades away; its shadow stays. `glow` is how bright the glowing parts of the
-/// model are, so that a lamp can be put out.
+/// model are, so that a lamp can be put out. `marks` adds up `UNSHADED` and `SHELTERED`.
 @repr(C)
-pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32, hidden: u32, alpha: f32, glow: f32 }
+pub struct Draw { model: engine.space.Mat4, tint: engine.space.V3, mesh: u32, skinned: u32, hidden: u32, alpha: f32, glow: f32, marks: u32 }
+
+/// It casts no shadow.
+pub const UNSHADED: u32 = 1
+/// Seasons, snow and rain leave it alone, as they do everything with bones.
+pub const SHELTERED: u32 = 2
+
+/// The weather and the hour outdoors. `still` changes nothing.
+/// `time` moves the wind, the water, the mist and the clouds; at zero they stand still. `ground` colours the light from below, on top of
+/// what `air` does everywhere. `strength` is how dark a shadow is and `glow` how bright the corners with `shine` are.
+/// With `real` 1 light adds up as it does in nature, strong light bends towards white, haze begins at `clear` metres, and lamps fade with the
+/// square of the distance, so the colours of the light are linear then. 2 also draws a sky with clouds, and their shadows on the land.
+/// `leaves` is the colour that green things and blossom turn to, as a multiple of their own green, and in `w` how far they have turned.
+/// `snow` is how thick it lies on what looks up, and it freezes the edge of the water; `wet` darkens the same places and lets them shine.
+/// `mist` lies on the low ground in drifting banks. All are from 0 to 1. `roof` is a rectangle that none of these reach: its middle and half
+/// its size, along x and z.
+@repr(C) @derive(Copy)
+pub struct Mood {
+    ground: engine.space.V3, strength: f32, clear: f32, glow: f32, time: f32, real: u32,
+    leaves: engine.space.V4, roof: engine.space.V4, snow: f32, wet: f32, mist: f32,
+}
+
+pub fn still() -> Mood {
+    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
+    Mood { ground: v3(1.0, 1.0, 1.0), strength: 1.0, clear: 0.0, glow: 0.0, time: 0.0, real: 0, leaves: none, roof: none, snow: 0.0, wet: 0.0, mist: 0.0 }
+}
 
 /// The camera, the light's view for the shadow map, the direction towards the light, how many quads of
 /// the interface and how many `puffs` the scene wrote, and the distance at which haze hides everything. The last `fronts` things
 /// are drawn over the interface through `front`, for models in a menu. `sunlight` and `air` colour the light that
 /// comes from one side and from everywhere, one being full daylight, and `sky` what is behind it all; `engine.day`
-/// sets the three. `shine` adds to the first `lit` of the `lamps`.
+/// sets the three. `shine` adds to the first `lit` of the `lamps`. `finish` is 0 for the full picture; 1 and 2 draw it smaller and
+/// stretch it, and 2 leaves out the shadows of small things. `pace` is the most pictures a second on a phone, and above 60 asks the screen
+/// for more; zero leaves it to the screen.
 @repr(C)
 pub struct View { clip: engine.space.Mat4, shade: engine.space.Mat4, eye: engine.space.V3, light: engine.space.V3, quads: u32, haze: f32, front: engine.space.Mat4, fronts: u32, puffs: u32,
     sunlight: engine.space.V3, air: engine.space.V3, sky: engine.space.V3, lit: u32, lamps: [Lamp; 32],
+    finish: u32, pace: u32, mood: Mood,
 }
 
 /// The sky by day.
@@ -79,7 +116,7 @@ fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
 fn corner(at: engine.space.V3, normal: engine.space.V3, color: engine.space.V3) -> Vertex {
     let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
-    Vertex { at, normal, color, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: SOLID, alpha: 1.0, glow: v3(0.0, 0.0, 0.0) }
+    Vertex { at, normal, color, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: SOLID, alpha: 1.0, glow: v3(0.0, 0.0, 0.0), look: 0, sway: 0.0, shine: 0.0 }
 }
 
 /// Writes a square as two triangles, counter-clockwise seen from the side `normal` points to.
@@ -152,7 +189,7 @@ pub fn box(at: engine.space.V3, angle: f32, size: f32, tint: engine.space.V3) ->
 
 /// A mesh put anywhere by a matrix, such as `engine.body.place`.
 pub fn placed(mesh: u32, model: engine.space.Mat4, tint: engine.space.V3) -> Draw {
-    Draw { model, tint, mesh, skinned: 0, hidden: 0, alpha: 1.0, glow: 1.0 }
+    Draw { model, tint, mesh, skinned: 0, hidden: 0, alpha: 1.0, glow: 1.0, marks: 0 }
 }
 
 /// How the camera sees: `angle` from the bottom of the picture to its top, and how far.
@@ -175,6 +212,7 @@ pub fn view_through(l: Lens, eye: engine.space.V3, target: engine.space.V3, aspe
         shade: engine.space.sun_view(around, light, reach, SHADE_SIZE.to_f32()),
         eye, light, quads: 0, haze: l.haze, front: front(aspect), fronts: 0, puffs: 0,
         sunlight: v3(1.0, 1.0, 1.0), air: v3(1.0, 1.0, 1.0), sky: SKY, lit: 0, lamps: [lamp(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), 0.0); 32],
+        finish: 0, pace: 0, mood: still(),
     }
 }
 

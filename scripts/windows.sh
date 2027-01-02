@@ -11,7 +11,7 @@ EXAMPLE=farm; FLAG=
 for a in "$@"; do case "$a" in --*) FLAG=$a;; *) EXAMPLE=$a;; esac; done
 [ -f "examples/$EXAMPLE/scene.blood" ] || { echo "no examples/$EXAMPLE"; exit 1; }
 shopt -s nullglob
-FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf)
+FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/models/*.png examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf)
 OUT=build/windows
 mkdir -p "$OUT/files"
 rm -f "$OUT"/files/*
@@ -25,7 +25,9 @@ gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I platform/ren
 gcc -std=c17 -O2 -Wall -Wextra -I "$OUT" -I platform/render -I platform/save platform/windows/crt/check.c platform/save/save.c platform/render/render.c "$OUT/engine.lib" -lopengl32 -o "$OUT/check.exe"
 mkdir -p "$OUT/saves"
 "$OUT/check.exe" "$OUT/saves/"
-[ ${#FILES[@]} = 0 ] || printf '%s\n' "${FILES[@]}" | xargs -P 4 -n 1 "$OUT/check.exe" -
+# A picture beside the models is opened with the models that name it.
+CHECKED=(); for f in "${FILES[@]}"; do [ "${f##*.}" = png ] || CHECKED+=("$f"); done
+[ ${#CHECKED[@]} = 0 ] || printf '%s\n' "${CHECKED[@]}" | xargs -P 4 -n 1 "$OUT/check.exe" -
 if [ "$FLAG" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot.bmp"
     "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50

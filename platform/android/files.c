@@ -13,19 +13,21 @@
 #include <unistd.h>
 
 #define MOST (1 << 16)
-enum { NOTHING, GIVE, ASK, TAKE };                // what a game wants
+enum { NOTHING, GIVE, ASK, TAKE, LINK };          // what a game wants; a link has its own question
 enum { GIVEN = 1, FAILED, OFFERED, TAKEN };       // what it hears
 
 // Only some games have these. A name for the file goes to `name`.
 __attribute__((weak)) uint32_t engine_file_wanted(void *scene, uint8_t *name, size_t room);
 __attribute__((weak)) void engine_file_news(void *scene, uint32_t what, const uint8_t *file, size_t length);
+// An address for another app; its length, or 0.
+__attribute__((weak)) uint32_t engine_link_wanted(void *scene, uint8_t *out, size_t room);
 extern uint32_t engine_save(void *scene, uint8_t *out, size_t room);
 
 static ALooper *home;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static ANativeActivity *activity;
 static int wish, note = -1;
-static char title[256];
+static char title[512];
 static char leaves[1024], arrives[1024], told[1024];
 static unsigned char bytes[MOST + 1];
 static size_t length; // of the file that was offered last
@@ -56,9 +58,9 @@ static int on_note(int file, int events, void *data) {
     JNIEnv *env = a->env;
     if ((*env)->PushLocalFrame(env, 16)) { (*env)->ExceptionClear(env); tell('2'); return 1; }
     jclass screen = (*env)->GetObjectClass(env, a->clazz);
-    jmethodID call = (*env)->GetMethodID(env, screen, how == GIVE ? "give" : "take", how == GIVE ? "(Ljava/lang/String;)V" : "()V");
-    jstring text = call && how == GIVE ? (*env)->NewStringUTF(env, name) : NULL;
-    if (call && how == GIVE) (*env)->CallVoidMethod(env, a->clazz, call, text);
+    jmethodID call = (*env)->GetMethodID(env, screen, how == GIVE ? "give" : how == LINK ? "link" : "take", how != ASK ? "(Ljava/lang/String;)V" : "()V");
+    jstring text = call && how != ASK ? (*env)->NewStringUTF(env, name) : NULL;
+    if (call && how != ASK) (*env)->CallVoidMethod(env, a->clazz, call, text);
     else if (call) (*env)->CallVoidMethod(env, a->clazz, call);
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); tell('2'); }
     (*env)->PopLocalFrame(env, NULL);
@@ -105,8 +107,12 @@ static int put_out(void *scene) {
 
 const char *files_scene(void *scene, int *replaced) {
     static unsigned picture;
-    if (!engine_file_wanted || !engine_file_news) return NULL;
     uint8_t name[sizeof title] = "";
+    if (engine_link_wanted) {
+        uint32_t n = engine_link_wanted(scene, name, sizeof name - 1);
+        if (n && n < sizeof name) { name[n] = 0; ask(LINK, (char *)name); return "engine_link_wanted"; }
+    }
+    if (!engine_file_wanted || !engine_file_news) return NULL;
     int want = (int)engine_file_wanted(scene, name, sizeof name - 1);
     if (want == GIVE) {
         if (put_out(scene)) ask(GIVE, (char *)name); else tell('2');

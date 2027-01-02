@@ -120,17 +120,26 @@ fn shown(c: f32) -> f32 { if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.pow(1
 /// The other way round, for writing a file.
 pub fn linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).pow(2.4) } }
 
-/// A material's colour, one more than the number of its picture, or zero without one, and what of it can be seen through.
+/// A material's colour, one more than the number of its picture, or zero without one, what of it can be seen through, its `look`, and
+/// whether the second UV map of its meshes holds wind and shine.
 @derive(Copy)
-struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32, glow: engine.space.V3 }
+struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32, glow: engine.space.V3, look: u32, wind: bool }
 
 fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { std.json.Bad, Unsupported } {
-    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0) }
+    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0), look: 0, wind: false }
     let .Some(id) = primitive.opt_u64("material")? else { return s }
     let material = doc.field("materials")?.index(id)?
     if material.opt_field("alphaMode")? is .Some(a) {
         let mode = a.as_str()?
         s.clear = if mode == "BLEND" { engine.draw.CLEAR } else if mode == "MASK" { engine.draw.CUT } else { engine.draw.SOLID }
+    }
+    // What glTF has no word for. Blender writes a material's custom properties here. `sides` is among them because Blender calls
+    // every surface double-sided unless told otherwise, so glTF's own word says nothing.
+    if material.opt_field("extras")? is .Some(e) {
+        if e.opt_u64("water")? is .Some(1) { s.clear = engine.draw.WATER }
+        if e.opt_u64("sides")? is .Some(1) { s.look = s.look | engine.draw.SIDES }
+        if e.opt_u64("wrap")? is .Some(1) { s.look = s.look | engine.draw.WRAP }
+        if e.opt_u64("wind")? is .Some(1) { s.wind = true }
     }
     // A picture that glows only in places is not read, and its colour alone would light up the whole surface.
     if material.opt_field("emissiveTexture")? is .None {
@@ -139,7 +148,7 @@ fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { 
     let .Some(pbr) = material.opt_field("pbrMetallicRoughness")? else { return s }
     if pbr.opt_field("baseColorFactor")? is .Some(c) {
         s.tint = engine.space.v3(shown(number(c, 0)?), shown(number(c, 1)?), shown(number(c, 2)?))
-        if s.clear != engine.draw.SOLID { s.alpha = number(c, 3)? }
+        if s.clear == engine.draw.CUT || s.clear == engine.draw.CLEAR { s.alpha = number(c, 3)? }
     }
     if s.clear == engine.draw.CUT {
         // The renderer cuts at half, so a file that cuts elsewhere gets its alpha moved there.
@@ -163,6 +172,32 @@ fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { 
 
 const REPEAT: u64 = 10497
 
+/// The name of picture `id` when it is a file of its own beside the model, so many models can share it. Empty when
+/// it lies in this file or there is none.
+pub fn picture_name(file: [u8], id: u64, mut out: [u8]) -> u64 fails { std.json.Bad, Unsupported } {
+    let (json, json_end, _, _) = chunks(file)?
+    let doc = std.json.Cursor.new(file[json..json_end])
+    let .Some(found) = doc.opt_field("images")? else { return 0 }
+    let images = found
+    let n = 0u64
+    while images.next_elem()? is .Some(image) {
+        if n == id {
+            let .Some(uri) = image.opt_field("uri")? else { return 0 }
+            let name = uri.as_str()?
+            need(name.len() > 0 && name.len() <= out.len() && name.byte(0) != 46, 37)?
+            for i in 0..name.len() {
+                let c = name.byte(i)
+                // Only a plain name: no folders and no addresses.
+                need((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95, 37)?
+                out[i] = c
+            }
+            return name.len()
+        }
+        n += 1
+    }
+    0
+}
+
 /// Where picture `id` lies in the file, or nothing past the last one.
 pub fn picture(file: [u8], id: u64) -> Option<(u64, u64)> fails { std.json.Bad, Unsupported } {
     let (json, json_end, data, data_end) = chunks(file)?
@@ -182,6 +217,13 @@ pub fn picture(file: [u8], id: u64) -> Option<(u64, u64)> fails { std.json.Bad, 
         n += 1
     }
     .None
+}
+
+/// A corner's own colour. Whole numbers count from zero to one.
+fn paint(bin: [u8], a: Accessor, i: u64) -> engine.space.V3 {
+    if a.kind == FLOAT { return vector(bin, a, i) }
+    let most = if a.kind == 5121 { 255.0f32 } else { 65535.0f32 }
+    engine.space.v3(lane_at(bin, a, i, 0).to_f32() / most, lane_at(bin, a, i, 1).to_f32() / most, lane_at(bin, a, i, 2).to_f32() / most)
 }
 
 fn bones(bin: [u8], a: Accessor, i: u64) -> engine.space.V4 fails { Unsupported } {
@@ -222,6 +264,10 @@ pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, 
         let look = surface(doc, p)?
         let spread = if look.image > 0 { Option<Accessor>.Some(accessor(doc, attributes.field("TEXCOORD_0")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
         if spread is .Some(u) { need(u.lanes == 2 && u.kind == FLOAT && u.count >= place.count, 36)? }
+        let paints = if attributes.opt_u64("COLOR_0")? is .Some(c) { Option<Accessor>.Some(accessor(doc, c, bin)?) } else { Option<Accessor>.None }
+        if paints is .Some(c) { need((c.lanes == 3 || c.lanes == 4) && c.kind != 5125 && c.count >= place.count, 38)? }
+        let extras = if look.wind { Option<Accessor>.Some(accessor(doc, attributes.field("TEXCOORD_1")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
+        if extras is .Some(e) { need(e.lanes == 2 && e.kind == FLOAT && e.count >= place.count, 39)? }
         for k in 0..total {
             let j = if mirrored { k - k % 3 + (2 - k % 3) } else { k }
             let i = if order is .Some(o) { index_at(bin, o, j) } else { j }
@@ -230,14 +276,17 @@ pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, 
             let w = engine.space.apply(m, engine.space.v4(v.x, v.y, v.z, 1.0))
             let f = vector(bin, facing, i)
             let g = engine.space.apply(normals, engine.space.v4(f.x, f.y, f.z, 0.0))
+            let own = if paints is .Some(c) { paint(bin, c, i) } else { engine.space.v3(1.0, 1.0, 1.0) }
+            let extra = if extras is .Some(e) { vector2(bin, e, i) } else { engine.space.V2 { x: 0.0, y: 0.0 } }
             out[n] = engine.draw.Vertex {
                 at: engine.space.v3(w.x, w.y, w.z),
                 normal: engine.space.unit(engine.space.v3(g.x, g.y, g.z)),
-                color: look.tint,
+                color: if paints is .Some(_) { engine.space.v3(shown(own.x) * look.tint.x, shown(own.y) * look.tint.y, shown(own.z) * look.tint.z) } else { look.tint },
                 bones: if owners is .Some(o) { bones(bin, o, i)? } else { none },
                 weights: if shares is .Some(w) { vector4(bin, w, i) } else { none },
                 uv: if spread is .Some(u) { vector2(bin, u, i) } else { engine.space.V2 { x: 0.0, y: 0.0 } },
                 image: look.image, clear: look.clear, alpha: look.alpha, glow: look.glow,
+                look: look.look, sway: extra.x, shine: extra.y,
             }
             n += 1
         }

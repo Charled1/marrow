@@ -7,7 +7,8 @@
 // running game again as soon as it or one of its models changes. It touches no saved game. The other arguments can follow.
 // `host.exe --fresh` starts from the beginning and touches no saved game; the scene editor plays this way.
 // `host.exe --play steps.txt` plays the game by itself. Each line of the file is one step:
-//   move 0.5 0.5 | drop 0.5 0.9 | key 90 1 (number, Ctrl) |
+//   keys 1 0 (walk until the next keys) | zoom 0.5 | hour 21 (what the game is told) | later 600 (seconds pass at once)
+//   type Ada (answers the game's question for a text) | move 0.5 0.5 | drop 0.5 0.9 | key 90 1 (number, Ctrl) |
 //   size 540 960 | tap 0.5 0.9 (parts of the window) | hold 0.5 0.9 | wait 60 (frames) |
 //   rest 2000 (milliseconds, for what other programs do) | back | shot out.bmp
 #include <windows.h>
@@ -35,8 +36,38 @@ static void button(uint32_t id, uint32_t phase, LPARAM l) {
 }
 static void pointer(uint32_t phase, LPARAM l) { button(1000 /* MOUSE in core/hands.blood */, phase, l); }
 
+// What the player types while the game asks for a text. The letters come in the system's own code page.
+static wchar_t typed[64];
+static int typing;
+static void tell(int done) {
+    char text[256];
+    int length = WideCharToMultiByte(CP_UTF8, 0, typed, -1, text, sizeof text, NULL, NULL);
+    engine_text(scene, (const uint8_t *)text, length > 0 ? (size_t)length - 1 : 0, (uint32_t)done);
+    if (done) typing = 0;
+}
+static void ask(void) {
+    char wish[256];
+    int length = engine_text_wanted(scene, (uint8_t *)wish, sizeof wish - 1);
+    if (length < 0) return;
+    wish[length] = 0;
+    char *line = strchr(wish, '\n');
+    if (!MultiByteToWideChar(CP_UTF8, 0, line ? line + 1 : "", -1, typed, 64)) typed[0] = 0;
+    typing = 1;
+    engine_keys(scene, 0, 0);
+}
+static void letter(WPARAM w) {
+    size_t length = wcslen(typed);
+    char byte = (char)w;
+    if (w == VK_RETURN) { tell(1); return; }
+    if (w == VK_BACK) { if (length) typed[length - 1] = 0; }
+    else if (w >= 32 && length < 60) { MultiByteToWideChar(CP_ACP, 0, &byte, 1, typed + length, 1); typed[length + 1] = 0; }
+    else return;
+    tell(0);
+}
+
 static int held(int a, int b) { return (GetKeyState(a) | GetKeyState(b)) & 0x8000 ? 1 : 0; }
 static void keys(void) {
+    if (typing) return;
     float hurry = held(VK_SHIFT, VK_SHIFT) ? 2.0f : 1.0f; // Shift is for hurrying
     engine_keys(scene, hurry * (float)(held('D', VK_RIGHT) - held('A', VK_LEFT)), hurry * (float)(held('S', VK_DOWN) - held('W', VK_UP)));
 }
@@ -67,13 +98,14 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l
     case WM_CAPTURECHANGED: if (pressed) engine_release(scene); pressed = 0; return 0;
     case WM_MOUSEWHEEL: engine_zoom(scene, powf(1.12f, (float)GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA)); return 0;
     case WM_KEYDOWN:
-        if (w == VK_ESCAPE && !(l & 1 << 30)) engine_back(scene);
+        if (w == VK_ESCAPE && !(l & 1 << 30)) { if (typing) tell(1); else engine_back(scene); }
 #ifdef MARROW_EDITOR
         engine_editor_key(scene, (uint32_t)w, held(VK_CONTROL, VK_CONTROL));
         if (held(VK_CONTROL, VK_CONTROL)) { engine_keys(scene, 0, 0); return 0; }
 #endif
         /* fall through */
     case WM_KEYUP: keys(); return 0;
+    case WM_CHAR: if (typing) letter(w); return 0;
     case WM_KILLFOCUS: if (!posing) engine_release(scene); return 0;
     case WM_SIZE: width = LOWORD(l); height = HIWORD(l); return 0;
     case WM_CLOSE:
@@ -90,7 +122,7 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l
 // Where a game keeps files of this kind.
 static const char *shelf(const char *name) {
     const char *end = strrchr(name, '.');
-    return !end ? "" : !strcmp(end, ".glb") ? "models/" : !strcmp(end, ".wav") ? "sounds/" : !strcmp(end, ".ttf") ? "fonts/" : "";
+    return !end ? "" : !strcmp(end, ".glb") || !strcmp(end, ".png") ? "models/" : !strcmp(end, ".wav") ? "sounds/" : !strcmp(end, ".ttf") ? "fonts/" : "";
 }
 
 // Models and sounds lie in `files` beside the program.
@@ -266,6 +298,18 @@ static int follow(FILE *steps, int *wait, HWND window) {
         } else if (sscanf(line, "wait %d", &a) == 1) {
             *wait = a;
             return 1;
+        } else if (sscanf(line, "hour %f", &x) == 1) {
+            render_hour = x;
+        } else if (sscanf(line, "later %d", &a) == 1) {
+            render_later += a;
+        } else if (sscanf(line, "keys %f %f", &x, &y) == 2) {
+            engine_keys(scene, x, y);
+        } else if (sscanf(line, "zoom %f", &x) == 1) {
+            engine_zoom(scene, x);
+        } else if (!strncmp(line, "type ", 5)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (!MultiByteToWideChar(CP_UTF8, 0, line + 5, -1, typed, 64)) typed[0] = 0;
+            tell(1);
         } else if (sscanf(line, "rest %d", &a) == 1) {
             Sleep((DWORD)a);
             return 1;
@@ -318,7 +362,7 @@ int main(int argc, char **argv) {
     if (interval) interval(1);
 
     posing = shot || steps;
-    scene = malloc((size_t)engine_state_size());
+    scene = calloc(1, (size_t)engine_state_size());
     if (!scene) return 1;
     engine_open(scene, 0, language());
 #ifdef MARROW_EDITOR
@@ -359,12 +403,13 @@ int main(int argc, char **argv) {
     for (int frame = 1; running; frame++) {
         MSG m;
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-            if (!posing || m.message < WM_KEYFIRST || m.message > WM_MOUSELAST) DispatchMessageA(&m); // a picture ignores the user
+            if (!posing || m.message < WM_KEYFIRST || m.message > WM_MOUSELAST) { TranslateMessage(&m); DispatchMessageA(&m); } // a picture ignores the user
         }
         if (width < 1 || height < 1) { Sleep(20); continue; } // minimised
         QueryPerformanceCounter(&time);
         float dt = posing ? 1.0f / 60.0f : (float)(time.QuadPart - last.QuadPart) / (float)rate.QuadPart;
         last = time;
+        ask();
 #ifndef MARROW_EDITOR
         look_after(window);
 #endif
