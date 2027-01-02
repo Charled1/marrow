@@ -85,11 +85,11 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Interface | Rounded plates, rings, shadows, pictures from one sheet, buttons, a slider and a choice; text from the system's keyboard; adapts to wide and tall screens. The example is in English and Turkish |
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
 | Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
-| Scenes as text | An MCP server with which an AI assistant builds a scene in a few lines, gets sizes, mistakes and a picture back, and a game opens the text without a new build; on Windows it follows changes while it runs. Pictures for the assistant on Linux only |
-| Games played by an assistant | The same server compiles a game, plays it by a few lines of text and tells what was on the screen, what moved, what was heard, which check failed and in which line it broke, with a picture. Linux only |
+| Scenes as text | An MCP server with which an AI assistant builds a scene in a few lines, gets sizes, mistakes and a picture back, and a game opens the text without a new build; on Windows it follows changes while it runs. On Windows and Linux |
+| Games played by an assistant | The same server compiles a game, plays it by a few lines of text and tells what was on the screen, what moved, what was heard, which check failed and in which line it broke, with a picture. On Windows and Linux |
 | Scene editor | Windows only. Places models and markers; colours, sounds and rules are still written in Blood |
 | Physics | Up to 64 boxes and balls that fall, tip, slide, bounce and stack, and sleep when they rest. A walking character pushes them, slower the heavier they are. No other shapes, joints or springs yet |
-| Linux, macOS, iOS, web | Not supported |
+| Linux, macOS, iOS, web | Not supported, apart from the assistant's tools on Linux |
 
 ## Quick start
 
@@ -169,17 +169,20 @@ A second server lets an assistant build scenes itself. It writes a few lines of 
 floats, and a small picture from the engine's own renderer, and sends only what changes:
 
 ```sh
-scripts/stage.sh                                                      # builds build/stage/marrow-stage
-claude mcp add marrow-stage -- "$PWD/build/stage/marrow-stage" "$PWD"
+scripts/stage.sh   # builds build/stage/marrow-stage and prints the command that adds it to Claude Code
 ```
 
+On Windows run it in Git Bash, with the tools of the quick start, and again after moving the engine or one of these tools: the server
+remembers where they are, as an assistant starts it outside Git Bash. On Linux it needs GCC, `libegl-dev` and `libgl-dev`, and no screen or graphics
+card. On Windows pictures need a graphics driver with OpenGL 3.3, as the games do; nothing appears on the screen.
+
 The language fits on [one page](docs/STAGE.md). A game opens its `scene.stage` when it starts, so a change
-needs no build, and `scripts/windows.sh <game> --live` shows changes in the running game. A scene can also become a `level.blood`. Pictures need Linux, with GCC, `libegl-dev` and `libgl-dev`; no window or graphics card. Elsewhere the numbers still come.
+needs no build, and `scripts/windows.sh <game> --live` shows changes in the running game. A scene can also become a `level.blood`.
 
 The same server closes the circle: the assistant **plays the game**. With `tap "Play"`, `hold up for 2` and `see "You held!" within 120`
 it gets the words on the screen, what moved, the sounds and a picture. When a rule is wrong it gets the step that failed, or the line of Blood that
 broke; it mends the rule and plays the same again, which takes about two seconds. The steps fit on [one page](docs/PLAY.md), and a
-play that is kept is a test: `scripts/play.sh tower first`. Playing runs the game's own code, which Blood keeps from files and the network. Linux only.
+play that is kept is a test: `scripts/play.sh tower first`. Playing runs the game's own code, which Blood keeps from files and the network.
 
 ## How it works
 
@@ -190,6 +193,7 @@ core/         Blood: maths, camera, input, walking, animation, sound mixer, inte
               Declares no capabilities and imports no C, so a new backend cannot break it.
    ^
 platform/     C: render/ (OpenGL), sound/ and save/ are shared; android/ and windows/ own the window, input and speaker.
+              agent/ draws and plays for an assistant, without a window.
 ```
 
 `tools/convert` is the MCP server and uses the readers in `core/`; `tools/editor` is the scene editor; `core/stage.blood` holds a scene written as text, `tools/stage` checks it, `tools/play` reads plays and puts their answers into words, and `tools/agent` is the MCP server for both. `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the

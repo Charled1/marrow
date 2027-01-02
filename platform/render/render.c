@@ -54,6 +54,7 @@ static int window_samples; // for smooth edges; negative until it is known
 static GLuint small_target, small_color, small_depth, small_gathered, small_picture, stretch_program, stretch_array, sky_program;
 static GLsizei small_width, small_height;
 unsigned render_pace;
+static GLuint target; // what the picture goes to: zero for the window, or the one of `render_aside`
 float render_hour = -1;
 long render_later;
 long long render_time;
@@ -441,7 +442,7 @@ static int make_shadow_map(char *error, int size) {
     glDrawBuffers(1, &none);
     glReadBuffer(GL_NONE);
     int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
     if (!ok) snprintf(error, size, "this GPU cannot draw a %d shadow map", (int)shadow_size);
     return ok;
 }
@@ -490,7 +491,7 @@ static void stretch(int width, int height) {
     const GLenum used[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT};
     glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 2, used);
 #endif
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, width, height);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_BLEND);
@@ -811,7 +812,7 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
         !(sky_program = link("", SKY_VERTEX, SKY_FRAGMENT, error, size)) || !open_puffs(error, size) || !make_shadow_map(error, size)) return 0;
 
     // The window may have been lost with everything on the GPU.
-    small_target = 0;
+    small_target = target = 0;
     small_width = small_height = 0;
     window_samples = -1;
     shared_count = 0;
@@ -851,6 +852,21 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     glEnable(GL_CULL_FACE);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     return ok;
+}
+
+int render_aside(int width, int height) {
+    GLuint parts[2];
+    glGenFramebuffers(1, &target);
+    glGenRenderbuffers(2, parts);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    const GLenum kinds[] = {GL_RGBA8, GL_DEPTH_COMPONENT24}, places[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT};
+    for (int i = 0; i < 2; i++) {
+        glBindRenderbuffer(GL_RENDERBUFFER, parts[i]);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, 0, kinds[i], width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, places[i], GL_RENDERBUFFER, parts[i]);
+    }
+    window_samples = -1;
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 }
 
 #ifndef MARROW_EDITOR
@@ -1321,11 +1337,11 @@ void render_draw(int width, int height) {
     glDisable(GL_POLYGON_OFFSET_FILL);
 
     // Second pass: the picture.
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
     if (window_samples < 0) glGetIntegerv(GL_SAMPLES, &window_samples);
     const float part = view.finish > 1 ? 0.7f : 0.85f;
     const int small = view.finish && make_small((GLsizei)((float)width * part), (GLsizei)((float)height * part));
-    glBindFramebuffer(GL_FRAMEBUFFER, small ? small_target : 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, small ? small_target : target);
     glViewport(0, 0, small ? small_width : width, small ? small_height : height);
     const float bend = mood->real ? 1.0f / 2.2f : 1.0f;
     glClearColor(powf(view.sky.x, bend), powf(view.sky.y, bend), powf(view.sky.z, bend), 1);

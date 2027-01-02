@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Turns the answer of `platform/linux/play.c` into few words for an assistant.
+/// Turns the answer of `platform/agent/play.c` into few words for an assistant.
 namespace play.look;
 
 /// How many things of one model are told one by one.

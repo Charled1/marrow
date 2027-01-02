@@ -33,7 +33,7 @@ static uint64_t look(State *scene, const char *file) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGB, GL_UNSIGNED_BYTE, pixels);
     if (glGetError() != GL_NO_ERROR) { fprintf(stderr, "OpenGL reports an error\n"); exit(1); }
-    FILE *f = file ? fopen(file, "wb") : NULL;
+    FILE *f = file ? open_file(file, "wb") : NULL;
     if (f) {
         fprintf(f, "P6\n%d %d\n255\n", WIDTH, HEIGHT);
         for (int y = HEIGHT - 1; y >= 0; y--) fwrite(pixels + y * WIDTH * 3, 3, WIDTH, f);
@@ -47,6 +47,7 @@ static uint64_t look(State *scene, const char *file) {
 static int fail(const char *why) { fprintf(stderr, "live: %s\n", why); return 1; }
 
 int main(int count, char **args) {
+    args = begin(count, args);
     if (count < 4) return fail("usage: live <folder of a game> <first scene> <second scene> [picture file]");
     folder = args[1];
     size_t size = 0;
@@ -57,10 +58,11 @@ int main(int count, char **args) {
     }
     char error[4200] = "";
     State *scene = calloc(1, engine_state_size());
-    if (!scene || !open_gl(WIDTH, HEIGHT)) return fail("no OpenGL 3.3");
+    if (!scene || !open_gl()) return fail(NO_GL);
     engine_open(scene, 0, 0);
     text = scenes[0];
     if (!render_open(read_asset, NULL, error, sizeof error) || !render_stage(scene, read_asset, NULL, error, sizeof error)) return fail(error);
+    if (!render_aside(WIDTH, HEIGHT)) return fail("cannot draw into memory");
     uint64_t first = look(scene, NULL);
     text = scenes[1];
     if (!render_stage(scene, read_asset, NULL, error, sizeof error)) return fail(error);

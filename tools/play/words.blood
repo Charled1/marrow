@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// Reads a play: what somebody does in a game and what should happen, one step to a line. Every mistake is found
-/// in one go, each with its line. `docs/PLAY.md` explains the language, and `platform/linux/play.c` carries it out.
+/// in one go, each with its line. `docs/PLAY.md` explains the language, and `platform/agent/play.c` carries it out.
 namespace play.words;
 
 pub const LARGEST: u64 = 16384

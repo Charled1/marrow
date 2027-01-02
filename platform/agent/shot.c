@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 enum { LARGEST_SIDE = 2048 };
 
@@ -22,9 +21,12 @@ static unsigned char *read_model(void *host, const char *name, size_t *size) {
 
 static int fail(const char *why) { fprintf(stderr, "%s\n", why); return 1; }
 
+static void too_long(void) { fprintf(stderr, "the graphics driver did not answer\n"); _exit(1); }
+
 int main(int count, char **args) {
+    args = begin(count, args);
     if (count != 6) return fail("usage: shot <scene file> <models folder> <width> <height> <picture file>");
-    alarm(60); // a graphics driver that hangs must not hold the assistant up
+    limit(60, too_long); // a graphics driver that hangs must not hold the assistant up
     scene_file = args[1];
     folder = args[2];
     int width = atoi(args[3]), height = atoi(args[4]);
@@ -34,8 +36,9 @@ int main(int count, char **args) {
     if (!scene) return fail("out of memory");
     engine_open(scene, 0, 0);
     if (render_trapped("engine_open", error, sizeof error)) return fail(error);
-    if (!open_gl(width * 2, height * 2)) return fail("this computer has no OpenGL 3.3 without a window; on Debian and Ubuntu it is in libegl1 and libgl1-mesa-dri");
+    if (!open_gl()) return fail(NO_GL);
     if (!render_open(read_model, NULL, error, sizeof error) || !render_stage(scene, read_model, NULL, error, sizeof error)) return fail(error);
+    if (!render_aside(width * 2, height * 2)) return fail("this graphics driver cannot draw a picture of this size");
     if (!render_frame(scene, 0, width * 2, height * 2, error, sizeof error)) return fail(error);
     if (!take_picture(args[5], width, height)) return fail("cannot draw or write the picture");
     return 0;
