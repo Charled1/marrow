@@ -39,6 +39,38 @@ static unsigned char *read_asset(void *host, const char *name, size_t *size) {
     return NULL;
 }
 
+// A game can go on where another play ended: PLAY_FROM names the saved game to begin with, PLAY_TO the one to write at the
+// end. Its clock lies beside it, because crops grow by the clock.
+static long long began = 1767268800;
+static unsigned char saved[1 << 20];
+
+static int resume(const char *path) {
+    char clock[4096];
+    size_t size = 0;
+    unsigned char *bytes = read_all(path, &size);
+    if (!bytes || engine_load(scene, bytes, size) != 1) return 0;
+    free(bytes);
+    snprintf(clock, sizeof clock, "%s.clock", path);
+    if (!(bytes = read_all(clock, &size))) return 0;
+    bytes[size] = 0;
+    began = atoll((char *)bytes);
+    free(bytes);
+    return 1;
+}
+
+static int keep(const char *path) {
+    char clock[4096];
+    const uint32_t size = engine_save(scene, saved, sizeof saved);
+    snprintf(clock, sizeof clock, "%s.clock", path);
+    FILE *f = size && size <= sizeof saved ? open_file(path, "wb") : NULL;
+    if (!f) return 0;
+    int ok = fwrite(saved, 1, size, f) == size;
+    ok &= !fclose(f);
+    if (!(f = open_file(clock, "wb"))) return 0;
+    ok &= fprintf(f, "%lld", began + frames / 60 + 1) > 0;
+    return !fclose(f) && ok;
+}
+
 static int fail(const char *why) { fprintf(stderr, "%s\n", why); return 1; }
 
 static void answer(const char *what) { printf("%s\t%d\t%.2f", what, line, (double)frames / 60); }
@@ -154,7 +186,7 @@ static int find_thing(const char *name, int which, float *x, float *y) {
 static void check(const char *where) { if (render_trapped(where, error, sizeof error)) broken(); }
 
 static void step(void) {
-    render_time = 1767268800 + frames / 60;
+    render_time = began + frames / 60;
     limit(LONGEST_STEP, endless);
     const int whole = render_step(scene, STEP, aspect, error, sizeof error);
     limit(0, endless);
@@ -237,6 +269,7 @@ static int run(char **part, int n) {
     const float a = n > 2 ? strtof(part[2], NULL) : 0, b = n > 3 ? strtof(part[3], NULL) : 0;
     float x = 0, y = 0;
     if (!strcmp(what, "wait")) wait((long)a);
+    else if (!strcmp(what, "later")) { began += atol(part[2]); step(); }
     else if (!strcmp(what, "tap")) tap(a, b);
     else if (!strcmp(what, "tap_words")) {
         const Words *found = find_words(part[2]);
@@ -333,6 +366,9 @@ int main(int count, char **args) {
     if (!open_gl()) return fail(NO_GL);
     engine_open(scene, (uint32_t)touch_screen, (uint32_t)language);
     check("engine_open");
+    const char *from = getenv("PLAY_FROM"), *to = getenv("PLAY_TO");
+    if (from && *from && !resume(from)) return fail("cannot go on from that saved game");
+    check("engine_load");
     if (!render_open(read_asset, NULL, error, sizeof error) || !render_stage(scene, read_asset, NULL, error, sizeof error)) broken();
     if (!render_aside(width * 2, height * 2)) return fail("this graphics driver cannot draw a picture of this size");
     step();
@@ -348,7 +384,10 @@ int main(int count, char **args) {
         line = atoi(part[0]);
         if (run(part, n)) continue;
         look("failed");
-        return photograph() ? 0 : fail(error);
+        if (!photograph()) return fail(error);
+        break;
     }
+    if (to && *to && !keep(to)) return fail("cannot write the saved game");
+    check("engine_save");
     return 0;
 }
