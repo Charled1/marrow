@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Reads a play: what somebody does in a game and what should happen, one step to a line. Every mistake is found
+/// in one go, each with its line. `docs/PLAY.md` explains the language, and `platform/linux/play.c` carries it out.
+namespace play.words;
+
+pub const LARGEST: u64 = 16384
+/// The longest play and the longest step, in seconds of the game.
+const LONGEST: f64 = 600.0
+const STEP: f64 = 120.0
+/// More would cost the assistant more to read than it helps.
+pub const PHOTOS: u32 = 4
+
+/// A play ready to be carried out. `steps` is the list for the program, `lines` the text of each line for the answer.
+pub struct Play { steps: str, lines: Vec<str>, width: u32, height: u32 }
+
+/// A word of a line. What stands between quotes is one word.
+struct Word { text: str, quoted: bool }
+
+struct Line { words: Vec<Word>, at: u64, wrong: str }
+
+fn bad(mut l: Line, why: str) { if l.wrong == "" { l.wrong = why.clone() } }
+
+fn more(l: Line) -> bool { l.at < l.words.len() }
+
+/// The next word is this one, not quoted. Takes it.
+fn takes(mut l: Line, w: str) -> bool {
+    if !more(l) || l.words[l.at].quoted || l.words[l.at].text != w { return false }
+    l.at += 1
+    true
+}
+
+fn word(mut l: Line, what: str) -> str {
+    if !more(l) { bad(mut l, "$what is missing at the end"); return "" }
+    l.at += 1
+    l.words[l.at - 1].text.clone()
+}
+
+/// Words between quotes.
+fn quote(mut l: Line, what: str) -> str {
+    if more(l) && !l.words[l.at].quoted { bad(mut l, "$what stands between quotes, as in \"Play\""); return "" }
+    word(mut l, what)
+}
+
+fn digit(s: str) -> bool { s.len() > 0 && ((s.byte(0) >= 48 && s.byte(0) <= 57) || s.byte(0) == 45 || s.byte(0) == 46) }
+
+fn ahead(l: Line) -> bool { more(l) && !l.words[l.at].quoted && digit(l.words[l.at].text) }
+
+fn number(mut l: Line, what: str, low: f64, high: f64) -> f64 {
+    let w = word(mut l, what)
+    if w == "" { return 0.0 }
+    let x = std.num.parse_f64(w) catch { std.Malformed { .. } => { bad(mut l, "$what must be a number, not `$w`"); return 0.0 } }
+    if !(x >= low && x <= high) { bad(mut l, "$what goes from ${low.to_i64()} to ${high.to_i64()}, not $w"); return 0.0 }
+    x
+}
+
+fn whole(mut l: Line, what: str, low: f64, high: f64) -> u32 {
+    let x = number(mut l, what, low, high)
+    if x != x.floor() { bad(mut l, "$what must be a whole number") }
+    x.to_u32()
+}
+
+/// A part of the picture, from the left or from the top.
+fn part(mut l: Line, what: str) -> f64 { number(mut l, what, 0.0, 1.0) }
+
+/// Seconds as steps of the game, of which there are sixty.
+fn steps(seconds: f64) -> u32 { (seconds * 60.0 + 0.5).floor().to_u32() }
+
+fn seconds(mut l: Line, mut long: f64) -> u32 {
+    let s = number(mut l, "the seconds", 0.0, STEP)
+    long += s
+    steps(s)
+}
+
+/// `for` and a time, or the usual one.
+fn lasts(mut l: Line, usual: f64, mut long: f64) -> u32 {
+    if takes(mut l, "for") { return seconds(mut l, mut long) }
+    long += usual
+    steps(usual)
+}
+
+fn within(mut l: Line, mut long: f64) -> u32 { if takes(mut l, "within") { seconds(mut l, mut long) } else { 0 } }
+
+const STARTS: [str; 17] = ["wait", "tap", "drag", "hold", "zoom", "back", "type", "see", "gone", "count", "look", "photo", "screen", "language", "hour", "mouse", "touch"]
+
+fn listed() -> str {
+    let s = ""
+    for k in 0..STARTS.len() { s.push("${if k > 0 { ", " } else { "" }}${STARTS[k]}") }
+    s
+}
+
+fn model(mut l: Line) -> str {
+    let m = word(mut l, "the model")
+    if m != "" && !engine.words.plain(m) { bad(mut l, "`$m` is not the name of a model") }
+    if m.ends_with(".glb") { m[0..m.len() - 4].clone() } else { m }
+}
+
+fn tap(mut l: Line, line: u32) -> str {
+    if !more(l) { bad(mut l, "say what to tap: \"words\", a model, `at x y z`, or two parts of the picture"); return "" }
+    if l.words[l.at].quoted { return "$line\ttap_words\t${quote(mut l, "the words")}" }
+    if ahead(l) { return "$line\ttap\t${part(mut l, "the part from the left")}\t${part(mut l, "the part from the top")}" }
+    if takes(mut l, "at") {
+        let x = number(mut l, "x", -10000.0, 10000.0)
+        let y = number(mut l, "y", -10000.0, 10000.0)
+        return "$line\ttap_place\t$x\t$y\t${number(mut l, "z", -10000.0, 10000.0)}"
+    }
+    let m = model(mut l)
+    "$line\ttap_thing\t$m\t${if ahead(l) { whole(mut l, "which one", 1.0, 8192.0) } else { 1u32 }}"
+}
+
+fn hold(mut l: Line, line: u32, mut long: f64) -> str {
+    let (x, y, pace) = (0.0f64, 0.0f64, 1.0f64)
+    while l.wrong == "" && more(l) {
+        if takes(mut l, "left") { x = -1.0 } else if takes(mut l, "right") { x = 1.0 }
+        else if takes(mut l, "up") { y = -1.0 } else if takes(mut l, "down") { y = 1.0 }
+        else if takes(mut l, "fast") { pace = 2.0 }
+        else { break }
+    }
+    if x == 0.0 && y == 0.0 { bad(mut l, "`hold` takes the keys `left`, `right`, `up` and `down`, one or two of them, and `fast` for Shift") }
+    // As long as one key moves, two together do.
+    if x != 0.0 && y != 0.0 { pace = pace * 0.7071 }
+    "$line\tkeys\t${x * pace}\t${y * pace}\t${lasts(mut l, 1.0, mut long)}"
+}
+
+/// One step for the program, or nothing for a line that only says how to begin.
+fn step(mut l: Line, line: u32, mut long: f64, mut photos: u32) -> str {
+    let w = word(mut l, "a word")
+    if w == "wait" { return "$line\twait\t${seconds(mut l, mut long)}" }
+    if w == "tap" { return tap(mut l, line) }
+    if w == "hold" { return hold(mut l, line, mut long) }
+    if w == "drag" {
+        let (x, y) = (part(mut l, "the part from the left"), part(mut l, "the part from the top"))
+        if !takes(mut l, "to") { bad(mut l, "a drag is written `drag x y to x y for seconds`, in parts of the picture") }
+        let (to_x, to_y) = (part(mut l, "the part from the left"), part(mut l, "the part from the top"))
+        return "$line\tdrag\t$x\t$y\t$to_x\t$to_y\t${std.num.max(lasts(mut l, 0.3, mut long), 1)}"
+    }
+    if w == "zoom" {
+        let by = number(mut l, "how much closer", 0.0, 10.0)
+        if by <= 0.0 { bad(mut l, "above 1 comes closer and below 1 goes away; it must be above 0") }
+        return "$line\tzoom\t$by"
+    }
+    if w == "back" { return "$line\tback" }
+    if w == "type" { return "$line\ttype\t${quote(mut l, "what to type")}" }
+    if w == "see" || w == "gone" {
+        let q = quote(mut l, "the words")
+        return "$line\t$w\t${within(mut l, mut long)}\t$q"
+    }
+    if w == "count" {
+        let m = model(mut l)
+        let how = if takes(mut l, ">=") { ">" } else if takes(mut l, "<=") { "<" } else { "=" }
+        let n = whole(mut l, "the number", 0.0, 8192.0)
+        return "$line\tcount\t${within(mut l, mut long)}\t$how\t$n\t$m"
+    }
+    if w == "look" { return "$line\tlook" }
+    if w == "photo" {
+        photos += 1
+        if photos > PHOTOS { bad(mut l, "a play takes at most $PHOTOS pictures; use `look`, which tells the same in words") }
+        return "$line\tphoto"
+    }
+    bad(mut l, "a line cannot start with `$w`${engine.words.near(w, STARTS)} It starts with ${listed()}")
+    ""
+}
+
+/// Splits at spaces, keeps what is between quotes together, and leaves a `//` note out.
+fn split(line: str) -> Line {
+    let l = Line { words: [], at: 0, wrong: "" }
+    let (from, at) = (0u64, 0u64)
+    while at <= line.len() {
+        let c = if at < line.len() { line.byte(at) } else { 32 }
+        if c == 34 || c <= 32 {
+            if at > from { l.words.push(Word { text: line[from..at].clone(), quoted: false }) }
+            if c == 34 {
+                from = at + 1
+                at = from
+                while at < line.len() && line.byte(at) != 34 { at += 1 }
+                if at == line.len() { bad(mut l, "the second \" is missing"); return l }
+                // A tab stands between the parts of a step.
+                let q = std.text.replace(line[from..at].clone(), "\t", " ")
+                if q.trim() == "" || q.len() > 200 { bad(mut l, "between quotes stand 1 to 200 letters") }
+                l.words.push(Word { text: move q, quoted: true })
+            }
+            from = at + 1
+        } else if c == 47 && at == from && at + 1 < line.len() && line.byte(at + 1) == 47 { return l }
+        at += 1
+    }
+    l
+}
+
+fn even(x: f64) -> u32 { std.num.max((x / 2.0).floor().to_u32() * 2, 16) }
+
+/// The play, and what is wrong with it. `wide` is how many pixels the longer side of its pictures has, or 0 for none. A
+/// play always ends with a look, so that a short one still tells something.
+pub fn read(text: str, wide: u32) -> (Play, Vec<engine.words.Problem>) {
+    let p = Play { steps: "", lines: [], width: 16, height: 10 }
+    let out: Vec<engine.words.Problem> = []
+    if text.len() > LARGEST {
+        out.push(engine.words.Problem { line: 0, why: "the play is longer than $LARGEST letters" })
+        return (move p, move out)
+    }
+    let (touch, language, hour) = (1u32, 0x656eu32, 12.0f64)
+    let (long, photos, n, begun, last) = (0.0f64, 0u32, 0u32, false, "")
+    for line in text.split("\n") {
+        n += 1
+        p.lines.push(line.trim().clone())
+        let l = split(line)
+        if l.words.len() == 0 && l.wrong == "" { continue }
+        let first = if l.words.len() > 0 && !l.words[0].quoted { l.words[0].text.clone() } else { "" }
+        let begins = ["screen", "language", "hour", "mouse", "touch"].any(|k| k == first)
+        if begins && begun { bad(mut l, "`$first` says how the game starts, so it stands before the first step") }
+        if takes(mut l, "screen") {
+            if takes(mut l, "tall") { p.width = 9; p.height = 20 } else if takes(mut l, "wide") { p.width = 20; p.height = 9 }
+            else {
+                p.width = whole(mut l, "the width", 1.0, 4000.0)
+                p.height = whole(mut l, "the height", 1.0, 4000.0)
+                if l.wrong == "" && (p.width > p.height * 4 || p.height > p.width * 4) { bad(mut l, "one side is more than four times the other") }
+            }
+        } else if takes(mut l, "language") {
+            let w = word(mut l, "the language")
+            if w.len() == 2 { language = w.byte(0).to_u32() * 256 + w.byte(1).to_u32() } else { bad(mut l, "a language is two letters, such as en or tr") }
+        } else if takes(mut l, "hour") { hour = number(mut l, "the hour", 0.0, 24.0) }
+        else if takes(mut l, "mouse") { touch = 0 } else if takes(mut l, "touch") { touch = 1 }
+        else if l.words.len() > 0 {
+            begun = true
+            let s = step(mut l, n, mut long, mut photos)
+            if s != "" { p.steps.push("$s\n"); last = first.clone() }
+        }
+        if l.wrong == "" && more(l) { bad(mut l, "`${l.words[l.at].text}` is left over at the end") }
+        if l.wrong != "" { out.push(engine.words.Problem { line: n, why: l.wrong.clone() }) }
+    }
+    if long > LONGEST { out.push(engine.words.Problem { line: 0, why: "the play takes up to ${long.ceil().to_i64()} seconds, and may take ${LONGEST.to_i64()}" }) }
+    // The picture of the end comes by itself.
+    if last != "photo" && !(last == "look" && wide == 0) { p.steps.push("0\t${if wide > 0 { "photo" } else { "look" }}\n") }
+    p.steps = "$touch\t$language\t$hour\n${p.steps}"
+    let side = (if wide > 0 { wide } else { 480u32 }).to_f64()
+    let more_across = p.width >= p.height
+    let (a, b) = (p.width.to_f64(), p.height.to_f64())
+    p.width = even(if more_across { side } else { side * a / b })
+    p.height = even(if more_across { side * b / a } else { side })
+    (move p, move out)
+}
+
+test "a play becomes steps" {
+    let (p, wrong) = read("screen tall\nlanguage tr\n// begin\ntap \"Yeni oyun\" // the button\nwait 1.5\ntap enemy 2\nhold up right fast for 2\nsee \"Wave 2\" within 20\ncount enemy >= 3\n", 480)
+    assert wrong.len() == 0
+    assert p.steps == "1\t29810\t12.0\n4\ttap_words\tYeni oyun\n5\twait\t90\n6\ttap_thing\tenemy\t2\n7\tkeys\t1.4142\t-1.4142\t120\n8\tsee\t1200\tWave 2\n9\tcount\t0\t>\t3\tenemy\n0\tphoto\n"
+    assert p.width == 216 && p.height == 480
+}
+
+test "it ends with one look" {
+    assert read("look", 0).0.steps.ends_with("12.0\n1\tlook\n")
+    assert read("look", 480).0.steps.ends_with("1\tlook\n0\tphoto\n")
+    assert read("photo", 480).0.steps.ends_with("12.0\n1\tphoto\n")
+    assert read("", 0).0.steps.ends_with("12.0\n0\tlook\n")
+}
+
+test "every mistake is told at once, with its line" {
+    let (_, wrong) = read("tapp \"Play\"\nwait\nwait x\nwait 500\ntap 0.5\ntap 2 2\nsee Play\nsee \"Play\nhold for 2\ncount enemy many\nback now\nscreen tall\ndrag 0 0 1 1\ntap a/b\nphoto\nphoto\nphoto\nphoto\nphoto\nzoom 0\ntype \"\"\nwait 120\nwait 120\nwait 120\nwait 120\nwait 120\nwait 120\n", 480)
+    let lines = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 0]
+    assert wrong.len() == lines.len()
+    for i in 0..lines.len() { assert wrong[i].line == lines[i] }
+    assert std.text.contains(wrong[0].why, "Did you mean `tap`?")
+}

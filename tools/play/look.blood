@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Turns the answer of `platform/linux/play.c` into few words for an assistant.
+namespace play.look;
+
+/// How many things of one model are told one by one.
+const EACH: u64 = 6
+const WORDS: u64 = 40
+const MODELS: u64 = 24
+
+/// What the play came to. `pictures` are the numbers of those it took.
+pub struct Told { text: str, bad: bool, pictures: u32 }
+
+struct Thing { name: str, which: u32, x: f64, y: f64, z: f64, across: f64, down: f64 }
+
+/// What was there at one moment.
+struct Moment { words: Vec<(str, f64, f64)>, things: Vec<Thing>, sounds: Vec<str> }
+
+fn value(s: str) -> f64 { std.num.parse_f64(s) catch { std.Malformed { .. } => (0.0 / 0.0) } }
+
+fn short(x: f64, digits: u32) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, if x.abs() < (if digits == 1 { 0.05 } else { 0.005 }) { 0.0 } else { x }, digits.to_u8())
+    s
+}
+
+/// The same place, as far as the answer shows it.
+fn still(a: Thing, b: Thing) -> bool { a.name == b.name && (a.x - b.x).abs() < 0.02 && (a.y - b.y).abs() < 0.02 && (a.z - b.z).abs() < 0.02 }
+
+fn moment(lines: [str], mut at: u64) -> Moment {
+    let m = Moment { words: [], things: [], sounds: [] }
+    while at < lines.len() {
+        let p = lines[at].split("\t")
+        if p[0] == "words" && p.len() >= 4 {
+            let (x, y) = (value(p[1]), value(p[2]))
+            // A word with a shadow or an edge is drawn more than once.
+            if !m.words.any(|w| w.0 == p[3] && (w.1 - x).abs() < 0.03 && (w.2 - y).abs() < 0.03) { m.words.push((p[3].clone(), x, y)) }
+        } else if p[0] == "thing" && p.len() >= 7 {
+            let which = 1u32
+            for t in m.things { if t.name == p[1] { which += 1 } }
+            m.things.push(Thing { name: p[1].clone(), which, x: value(p[2]), y: value(p[3]), z: value(p[4]), across: value(p[5]), down: value(p[6]) })
+        } else if p[0] == "sound" && p.len() >= 3 { m.sounds.push(if p[2] == "1" { p[1].clone() } else { "${p[1]} x${p[2]}" }) } else { break }
+        at += 1
+    }
+    m
+}
+
+fn inside(t: Thing) -> bool { t.across >= 0.0 && t.across <= 1.0 && t.down >= 0.0 && t.down <= 1.0 }
+
+fn many(m: Moment, name: str) -> u64 {
+    let n = 0u64
+    for t in m.things { if t.name == name { n += 1 } }
+    n
+}
+
+/// The words with their places, the things by model, and what was heard. Only what has moved since `before` is told one by
+/// one. What stands still is named the `first` time and only counted later.
+fn tell(mut out: str, m: Moment, before: Moment, first: bool) {
+    if m.words.len() > 0 {
+        let some: Vec<str> = []
+        for k in 0..std.num.min(m.words.len(), WORDS) { some.push("\"${m.words[k].0}\" ${short(m.words[k].1, 2)} ${short(m.words[k].2, 2)}") }
+        out.push("  words: ${std.text.join(some, ", ")}${if m.words.len() > WORDS { " and ${m.words.len() - WORDS} more" } else { "" }}\n")
+    }
+    let names: Vec<str> = []
+    for t in m.things { if !names.any(|n| n == t.name) { names.push(t.name.clone()) } }
+    for t in before.things { if !names.any(|n| n == t.name) { names.push(t.name.clone()) } }
+    let quiet: Vec<str> = []
+    let (stand, told) = (0u64, 0u64)
+    for k in 0..names.len() {
+        let name = names[k].clone()
+        let (all, was, moved) = (many(m, name), many(before, name), 0u64)
+        let each: Vec<str> = []
+        for t in m.things {
+            if t.name != name || before.things.any(|o| still(o, t)) { continue }
+            moved += 1
+            if each.len() < EACH { each.push("#${t.which} ${short(t.x, 1)} ${short(t.y, 1)} ${short(t.z, 1)}${if inside(t) { "" } else { " (outside the picture)" }}") }
+        }
+        stand += all - moved
+        if moved == 0 && all == was { if quiet.len() < MODELS { quiet.push("$all $name") }; continue }
+        told += 1
+        if told > MODELS { continue }
+        out.push("  $name: $all${if all != was { ", before $was" } else if moved < all { ", $moved moved" } else { "" }}${if moved > 0 { ": " } else { "" }}${std.text.join(each, ", ")}${if moved > EACH { ", ..." } else { "" }}\n")
+    }
+    if told > MODELS { out.push("  and ${told - MODELS} more models moved\n") }
+    if first && quiet.len() > 0 { out.push("  still: ${std.text.join(quiet, ", ")}\n") } else if stand > 0 { out.push("  $stand things stand still\n") }
+    if m.sounds.len() > 0 { out.push("  heard: ${std.text.join(m.sounds, ", ")}\n") }
+    for t in m.things { if t.x.is_nan() || t.y.is_nan() || t.z.is_nan() { out.push("  ${t.name} #${t.which} is nowhere: its place is not a number\n"); break } }
+}
+
+/// Why a step did not work out, from what was there then.
+fn failed(line: str, m: Moment) -> str {
+    let quoted = line.split("\"")
+    if quoted.len() > 1 && !line.starts_with("type") {
+        if line.starts_with("gone") { return "these words are still there" }
+        let shown = m.words.map(|w| w.0.clone())
+        return "these words are not there${engine.words.near(quoted[1], shown)}"
+    }
+    if line.starts_with("type") { return "the game does not ask for anything to type" }
+    if line.starts_with("tap at") { return "that place is not in the picture" }
+    if line.starts_with("tap") { return "there is no such thing in the picture" }
+    "the number is another"
+}
+
+/// `lines` are those of the play, `answer` what the program said.
+pub fn told(lines: [str], answer: str) -> Told {
+    let out = Told { text: "", bad: false, pictures: 0 }
+    let all = answer.split("\n")
+    let before = Moment { words: [], things: [], sounds: [] }
+    let (met, first) = (0u32, true)
+    let (at, counted) = (0u64, "")
+    while at < all.len() {
+        let p = all[at].split("\t")
+        at += 1
+        if p.len() < 3 { continue }
+        let line = std.num.parse_u64(p[1]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        let said = if line > 0 && line <= lines.len() { lines[line - 1].clone() } else { "" }
+        let when = "${short(value(p[2]), 1)} s"
+        let where = if line > 0 { "line $line, $when" } else { "the end, $when" }
+        if p[0] == "start" { before = moment(all, mut at) }
+        else if p[0] == "met" { met += 1 }
+        else if p[0] == "counted" { counted = p[3].clone() }
+        else if p[0] == "picture" { out.pictures += 1 }
+        else if p[0] == "unused" { out.text.push("$where: the game did not use `back`, so a phone would leave it\n") }
+        else if p[0] == "asks" { out.text.push("$where: the game asks to type: ${p[3]}\n") }
+        else if p[0] == "broken" {
+            out.bad = true
+            out.text.push("THE GAME BROKE at $where${if said == "" { "" } else { " (`$said`)" }}: ${p[3]}\n")
+        } else if p[0] == "look" {
+            let m = moment(all, mut at)
+            out.text.push("$where:\n")
+            tell(mut out.text, m, before, first)
+            before = move m
+            first = false
+        } else if p[0] == "failed" {
+            out.bad = true
+            let m = moment(all, mut at)
+            out.text.push("STOPPED at $where, `$said`: ${if counted != "" { "there are $counted" } else { failed(said, m) }}\n")
+            tell(mut out.text, m, before, first)
+            before = move m
+            first = false
+        }
+    }
+    if met > 0 { out.text.push("$met ${if met == 1 { "check" } else { "checks" }} passed\n") }
+    out
+}
+
+test "only what moved is told one by one" {
+    let t = told(["look", "wait 1"], "start\t0\t0.02\nthing\ttree\t1\t0\t2\t0.1\t0.2\nthing\thero\t0\t0\t0\t0.5\t0.5\nlook\t1\t0.5\nwords\t0.5\t0.25\tPlay\nwords\t0.5\t0.251\tPlay\nthing\ttree\t1\t0\t2\t0.1\t0.2\nthing\thero\t0\t0\t1\t0.5\t0.5\nlook\t0\t1.02\nthing\ttree\t1\t0\t2\t0.1\t0.2\nthing\thero\t0\t0\t3\t0.5\t1.5\nthing\thero\t4\t0\t3\t0.5\t0.5\nsound\tstep.wav\t4\nmet\t0\t1.02\npicture\t0\t1.02\t1\n")
+    assert t.text == "line 1, 0.5 s:\n  words: \"Play\" 0.5 0.25\n  hero: 1: #1 0 0 1\n  still: 1 tree\nthe end, 1 s:\n  hero: 2, before 1: #1 0 0 3 (outside the picture), #2 4 0 3\n  1 things stand still\n  heard: step.wav x4\n1 check passed\n"
+    assert !t.bad && t.pictures == 1
+}
+
+test "a step that fails says why" {
+    let t = told(["tap \"Pley\""], "start\t0\t0\nfailed\t1\t3\nwords\t0.5\t0.5\tPlay\npicture\t1\t3\t1\n")
+    assert t.bad && t.pictures == 1 && std.text.contains(t.text, "Did you mean `Play`?")
+    let c = told(["count enemy 3"], "start\t0\t0\nthing\tenemy\t0\t0\t0\t0\t0\ncounted\t1\t3\t5\nfailed\t1\t3\n")
+    assert c.bad && std.text.contains(c.text, "there are 5") && std.text.contains(c.text, "enemy: 0, before 1\n")
+    let b = told(["wait 9"], "broken\t1\t3.5\ttrap 3 in engine_frame\n")
+    assert b.bad && std.text.contains(b.text, "`wait 9`") && std.text.contains(b.text, "trap 3")
+}

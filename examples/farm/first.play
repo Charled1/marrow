@@ -1,0 +1,11 @@
+// Walks, pauses, changes the language and goes on.
+count player 1
+count hen 5
+hold down for 1
+back
+see "Taking a break" within 1
+tap "Türkçe"
+see "Mola" within 1
+tap "Devam et"
+gone "Mola" within 1
+count player 1

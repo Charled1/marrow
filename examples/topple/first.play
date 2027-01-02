@@ -1,0 +1,20 @@
+// Throws the five balls of the first level past the crates, which then still stand, and begins again.
+see "Tap a crate"
+count crate 10
+tap 0.05 0.3
+gone "Tap a crate"
+wait 1
+tap 0.05 0.3
+wait 1
+tap 0.95 0.3
+wait 1
+tap 0.95 0.3
+wait 1
+count ball 4
+tap 0.95 0.3
+see "Out of balls" within 20
+see "10 still standing"
+tap "Try again"
+wait 1
+gone "Out of balls"
+count ball 0

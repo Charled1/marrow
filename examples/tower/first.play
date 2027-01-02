@@ -1,0 +1,19 @@
+// Builds four towers, pauses, goes on and wins.
+see "Play"
+tap "Play"
+see "Choose a tower" within 2
+tap "Long"
+tap at 0 0.5 10
+tap at -10 0.5 25
+tap "Twin"
+tap at 0 0.5 25
+tap at -10 0.5 15
+count quick_base 2
+count slow_base 2
+count enemy >= 1 within 10
+back
+see "Paused"
+tap "Go on"
+see "Wave 2" within 30
+see "You held!" within 120
+see "Stopped 8/8"
