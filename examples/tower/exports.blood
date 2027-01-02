@@ -139,9 +139,13 @@ pub fn stage_open(mut s: tower.scene.State, text: [u8], models: [engine.set.Mode
 @export("engine_font_size")
 pub fn font_size() -> u32 { engine.font.SIZE }
 
-/// The next nine open files; see `engine.files` for what they return.
+/// The next ten open files; see `engine.files` for what they return.
 @export("engine_model")
 pub fn model(file: [u8], mut out: [engine.draw.Vertex]) -> i32 { engine.files.model(file, mut out) }
+
+/// What a surface of the model does besides having a colour; `number` is in the `look` of its corners.
+@export("engine_finish")
+pub fn finish(file: [u8], number: u32, mut out: engine.draw.Finish) -> i32 { engine.files.finish(file, number, mut out) }
 
 @export("engine_picture_size")
 pub fn picture_size(file: [u8], id: u32, mut size: engine.draw.Size) -> i32 { engine.files.picture_size(file, id, mut size) }

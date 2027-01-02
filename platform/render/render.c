@@ -29,13 +29,14 @@
 enum { SOLID, CUT, CLEAR, WATER, KINDS };
 #define ONLY(kind) (1u << (kind))
 // Other marks of a corner and of a thing, the same as there.
-enum { WRAP = 1, SIDES = 2 };
+enum { WRAP = 1, SIDES = 2, FINISH = 256 };
 enum { UNSHADED = 1, SHELTERED = 2 };
 
-// A part is a run of corners that share a picture, one of the kinds above and a look. `centre` is its middle.
-typedef struct { GLint first; GLsizei count; GLuint picture; uint32_t kind, look; float centre[3]; } Part;
+// A part is a run of corners that share a picture, one of the kinds above and a look. `centre` is its middle. Only with `fine` does its
+// surface gloss or have bumps or a grain; `bumps` and `map` are the pictures of its finish, or zero.
+typedef struct { GLint first; GLsizei count; GLuint picture; uint32_t kind, look; float centre[3]; int fine; engine_draw_Finish finish; GLuint bumps, map; } Part;
 // `centre` and `radius` are a ball around the mesh, to skip what is out of view. `looks` has every mark that one of its parts has.
-static struct { GLuint array, buffer, index; GLsizei count; int parts, skinned; unsigned kinds, looks; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
+static struct { GLuint array, buffer, index; GLsizei count; int parts, skinned, fine; unsigned kinds, looks; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
 // What differs between two copies of a mesh; copies are drawn together. `lamps` has the numbers of those that reach it, a byte for each, and 255 for none.
 typedef struct { engine_space_Mat4 model; engine_space_V3 tint; float skinned, fade, glow, open, unused; uint32_t lamps[MAX_LAMPS / 4]; } Copy;
 static GLuint copies;
@@ -45,8 +46,10 @@ static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being 
 static uint32_t mesh_count;
 // `paint` draws the picture; `cast` only fills the shadow map with depth. Both have a twin with holes, as a phone
 // draws whatever may have holes more slowly. `veil` draws what is see-through.
-typedef struct { GLuint id; GLint clip, eye, sun, sky, joints, shade, shadow, picture, haze_end, kind, sun_color, air, lamps, soft, wrap, time, ground, strength, clear, shine, real, leaves, roof, snow, wet, mist; } Program;
+typedef struct { GLuint id; GLint clip, eye, sun, sky, joints, shade, shadow, picture, haze_end, kind, sun_color, air, lamps, soft, wrap, time, ground, strength, clear, shine, real, leaves, roof, snow, wet, mist, bumps, map, coating, grain, pale, deep; } Program;
 static Program paint, paint_cut, cast, cast_cut, veil, sea;
+// The twins of `paint` and `veil` for surfaces with a finish. They cost more, so nothing else is drawn with them.
+static Program paint_fine, veil_fine;
 static GLuint shadow_map, shadow_target;
 static GLsizei shadow_size;
 static int window_samples; // for smooth edges; negative until it is known
@@ -152,7 +155,13 @@ static const char *VERTEX =
     "  ivec2 p = ivec2(i % 64 * 3, i / 64);\n"
     "  return transpose(mat4(texelFetch(joints, p, 0), texelFetch(joints, p + ivec2(1, 0), 0), texelFetch(joints, p + ivec2(2, 0), 0), vec4(0.0, 0.0, 0.0, 1.0)));\n"
     "}\n"
+    "#ifdef FINE\n"
+    "out vec3 v_own;\n"
+    "#endif\n"
     "void main() {\n"
+    "#ifdef FINE\n"
+    "  v_own = at;\n"
+    "#endif\n"
     "  mat4 place = model;\n"
     "  if (tint.w > 0.5) {\n"
     "    ivec4 b = ivec4(bones + 0.5) + int(tint.w + 0.5) - 1;\n"
@@ -235,6 +244,66 @@ static const char *FRAGMENT =
     "  if (ice > 0.0) result = mix(result, vec4(finish(vec3(0.62, 0.76, 0.84) * (above + light * 0.6) + light * spark, v_at), 0.92), ice);\n"
     "}\n"
     "#else\n"
+    "#ifdef FINE\n"
+    "in vec3 v_own; uniform sampler2D bumps, map; uniform vec3 pale, deep;\n"
+    "uniform vec4 coating; // how rough, how much of a metal, how deep the bumps are, and whether `map` counts\n"
+    "uniform vec2 grain; // which pattern, and how many patches to a metre\n"
+    "float lot(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }\n"
+    "float patches(vec3 p) {\n"
+    "  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 o = vec2(0.0, 1.0);\n"
+    "  return mix(mix(mix(lot(i), lot(i + o.yxx), f.x), mix(lot(i + o.xyx), lot(i + o.yyx), f.x), f.y),\n"
+    "             mix(mix(lot(i + o.xxy), lot(i + o.yxy), f.x), mix(lot(i + o.xyy), lot(i + o.yyy), f.x), f.y), f.z);\n"
+    "}\n"
+    "// What is finer than a pixel gives way to its mean, or it would flicker.\n"
+    "float cloudy(vec3 p, float pixel) {\n"
+    "  float sum = 0.0, part = 0.5;\n"
+    "  for (int i = 0; i < 4; i++) { sum += part * mix(patches(p), 0.5, smoothstep(0.4, 1.2, pixel)); p = p * 2.03 + vec3(1.7, 9.2, 3.1); pixel *= 2.03; part *= 0.5; }\n"
+    "  return sum / 0.9375;\n"
+    "}\n"
+    "// From 0 for `pale` to 1 for `deep`. Seen in the model's own space, with its height in z.\n"
+    "float grained() {\n"
+    "  vec3 p = vec3(v_own.x, -v_own.z, v_own.y) * grain.y + 0.0001234;\n"
+    "  float pixel = max(length(dFdx(p)), length(dFdy(p)));\n"
+    "  if (grain.x < 1.5) return cloudy(p, pixel);\n"
+    "  if (grain.x < 2.5) {\n"
+    "    // Rings around an axis along x, beside the thing, as in a board. Each darkens slowly and ends at once; fibres run along.\n"
+    "    float ring = (length(vec2(p.y + 3.7, p.z * 1.6 + 2.3)) + 0.8 * cloudy(p * vec3(0.35, 0.7, 0.7), pixel * 0.7)) * 8.0, late = fract(ring);\n"
+    "    late = late * late * late * smoothstep(1.0, 0.9, late) * (0.4 + 0.6 * lot(vec3(floor(ring), 5.0, 9.0)));\n"
+    "    float fibre = mix(patches(p * vec3(0.8, 24.0, 24.0)), 0.5, smoothstep(0.4, 1.2, pixel * 24.0));\n"
+    "    return clamp(0.75 * mix(late, 0.2, smoothstep(0.4, 1.2, pixel * 8.0)) + 0.55 * (fibre - 0.25), 0.0, 1.0);\n"
+    "  }\n"
+    "  if (grain.x < 3.5) return pow(1.0 - abs(sin(p.x * 0.6 + p.z * 0.4 + 6.0 * cloudy(p * 0.8, pixel * 0.8))), 6.0) * 0.85 + 0.15 * cloudy(p * 3.0, pixel * 3.0);\n"
+    "  if (grain.x < 4.5) {\n"
+    "    // Bricks are two patches long and lie in every other row half a brick further.\n"
+    "    float row = p.z * 1.6, off = mod(floor(row), 2.0) * 0.5;\n"
+    "    vec3 facing = abs(normalize(cross(dFdx(v_own), dFdy(v_own)))), in_brick = fract(vec3(p.x * 0.5 + off, p.y * 0.5 + off, row));\n"
+    "    float soft = pixel * 0.5, joint = 0.0;\n"
+    "    if (facing.x < 0.9) joint = max(joint, 1.0 - smoothstep(0.06 - soft, 0.06 + soft, in_brick.x));\n"
+    "    if (facing.z < 0.9) joint = max(joint, 1.0 - smoothstep(0.06 - soft, 0.06 + soft, in_brick.y));\n"
+    "    if (facing.y < 0.9) joint = max(joint, 1.0 - smoothstep(0.12 - soft, 0.12 + soft, in_brick.z));\n"
+    "    return mix(mix(0.15 * cloudy(p * 3.0, pixel * 3.0), 1.0, joint), 0.24, smoothstep(0.5, 1.5, pixel));\n"
+    "  }\n"
+    "  return mix(mod(floor(p.x) + floor(p.y) + floor(p.z), 2.0), 0.5, smoothstep(0.5, 1.5, pixel));\n"
+    "}\n"
+    "// The normal with the bumps of a picture on it. Which way the picture lies comes from the corners around, so a model needs no tangents.\n"
+    "vec3 bumped(vec3 n) {\n"
+    "  vec3 a = dFdx(v_at), b = dFdy(v_at); vec2 s = dFdx(v_uv), t = dFdy(v_uv);\n"
+    "  vec3 c = cross(b, n), d = cross(n, a), right = c * s.x + d * t.x, up = c * s.y + d * t.y;\n"
+    "  float size = max(dot(right, right), dot(up, up));\n"
+    "  if (!(size > 0.0)) return n;\n"
+    "  // The rows of a picture run down, so its up is against `v`.\n"
+    "  vec3 k = texture(bumps, v_uv).xyz * 2.0 - 1.0; k.xy *= coating.z;\n"
+    "  return normalize((right * k.x - up * k.y) * inversesqrt(size) + n * max(k.z, 0.05));\n"
+    "}\n"
+    "// What a mirror would show: no picture of the world, only its sky, its brighter rim and the ground.\n"
+    "vec3 around(vec3 way, float rough) {\n"
+    "  float wide = 0.06 + rough;\n"
+    "  // Half grey, for the clouds and walls that are not there; a plain blue sky would take the colour out of gold.\n"
+    "  vec3 tone = mix(sky, vec3(dot(sky, vec3(0.3, 0.6, 0.1))), 0.65);\n"
+    "  vec3 above = tone * mix(1.15, 0.72, smoothstep(-0.2 * rough, 0.5 + rough, way.y)), below = (real > 0.5 ? 0.16 : 0.42) * ground * air + (real > 0.5 ? 0.04 : 0.1) * sun_color;\n"
+    "  return mix(below, above, smoothstep(-wide, wide, way.y));\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
     "  vec3 n = normalize(v_normal);\n"
     "  vec2 where = v_uv;\n"
@@ -252,7 +321,16 @@ static const char *FRAGMENT =
     "  if (kind < 1.5 && alpha < 0.5) discard;\n"
     "  if (kind < 1.5) alpha = 1.0;\n"
     "#endif\n"
+    "#ifdef FINE\n"
+    "  vec3 color = counted(v_color * skin.rgb * (grain.x > 0.5 ? mix(pale, deep, grained()) : vec3(1.0)));\n"
+    "  float rough = coating.x, metal = coating.y;\n"
+    "  if (coating.w > 0.5) { vec3 m = texture(map, v_uv).rgb; rough *= m.g; metal *= m.b; }\n"
+    "  if (coating.z != 0.0) n = bumped(n);\n"
+    "  float edge = max(rough * rough, 0.004), tight = clamp(2.0 / (edge * edge), 2.0, 600.0);\n"
+    "#else\n"
+    "  const float tight = 90.0;\n"
     "  vec3 color = counted(v_color * skin.rgb);\n"
+    "#endif\n"
     "  // No weather comes in under the roof.\n"
     "  float open = v_open * (all(lessThan(abs(v_at.xz - roof.xy), roof.zw)) ? 0.0 : 1.0), up = smoothstep(0.25, 0.8, n.y) * open;\n"
     "#ifdef VEIL\n"
@@ -304,12 +382,36 @@ static const char *FRAGMENT =
     "    float k = far * far / (place.w * place.w), falls = real > 0.5 ? (1.0 - k * k) * (1.0 - k * k) / max(far * far, 0.01) : near * near;\n"
     "    vec3 beam = tone.rgb * falls * smoothstep(tone.w, mix(tone.w, 1.0, 0.35), dot(-way, lamps[id * 3 + 2].xyz));\n"
     "    light += beam * (real > 0.5 ? clamp(dot(n, way) * 0.7 + 0.3, 0.0, 1.0) : max(dot(n, way) * 0.85 + 0.15, 0.0));\n"
-    "    sparkle += beam * pow(max(dot(reflect(-way, n), look), 0.0), 90.0);\n"
+    "    sparkle += beam * pow(max(dot(reflect(-way, n), look), 0.0), tight);\n"
     "  }\n"
+    "#ifdef FINE\n"
+    "  // Every smooth surface mirrors a little, more so from the side; a metal mirrors in its own colour and does nothing else. What is not a\n"
+    "  // metal loses it on the way to half rough, where surfaces without a finish begin.\n"
+    "  vec3 halfway = normalize(look + sun), head = mix(vec3(real > 0.5 ? 0.04 : 0.08), color, metal);\n"
+    "  float slant = 1.0 - clamp(dot(n, look), 0.0, 1.0), spread = pow(max(dot(n, halfway), 0.0), 2.0) * (edge * edge - 1.0) + 1.0;\n"
+    "  vec3 share = (head + max(vec3(1.0 - rough) - head, 0.0) * pow(slant, 5.0)) * max(metal, clamp((0.5 - rough) * 4.0, 0.0, 1.0));\n"
+    "  float spot = min(edge * edge / (12.57 * spread * spread), 12.0) * clamp(facing * 4.0, 0.0, 1.0) * sunny;\n"
+    "  // What stands around it is not known, but stands in the same light, so that metal shines in the lamplight too.\n"
+    "  vec3 mirrored = share * (mix(around(reflect(-look, n), rough), light, 0.3 + 0.5 * rough) + sun_color * spot + sparkle * min(tight * 0.1, 6.0));\n"
+    "  color = color * (light + v_shine * shine) * (1.0 - metal) * (1.0 - share) + counted(v_glow);\n"
+    "#ifdef VEIL\n"
+    "  if (kind < 1.5) color += mirrored;\n"
+    "#else\n"
+    "  color += mirrored;\n"
+    "#endif\n"
+    "#else\n"
     "  color = color * (light + v_shine * shine) + counted(v_glow);\n"
+    "#endif\n"
     "  // Wet ground gives back some of the sky.\n"
     "  if (wet > 0.0) color += wet * up * (air * 0.133 * pow(1.0 - max(dot(n, look), 0.0), 2.0) + sun_color * 0.1875 * pow(max(dot(n, normalize(look + sun)), 0.0), 30.0));\n"
     "#ifdef VEIL\n"
+    "#ifdef FINE\n"
+    "  if (kind > 1.5) {\n"
+    "    // What glass mirrors lies over what shines through it.\n"
+    "    float covers = clamp(max(max(mirrored.r, mirrored.g), mirrored.b), 0.0, 1.0), all = alpha + (1.0 - alpha) * covers;\n"
+    "    color = (color * alpha + mirrored) / max(all, 0.001); alpha = all;\n"
+    "  }\n"
+    "#else\n"
     "  if (kind > 1.5) {\n"
     "    // Seen from the side, glass and water show the sky, and somewhere the sun.\n"
     "    float rim = 0.75 * pow(1.0 - max(dot(n, look), 0.0), 4.0);\n"
@@ -317,6 +419,7 @@ static const char *FRAGMENT =
     "    color = mix(mix(color, sky, rim), sun_color, glint) + sparkle;\n"
     "    alpha = max(alpha + (1.0 - alpha) * rim, max(glint, min(max(sparkle.r, sparkle.g), 1.0)));\n"
     "  }\n"
+    "#endif\n"
     "  alpha *= v_fade;\n"
     "#endif\n"
     "  result = vec4(finish(color, v_at), alpha);\n"
@@ -418,6 +521,7 @@ static int build(Program *p, const char *define, const char *vertex, const char 
 #define FIND(name) p->name = glGetUniformLocation(p->id, #name)
     FIND(clip); FIND(eye); FIND(sun); FIND(sky); FIND(joints); FIND(shade); FIND(shadow); FIND(picture); FIND(haze_end); FIND(kind); FIND(sun_color); FIND(air);
     FIND(soft); FIND(wrap); FIND(time); FIND(ground); FIND(strength); FIND(clear); FIND(shine); FIND(real); FIND(leaves); FIND(roof); FIND(snow); FIND(wet); FIND(mist);
+    FIND(bumps); FIND(map); FIND(coating); FIND(grain); FIND(pale); FIND(deep);
 #undef FIND
     p->lamps = glGetUniformLocation(p->id, "lamps[0]");
     return 1;
@@ -565,17 +669,54 @@ static int load_pictures(const unsigned char *file, size_t bytes, const char *na
     return 1;
 }
 
+// Gives corners whose materials have the same finish the same number, so that they can be one part, and keeps the finishes by that number.
+// Returns 0 after writing the reason to `error`.
+static struct { uint32_t number; engine_draw_Finish finish; } finishes[MAX_PARTS];
+static int finish_count;
+static int load_finishes(const unsigned char *file, size_t bytes, Vertex *vertices, int count, const char *name, char *error, int size) {
+    uint32_t last = 0, same = 0;
+    finish_count = 0;
+    for (int i = 0; i < count; i++) {
+        uint32_t number = vertices[i].look / FINISH;
+        if (number != last) {
+            engine_draw_Finish found = {0};
+            int32_t done = number ? engine_finish(file, bytes, number, &found) : 0;
+            if (render_trapped(name, error, size)) return 0;
+            if (done < 0) { snprintf(error, size, "cannot use material %u in %s (%d)", (unsigned)number - 1, name, (int)done); return 0; }
+            last = number;
+            same = 0;
+            for (int k = 0; k < finish_count && done > 0 && !same; k++) if (!memcmp(&finishes[k].finish, &found, sizeof found)) same = finishes[k].number;
+            // A model with more finishes than parts is refused for its parts.
+            if (done > 0 && !same) { same = number; if (finish_count < MAX_PARTS) { finishes[finish_count].number = number; finishes[finish_count++].finish = found; } }
+        }
+        vertices[i].look = vertices[i].look % FINISH + same * FINISH;
+    }
+    return 1;
+}
+
+static void find_finish(Part *p) {
+    for (int k = 0; k < finish_count; k++) {
+        if (finishes[k].number != p->look / FINISH) continue;
+        p->fine = 1;
+        p->finish = finishes[k].finish;
+        p->bumps = p->finish.bumps && p->finish.bumps <= MAX_PICTURES ? pictures[p->finish.bumps - 1] : 0;
+        p->map = p->finish.map && p->finish.map <= MAX_PICTURES ? pictures[p->finish.map - 1] : 0;
+    }
+}
+
 static int make_parts(int mesh, const Vertex *vertices, int count, char *error, int size) {
     int n = 0;
     meshes[mesh].kinds = meshes[mesh].looks = 0;
-    meshes[mesh].skinned = 0;
+    meshes[mesh].skinned = meshes[mesh].fine = 0;
     for (int i = 0; i < count; i++) {
         meshes[mesh].skinned |= vertices[i].weights.x > 0;
         if (i && vertices[i].image == vertices[i - 1].image && vertices[i].clear == vertices[i - 1].clear && vertices[i].look == vertices[i - 1].look) continue;
         if (n == MAX_PARTS) { snprintf(error, size, "a mesh changes its material more than %d times", MAX_PARTS); return 0; }
         if (n) meshes[mesh].part[n - 1].count = i - meshes[mesh].part[n - 1].first;
         uint32_t image = vertices[i].image;
-        meshes[mesh].part[n++] = (Part){i, count - i, image ? pictures[image - 1] : white, vertices[i].clear < KINDS ? vertices[i].clear : SOLID, vertices[i].look, {0}};
+        meshes[mesh].part[n++] = (Part){i, count - i, image ? pictures[image - 1] : white, vertices[i].clear < KINDS ? vertices[i].clear : SOLID, vertices[i].look, .fine = 0};
+        if (vertices[i].look >= FINISH) find_finish(&meshes[mesh].part[n - 1]);
+        meshes[mesh].fine |= meshes[mesh].part[n - 1].fine;
         meshes[mesh].kinds |= ONLY(meshes[mesh].part[n - 1].kind);
         meshes[mesh].looks |= vertices[i].look;
     }
@@ -654,7 +795,8 @@ static int unpack(uint32_t id, const char *name, const unsigned char *file, size
         for (uint32_t i = 0; i < rigs[id].count && !trapped; i++) rigs[id].clips[i].start += (uint32_t)baked_count;
         if (!trapped) baked_count += (size_t)poses;
     }
-    if (!trapped && count > 0) trapped = !load_pictures(file, bytes, name, read, host, error, size);
+    finish_count = 0;
+    if (!trapped && count > 0) trapped = !load_pictures(file, bytes, name, read, host, error, size) || !load_finishes(file, bytes, vertices, count, name, error, size);
     if (trapped) return -1;
     if (count <= 0) { snprintf(error, size, "cannot use model %s (%d)", name, (int)count); return -1; }
     return count;
@@ -804,6 +946,14 @@ static void upload(uint32_t id, Vertex *vertices, int count) {
     glBindVertexArray(0);
 }
 
+// Makes the two programs for surfaces with a finish once a model has one, so that a game without any does not wait for them.
+static int make_fine(char *error, int size) {
+    int fine = 0;
+    for (uint32_t i = 0; i < mesh_count && i < MAX_MESHES; i++) fine |= meshes[i].fine;
+    if (!fine || veil_fine.id) return 1;
+    return build(&paint_fine, "#define FINE\n", VERTEX, FRAGMENT, error, size) && build(&veil_fine, "#define FINE\n#define VEIL\n", VERTEX, FRAGMENT, error, size);
+}
+
 int render_open(ReadAsset read, void *host, char *error, int size) {
     if (!load_gl()) { snprintf(error, size, "this computer has no OpenGL 3.3"); return 0; }
     if (!build(&paint, "", VERTEX, FRAGMENT, error, size) || !build(&paint_cut, "#define CUT\n", VERTEX, FRAGMENT, error, size) ||
@@ -813,6 +963,7 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
 
     // The window may have been lost with everything on the GPU.
     small_target = target = 0;
+    paint_fine.id = veil_fine.id = 0;
     small_width = small_height = 0;
     window_samples = -1;
     shared_count = 0;
@@ -847,7 +998,7 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     }
     own_meshes = mesh_count;
     free(vertices);
-    ok = ok && open_flat(read, host, error, size);
+    ok = ok && make_fine(error, size) && open_flat(read, host, error, size);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -878,7 +1029,12 @@ static void forget(GLuint picture) {
 
 // Takes a model of the scene off the GPU. The clips of those after it move up.
 static void drop(uint32_t id) {
-    for (int k = 0; k < meshes[id].parts; k++) forget(meshes[id].part[k].picture);
+    for (int k = 0; k < meshes[id].parts; k++) {
+        const Part *part = &meshes[id].part[k];
+        forget(part->picture);
+        forget(part->bumps);
+        forget(part->map);
+    }
     glDeleteBuffers(1, &meshes[id].buffer);
     glDeleteBuffers(1, &meshes[id].index);
     glDeleteVertexArrays(1, &meshes[id].array);
@@ -918,7 +1074,7 @@ static uint32_t stage_model(const char *name, ReadAsset read, void *host, Vertex
         // Pictures that no triangle uses would stay for ever.
         for (int i = 0; i < MAX_PICTURES; i++) {
             int seen = 0;
-            for (int k = 0; k < meshes[id].parts; k++) seen |= meshes[id].part[k].picture == pictures[i];
+            for (int k = 0; k < meshes[id].parts; k++) seen |= meshes[id].part[k].picture == pictures[i] || meshes[id].part[k].bumps == pictures[i] || meshes[id].part[k].map == pictures[i];
             if (!seen) forget(pictures[i]);
         }
         engine_stage_measure(vertices, (size_t)count, &staged[id].model);
@@ -968,6 +1124,7 @@ int render_stage(State *scene, ReadAsset read, void *host, char *error, int size
         models[count++] = staged[id].model;
     }
     free(vertices);
+    ok = ok && make_fine(error, size);
     if (ok) {
         engine_stage_open(scene, text, bytes, models, count);
         ok = !render_trapped("engine_stage_open", error, size);
@@ -1068,9 +1225,27 @@ static void gather(const Light *l, const Draw *draws, uint32_t count, int cull, 
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)total * sizeof *sorted), sorted, GL_STREAM_DRAW);
 }
 
-// Draws the parts of a mesh that are of these kinds, or only part `one` unless it is negative, for `many` copies from `slot` on.
+// Hands the finish of a part to one of the two programs that draw it.
+static void lay_finish(const Program *p, const Part *part) {
+    const engine_draw_Finish *f = &part->finish;
+    glUniform4fv(p->coating, 1, (const float[]){f->rough, f->metal, part->bumps ? f->depth : 0, part->map ? 1.0f : 0.0f});
+    glUniform2f(p->grain, (float)f->grain, f->scale);
+    glUniform3fv(p->pale, 1, &f->pale.x);
+    glUniform3fv(p->deep, 1, &f->deep.x);
+    if (!part->bumps && !part->map) return;
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, part->bumps ? part->bumps : white);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, part->map ? part->map : white);
+    glActiveTexture(GL_TEXTURE0);
+}
+
+// Draws the parts of a mesh that are of these kinds, or only part `one` unless it is negative, for `many` copies from `slot` on. The programs
+// of the picture leave out what their twins draw; depth alone has none of this.
+enum { ALL = -1, BOTH = -2 };
 static void draw_parts(const Program *p, uint32_t mesh, GLsizei slot, GLsizei many, unsigned kinds, int one) {
-    if (!many || !(meshes[mesh].kinds & kinds)) return;
+    const int fine = p == &paint_fine || p == &veil_fine, both = p == &cast || p == &cast_cut || one == BOTH;
+    if (!many || !(meshes[mesh].kinds & kinds) || (fine && !meshes[mesh].fine)) return;
     glBindVertexArray(meshes[mesh].array);
     glBindBuffer(GL_ARRAY_BUFFER, copies);
     size_t start = (size_t)slot * sizeof(Copy);
@@ -1083,7 +1258,8 @@ static void draw_parts(const Program *p, uint32_t mesh, GLsizei slot, GLsizei ma
     }
     for (int i = one < 0 ? 0 : one; i < (one < 0 ? meshes[mesh].parts : one + 1); i++) {
         const Part *part = &meshes[mesh].part[i];
-        if (!(ONLY(part->kind) & kinds)) continue;
+        if (!(ONLY(part->kind) & kinds) || (!both && part->fine != fine)) continue;
+        if (fine) lay_finish(p, part);
         glUniform1f(p->kind, (float)part->kind);
         glUniform1f(p->wrap, part->look & WRAP ? 1.0f : 0.0f);
         glBindTexture(GL_TEXTURE_2D, part->picture);
@@ -1108,6 +1284,8 @@ static void use(const Program *p, const Light *l) {
     if (!l->shade) return;
     glUniformMatrix4fv(p->shade, 1, GL_FALSE, &l->shade->a.x);
     glUniform1i(p->shadow, 1);
+    glUniform1i(p->bumps, 3);
+    glUniform1i(p->map, 4);
     glUniform3fv(p->eye, 1, l->eye);
     glUniform3fv(p->sun, 1, l->sun);
     glUniform3fv(p->sky, 1, l->sky);
@@ -1128,6 +1306,12 @@ static void use(const Program *p, const Light *l) {
     float rows[ALL_LAMPS * 12] = {0};
     for (uint32_t i = 0; i < l->lit; i++) memcpy(rows + i * 12, &l->lamps[i], 11 * sizeof(float));
     glUniform4fv(p->lamps, (GLsizei)l->lit * 3, rows);
+}
+
+// Switches programs only where things lie in such an order that it must.
+static const Program *put_on(const Program *now, const Program *p, const Light *l) {
+    if (now != p) use(p, l);
+    return p;
 }
 
 static void draw_sky(const Light *l) {
@@ -1170,7 +1354,7 @@ static void remember(Clear *list, int *n, const Draw *draw, GLsizei slot, int pa
 // `cull` it leaves out what is not in view. `samples` is how many the picture has for each pixel.
 static void draw_all(const Light *l, const Draw *draws, uint32_t count, int cull, int samples) {
     static Clear clears[MAX_CLEARS];
-    int n = 0;
+    int n = 0, fine = 0;
     unsigned kinds = 0;
     gather(l, draws, count, cull, 0, 0);
     for (uint32_t i = 0; i < count; i++) {
@@ -1178,12 +1362,17 @@ static void draw_all(const Light *l, const Draw *draws, uint32_t count, int cull
         if (!place[i]) continue;
         if (fades(d)) { remember(clears, &n, d, place[i] - 1, -1, meshes[d->mesh].centre, l->eye); continue; }
         kinds |= meshes[d->mesh].kinds;
+        fine |= meshes[d->mesh].fine;
         if (meshes[d->mesh].kinds & ONLY(CLEAR))
             for (int k = 0; k < meshes[d->mesh].parts; k++)
                 if (meshes[d->mesh].part[k].kind == CLEAR) remember(clears, &n, d, place[i] - 1, k, meshes[d->mesh].part[k].centre, l->eye);
     }
     use(&paint, l);
     draw_kind(&paint, SOLID);
+    if (fine) {
+        use(&paint_fine, l);
+        draw_kind(&paint_fine, SOLID);
+    }
     if (kinds & ONLY(CUT)) {
         use(&paint_cut, l);
         glUniform1f(paint_cut.soft, samples > 1 ? 1.0f : 0.0f);
@@ -1203,7 +1392,7 @@ static void draw_all(const Light *l, const Draw *draws, uint32_t count, int cull
     }
     if (!n) return;
     qsort(clears, (size_t)n, sizeof *clears, farther);
-    use(&veil, l);
+    const Program *now = NULL;
     glEnable(GL_BLEND);
     glDepthFunc(GL_LEQUAL);
     for (int i = 0; i < n; i++) {
@@ -1211,12 +1400,22 @@ static void draw_all(const Light *l, const Draw *draws, uint32_t count, int cull
         if (c->part < 0) {
             // Depth alone first, so that only the skin nearest to the eye is seen, not the insides.
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-            draw_parts(&veil, c->mesh, c->slot, 1, ONLY(SOLID) | ONLY(CUT), -1);
+            now = put_on(now, &veil, l);
+            draw_parts(&veil, c->mesh, c->slot, 1, ONLY(SOLID) | ONLY(CUT), BOTH);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            draw_parts(&veil, c->mesh, c->slot, 1, ONLY(SOLID) | ONLY(CUT), -1);
+            draw_parts(&veil, c->mesh, c->slot, 1, ONLY(SOLID) | ONLY(CUT), ALL);
+            if (meshes[c->mesh].fine) {
+                now = put_on(now, &veil_fine, l);
+                draw_parts(&veil_fine, c->mesh, c->slot, 1, ONLY(SOLID) | ONLY(CUT), ALL);
+            }
         }
         glDepthMask(GL_FALSE);
-        draw_parts(&veil, c->mesh, c->slot, 1, ONLY(CLEAR), c->part);
+        for (int k = 0; k < 2; k++) {
+            const Program *p = k ? &veil_fine : &veil;
+            if (c->part < 0 ? !(meshes[c->mesh].kinds & ONLY(CLEAR)) || (k && !meshes[c->mesh].fine) : meshes[c->mesh].part[c->part].fine != k) continue;
+            now = put_on(now, p, l);
+            draw_parts(p, c->mesh, c->slot, 1, ONLY(CLEAR), c->part);
+        }
         glDepthMask(GL_TRUE);
     }
     glDepthFunc(GL_LESS);

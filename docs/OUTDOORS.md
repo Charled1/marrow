@@ -29,6 +29,10 @@ glTF has no word for some things, so the engine reads them from a material's cus
 | `sides` = 1 | Seen from both sides, such as a leaf made of one sheet. Blender's own *double-sided* is not used, as it is on for nearly everything |
 | `wind` = 1 | The second UV map holds how far the wind moves a corner, in metres, and how much it lights up when `mood.glow` does |
 
+Gloss needs no property: a *Roughness* under 0.5, any *Metallic*, a *Normal Map*, a picture for roughness and metal, a *Coat* or a *Transmission*
+in Blender's material does it. Such a surface is drawn by a longer program, so leave the rest dull on a phone. What is cut (`MASK`) has no
+gloss, a normal map needs the first UV map; one on a second map is left out.
+
 Vertex colours are read without asking. A picture can also be a PNG file of its own beside the model, named by `uri`; models that
 name the same one share it. It is read once, so a change to it shows when the game starts again.
 

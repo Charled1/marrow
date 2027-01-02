@@ -24,14 +24,12 @@ pub fn lost(file: [u8]) -> str fails { std.json.Bad, engine.glb.Unsupported } {
     let (from, to, _, _) = engine.glb.chunks(file)?
     let doc = std.json.Cursor.new(file[from..to])
     let s = ""
-    let (bumps, shine, glow, thin) = (0u64, 0u64, 0u64, 0u64)
+    let (glow, thin) = (0u64, 0u64)
     if doc.opt_field("materials")? is .Some(found) {
         let list = found
         while list.next_elem()? is .Some(m) {
-            if m.opt_field("normalTexture")? is .Some(_) { bumps += 1 }
             if m.opt_field("emissiveTexture")? is .Some(_) { glow += 1 }
             if m.opt_field("doubleSided")? is .Some(d) { if d.as_bool()? { thin += 1 } }
-            if m.opt_field("pbrMetallicRoughness")? is .Some(p) { if p.opt_field("metallicRoughnessTexture")? is .Some(_) { shine += 1 } }
         }
     }
     let (colors, shapes) = (0u64, 0u64)
@@ -47,8 +45,6 @@ pub fn lost(file: [u8]) -> str fails { std.json.Bad, engine.glb.Unsupported } {
     }
     let lamps = 0u64
     if doc.opt_field("extensions")? is .Some(e) { if e.opt_field("KHR_lights_punctual")? is .Some(l) { lamps = count(l, "lights")? } }
-    line(mut s, bumps, "normal map: ignored, the surface will look flat")
-    line(mut s, shine, "metal or roughness picture: ignored, every surface is matt")
     line(mut s, glow, "glowing picture: ignored")
     line(mut s, thin, "two-sided material: only the front is drawn, so give thin parts a back")
     line(mut s, colors, "mesh part with painted vertex colours: the paint is ignored")

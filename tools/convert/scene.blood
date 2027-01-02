@@ -190,42 +190,58 @@ fn reach(all: [engine.draw.Vertex], from: u64) -> u64 {
     let seen: Vec<u32> = []
     let runs = 0u64
     let last = 0xFFFFFFFFu32
+    let look = 0u32
     let i = from
     while i + 3 <= all.len() && i - from + 3 <= VERTICES {
         let image = all[i].image
-        if image != last {
+        if image != last || all[i].look != look {
             let fresh = image > 0 && !seen.contains(image)
             if runs == RUNS || (fresh && seen.len() == PICTURES) { break }
             if fresh { seen.push(image) }
             runs += 1
             last = image
+            look = all[i].look
         }
         i += 3
     }
     i
 }
 
-/// Writes `piece` with only the pictures it uses.
+/// The place of picture `id` of the file, counted from one, in the new one, which gets it when it is not there yet.
+fn bring(file: [u8], id: u32, mut used: Vec<u32>, mut places: Vec<(u64, u64)>) -> u32 fails { std.json.Bad, engine.glb.Unsupported } {
+    let k = 0u64
+    while k < used.len() && used[k] != id { k += 1 }
+    if k == used.len() {
+        let .Some((from, to)) = engine.glb.picture(file, (id - 1).to_u64())? else { fail engine.glb.Unsupported { at: 34 } }
+        let _ = engine.png.head(file[from..to])?
+        used.push(id)
+        places.push((from, to))
+    }
+    k.to_u32() + 1
+}
+
+/// Writes `piece` with only the pictures it uses. Bumps stay behind when there is no more room for pictures.
 fn model(file: [u8], piece: [engine.draw.Vertex], move name: str, solid: engine.level.Solid) -> Model fails { std.json.Bad, engine.glb.Unsupported } {
     let used: Vec<u32> = []
     let places: Vec<(u64, u64)> = []
     let out: Vec<engine.draw.Vertex> = []
     for v in piece {
-        let image = 0u32
-        if v.image > 0 {
-            let k = 0u64
-            while k < used.len() && used[k] != v.image { k += 1 }
-            if k == used.len() {
-                let .Some((from, to)) = engine.glb.picture(file, (v.image - 1).to_u64())? else { fail engine.glb.Unsupported { at: 34 } }
-                let _ = engine.png.head(file[from..to])?
-                used.push(v.image)
-                places.push((from, to))
-            }
-            image = k.to_u32() + 1
-        }
+        let image = if v.image > 0 { bring(file, v.image, mut used, mut places)? } else { 0u32 }
         out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image, clear: v.clear, alpha: v.alpha, glow: v.glow, look: v.look, sway: v.sway, shine: v.shine })
     }
-    Model { name, file: convert.write.glb(out, file, places), triangles: piece.len() / 3, solid }
+    let finishes: Vec<(u32, engine.draw.Finish)> = []
+    let last = 0u32
+    for v in piece {
+        let number = v.look / engine.draw.FINISH
+        if number == last || finishes.any(|f| f.0 == number) { continue }
+        last = number
+        if number == 0 { continue }
+        let .Some(f) = engine.glb.finish_of(file, number.to_u64() - 1)? else { continue }
+        f.bumps = if f.bumps > 0 && used.len() < PICTURES { bring(file, f.bumps, mut used, mut places)? } else { 0 }
+        f.map = if f.map > 0 && used.len() < PICTURES { bring(file, f.map, mut used, mut places)? } else { 0 }
+        finishes.push((number, f))
+    }
+    Model { name, file: convert.write.glb(out, file, places, finishes), triangles: piece.len() / 3, solid }
 }
 
 /// Reads the default scene of a `.glb` file.
