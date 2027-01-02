@@ -10,6 +10,7 @@ hour 20                  // of the day, 12 when left out
 
 tap "Play"               // words on the screen; waits up to 3 seconds for them
 wait 2                   // seconds of the game
+later 3600               // the clock jumps this many seconds, as after the game was closed for so long
 tap enemy 2              // the second `enemy`, as the answer counts them; a model, `box` or `ball`
 tap at 4 0 -2            // a place in the world
 tap 0.93 0.08            // a place in the picture, from the left and from the top, 0 to 1
@@ -34,5 +35,7 @@ Work like this:
 3. Mend the rules in `examples/<game>/*.blood`, then call `play` with nothing but the game: it compiles what changed and plays the same again. Mistakes of the compiler come back as they are.
 4. Look once on a tall and once on a wide screen.
 5. Keep the play. `scripts/play.sh <game> <name>` plays it again without an assistant and fails when a check does.
+
+`PLAY_FROM=<file> scripts/play.sh <game> <name>` goes on from a saved game, and `PLAY_TO=<file>` writes one at the end, also after a step that did not work out. So a long game can be played in pieces. Give full paths, on Windows such as `C:/games/a.bin`. A game without `engine_save` has nothing to keep.
 
 The server compiles and runs the game you wrote. What it cannot tell: how a thing feels in the hand, how sound sounds, and how fast the game is on a phone. A thing in the list may be hidden behind another one, and one that only turns counts as still. Characters the game moves are told by the place of their feet.

@@ -80,7 +80,7 @@ fn lasts(mut l: Line, usual: f64, mut long: f64) -> u32 {
 
 fn within(mut l: Line, mut long: f64) -> u32 { if takes(mut l, "within") { seconds(mut l, mut long) } else { 0 } }
 
-const STARTS: [str; 17] = ["wait", "tap", "drag", "hold", "zoom", "back", "type", "see", "gone", "count", "look", "photo", "screen", "language", "hour", "mouse", "touch"]
+const STARTS: [str; 18] = ["wait", "later", "tap", "drag", "hold", "zoom", "back", "type", "see", "gone", "count", "look", "photo", "screen", "language", "hour", "mouse", "touch"]
 
 fn listed() -> str {
     let s = ""
@@ -125,6 +125,8 @@ fn hold(mut l: Line, line: u32, mut long: f64) -> str {
 fn step(mut l: Line, line: u32, mut long: f64, mut photos: u32) -> str {
     let w = word(mut l, "a word")
     if w == "wait" { return "$line\twait\t${seconds(mut l, mut long)}" }
+    // The clock jumps ahead, as after the game was closed for so long.
+    if w == "later" { return "$line\tlater\t${whole(mut l, "the seconds", 1.0, 31536000.0)}" }
     if w == "tap" { return tap(mut l, line) }
     if w == "hold" { return hold(mut l, line, mut long) }
     if w == "drag" {
@@ -243,6 +245,11 @@ test "a play becomes steps" {
     assert wrong.len() == 0
     assert p.steps == "1\t29810\t12.0\n4\ttap_words\tYeni oyun\n5\twait\t90\n6\ttap_thing\tenemy\t2\n7\tkeys\t1.4142\t-1.4142\t120\n8\tsee\t1200\tWave 2\n9\tcount\t0\t>\t3\tenemy\n0\tphoto\n"
     assert p.width == 216 && p.height == 480
+}
+
+test "the clock can jump ahead" {
+    assert read("later 3600", 0).0.steps.ends_with("12.0\n1\tlater\t3600\n0\tlook\n")
+    assert read("later 0", 0).1.len() == 1
 }
 
 test "it ends with one look" {
