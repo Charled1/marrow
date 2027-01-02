@@ -273,7 +273,7 @@ static int32_t on_input(struct android_app *app, AInputEvent *event) {
 
 void android_main(struct android_app *app) {
     Host h = {.app = app, .display = EGL_NO_DISPLAY, .surface = EGL_NO_SURFACE, .context = EGL_NO_CONTEXT};
-    if (!(h.scene = malloc((size_t)engine_state_size()))) return;
+    if (!(h.scene = calloc(1, (size_t)engine_state_size()))) return;
     app->userData = &h;
     app->onAppCmd = on_command;
     app->onInputEvent = on_input;

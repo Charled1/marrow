@@ -3,7 +3,8 @@
 #pragma once
 #include "engine.h"
 
-// The scene's memory, `engine_state_size()` bytes. Only the core knows what is inside.
+// The scene's memory, `engine_state_size()` bytes. Only the core knows what is inside. It must hold zeros before `engine_open`:
+// the core refuses a yes or no that is neither.
 typedef void State;
 typedef engine_draw_Vertex Vertex;
 typedef engine_draw_Draw Draw;

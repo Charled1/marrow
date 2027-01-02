@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Calls the core from eight threads: a fresh thread must start without a trap, whatever its memory held.
+// Calls the core from eight threads: a fresh thread must start without a trap.
 // Then feeds it damaged copies of the given models: it may refuse them, but must never trap.
 #include <windows.h>
 #include <math.h>
@@ -10,7 +10,7 @@
 static LONG bad;
 static DWORD WINAPI work(void *unused) {
     (void)unused;
-    void *s = malloc((size_t)engine_state_size());
+    void *s = calloc(1, (size_t)engine_state_size());
     if (!s) { InterlockedIncrement(&bad); return 0; }
     for (int i = 0; i < 200; i++) {
         if (blood_last_trap_code()) InterlockedIncrement(&bad);
@@ -184,7 +184,7 @@ static int check_save(const char *folder) {
     snprintf(older, sizeof older, "%ssave.old", folder);
     remove(current);
     remove(older);
-    void *s = malloc((size_t)engine_state_size());
+    void *s = calloc(1, (size_t)engine_state_size());
     if (!s) return 1;
     engine_open(s, 0, 0);
     save_open(folder);

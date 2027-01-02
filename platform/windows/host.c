@@ -362,7 +362,7 @@ int main(int argc, char **argv) {
     if (interval) interval(1);
 
     posing = shot || steps;
-    scene = malloc((size_t)engine_state_size());
+    scene = calloc(1, (size_t)engine_state_size());
     if (!scene) return 1;
     engine_open(scene, 0, language());
 #ifdef MARROW_EDITOR
