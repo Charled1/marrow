@@ -119,29 +119,30 @@ pub fn write_mark(mut s: str, m: Mark, name: str) {
     s.push(" }, // $name\n")
 }
 
+/// Moves the character out of one thing. See `avoid`.
+pub fn avoid_one(mut w: engine.walker.Walker, t: Thing, s: Solid, floor: f32) {
+    // Almost everything is far away, and is ruled out here without a sine or a root.
+    let reach = (s.x.abs() + s.z.abs() + s.wide + s.deep) * t.size + engine.walker.BODY
+    if (w.x - t.x).abs() >= reach || (w.z - t.z).abs() >= reach || s.wide <= 0.0 { return }
+    if t.y + s.high * t.size <= floor + STEP || t.y + s.low * t.size >= floor + TALL { return }
+    let sin = t.angle.sin() * t.size
+    let cos = t.angle.cos() * t.size
+    let x = t.x + s.x * cos + s.z * sin
+    let z = t.z - s.x * sin + s.z * cos
+    if s.round {
+        engine.walker.avoid_post(mut w, engine.walker.Post { x, z, radius: s.wide * t.size })
+    } else {
+        engine.walker.avoid_block(mut w, engine.walker.Block { x, z, angle: t.angle, wide: s.wide * t.size, deep: s.deep * t.size })
+    }
+}
+
 /// Moves the character out of every thing it walked into, so it slides along. `solids` has one shape for
 /// each of the level's models; a model without one lets everyone through. `floor` is the height the feet
 /// are at: what ends just above it or begins over the head is not in the way.
 pub fn avoid(mut w: engine.walker.Walker, things: [Thing], solids: [Solid], floor: f32) {
     for _ in 0..ROUNDS {
         let before = w
-        for t in things {
-            if t.model.to_u64() >= solids.len() { continue }
-            let s = solids[t.model.to_u64()]
-            // Almost everything is far away, and is ruled out here without a sine or a root.
-            let reach = (s.x.abs() + s.z.abs() + s.wide + s.deep) * t.size + engine.walker.BODY
-            if (w.x - t.x).abs() >= reach || (w.z - t.z).abs() >= reach || s.wide <= 0.0 { continue }
-            if t.y + s.high * t.size <= floor + STEP || t.y + s.low * t.size >= floor + TALL { continue }
-            let sin = t.angle.sin() * t.size
-            let cos = t.angle.cos() * t.size
-            let x = t.x + s.x * cos + s.z * sin
-            let z = t.z - s.x * sin + s.z * cos
-            if s.round {
-                engine.walker.avoid_post(mut w, engine.walker.Post { x, z, radius: s.wide * t.size })
-            } else {
-                engine.walker.avoid_block(mut w, engine.walker.Block { x, z, angle: t.angle, wide: s.wide * t.size, deep: s.deep * t.size })
-            }
-        }
+        for t in things { if t.model.to_u64() < solids.len() { avoid_one(mut w, t, solids[t.model.to_u64()], floor) } }
         if w.x == before.x && w.z == before.z { break }
     }
 }
@@ -209,6 +210,36 @@ pub fn ground(t: Thing, s: Solid, others: [Thing]) -> bool {
         if x.abs() < s.wide * t.size && z.abs() < s.deep * t.size { return true }
     }
     false
+}
+
+/// The heights a new model is measured for, in metres, because its size is not known before it is placed.
+const HEIGHTS: [f32; 8] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+
+/// How a model stands in the way at each of `HEIGHTS`, and how high it is at size one.
+@repr(C) @derive(Copy)
+pub struct Shapes { solids: [Solid; 8], high: f32 }
+
+pub fn no_shapes() -> Shapes { Shapes { solids: [open(); 8], high: 0.0 } }
+
+/// Measures a model for every size it may get.
+pub fn shapes(vertices: [engine.draw.Vertex], low: f32, high: f32) -> Shapes {
+    let s = no_shapes()
+    if !(high - low > 0.0001) { return s }
+    s.high = high - low
+    for k in 0..HEIGHTS.len() { s.solids[k] = measure(vertices, low, high, HEIGHTS[k] / (high - low)) }
+    s
+}
+
+/// The shape of a model at the size it first stands in the level.
+pub fn solid(model: u32, s: Shapes, things: [Thing]) -> Solid {
+    for t in things {
+        if t.model != model { continue }
+        let k = 0u64
+        // The nearest of the heights, each twice the one before.
+        while k + 1 < HEIGHTS.len() && s.high * t.size > HEIGHTS[k] * 1.4142 { k += 1 }
+        return if ground(t, s.solids[k], things) { open() } else { s.solids[k] }
+    }
+    s.solids[2]
 }
 
 /// The shape of a model as source, for a level's `SOLIDS`. The converter and the editor write it.

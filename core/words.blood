@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-/// Reads the short text an AI assistant writes a scene in: one thing to a line. Every mistake is found in one
-/// go, each with its line. `docs/STAGE.md` explains the language.
-namespace stage.words;
+/// Reads a scene written as text, one thing to a line. Every mistake is found in one go, each with its line.
+/// `docs/STAGE.md` explains the language; `engine.stage` keeps such a scene in a game.
+namespace engine.words;
 
 pub const LARGEST: u64 = 65536
 /// What the renderer has room for, less the ground.

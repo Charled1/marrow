@@ -398,6 +398,10 @@ pub fn volume(_: State) -> f32 { 1.0 }
 pub fn loops(_: u32) -> bool { false }
 pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
 
+/// The level is not a scene of `engine.stage`.
+pub fn stage_name() -> str { "" }
+pub fn stage(mut _: State, _: str, _: [engine.set.Model]) {}
+
 priv fn started(level: u32) -> State {
     let o = engine.orbit.start()
     let world = engine.body.empty()

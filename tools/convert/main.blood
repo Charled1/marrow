@@ -100,7 +100,7 @@ fn new_game(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
     let at = "$root/examples/$game"
     if there(at)? { fail Stop { why: "examples/$game is already there" } }
     let files: Vec<(str, str)> = []
-    for file in ["package.blood", "exports.blood", "scene.blood"] {
+    for file in ["package.blood", "exports.blood", "scene.blood", "scene.stage"] {
         let s = text("$root/examples/cube/$file")?
         for (from, to) in [
             ("namespace cube.", "namespace $game."), ("cube.scene", "$game.scene"), ("cube.exports", "$game.exports"),
@@ -110,7 +110,7 @@ fn new_game(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
     }
     folder(at)?
     for (file, s) in files { write("$at/$file", bytes(s))? }
-    "Made examples/$game. Its rules and picture are in examples/$game/scene.blood; exports.blood stays as it is.\nBuild it with `scripts/windows.sh $game` or `scripts/android.sh $game --install`.\nNext: add_file for single models, import_scene for a level.\n"
+    "Made examples/$game. Its rules are in examples/$game/scene.blood and what stands around in scene.stage, a text that needs no build; exports.blood stays as it is.\nBuild it with `scripts/windows.sh $game` or `scripts/android.sh $game --install`.\nNext: add_file for single models, import_scene for a level.\n"
 }
 
 /// The file name without its folder and ending.

@@ -28,7 +28,7 @@ enum { SOLID, CUT, CLEAR };
 // A part is a run of vertices that share a picture and one of the kinds above. `centre` is its middle.
 typedef struct { GLint first; GLsizei count; GLuint picture; uint32_t kind; float centre[3]; } Part;
 // `centre` and `radius` are a ball around the mesh, to skip what is out of view.
-static struct { GLuint array; GLsizei count; int parts; unsigned kinds; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
+static struct { GLuint array, buffer; GLsizei count; int parts; unsigned kinds; Part part[MAX_PARTS]; float centre[3], radius; } meshes[MAX_MESHES];
 static GLuint white, pictures[MAX_PICTURES]; // the pictures of the model being loaded
 static uint32_t mesh_count;
 // `paint` draws the picture; `cast` only fills the shadow map with depth. Both have a twin with holes, as a phone
@@ -50,6 +50,12 @@ static size_t glyph_count;
 static engine_rig_Rig rigs[MAX_MESHES]; // of each mesh; most have no joints
 static engine_space_Mat4 baked[MAX_POSES], posed[MAX_POSED];
 static size_t baked_count;
+static uint32_t own_meshes; // those of the game itself come first
+#ifndef MARROW_EDITOR
+// The models of the scene in `engine.stage`, by the number of their mesh. `mark` tells a changed file from the old one, and
+// is zero for a mesh that is free. `from` and `poses` are its stretch of `baked`.
+static struct { char name[64]; uint64_t mark; size_t from, poses; engine_set_Model model; } staged[MAX_MESHES];
+#endif
 
 static const char *VERTEX =
     "layout(location=0) in vec3 at; layout(location=1) in vec3 normal; layout(location=2) in vec3 color;\n"
@@ -340,34 +346,8 @@ static int in_view(const engine_space_Mat4 *clip, const Draw *draw) {
     return 1;
 }
 
-// Fills `vertices` with built-in mesh `id`, or with a model file once those run out.
-// Returns the vertex count, 0 when nothing is left, or -1 after writing the reason to `error`.
-static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char *error, int size) {
-    static uint32_t built_in;
-    if (id == 0) built_in = 0;
-    if (id == built_in) {
-        uint32_t count = engine_mesh(id, vertices, MAX_VERTICES);
-        if (render_trapped("engine_mesh", error, size)) return -1;
-        if (count) { built_in++; return (int)count; }
-    }
-    char name[64];
-#ifdef MARROW_EDITOR
-    // The editor learns its models from the level it opens. Its host is the scene.
-    uint32_t length = engine_editor_asset(host, id - built_in, (uint8_t *)name, sizeof name - 1);
-#elif defined MARROW_STAGE
-    // So does a scene that is written as text.
-    uint32_t length = engine_stage_asset(host, id - built_in, (uint8_t *)name, sizeof name - 1);
-#else
-    uint32_t length = engine_asset(id - built_in, (uint8_t *)name, sizeof name - 1);
-#endif
-    if (render_trapped("engine_asset", error, size)) return -1;
-    if (!length) return 0;
-    if (length >= sizeof name) { snprintf(error, size, "the name of model %u is longer than %d letters", (unsigned)(id - built_in), (int)sizeof name - 1); return -1; }
-    if (id == MAX_MESHES) { snprintf(error, size, "the game has more than %d models", MAX_MESHES - (int)built_in); return -1; }
-    name[length] = 0;
-    size_t bytes = 0;
-    unsigned char *file = read(host, name, &bytes);
-    if (!file) { snprintf(error, size, "missing model %s", name); return -1; }
+// Reads a model file as mesh `id`. Returns the vertex count, or -1 after writing the reason to `error`.
+static int unpack(uint32_t id, const char *name, const unsigned char *file, size_t bytes, Vertex *vertices, char *error, int size) {
     int32_t count = engine_model(file, bytes, vertices, MAX_VERTICES);
     int trapped = render_trapped(name, error, size);
     int skinned = 0;
@@ -385,15 +365,42 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
         if (!trapped) baked_count += (size_t)poses;
     }
     if (!trapped && count > 0) trapped = !load_pictures(file, bytes, name, error, size);
-    free(file);
     if (trapped) return -1;
     if (count <= 0) { snprintf(error, size, "cannot use model %s (%d)", name, (int)count); return -1; }
+    return count;
+}
+
+// Fills `vertices` with built-in mesh `id`, or with a model file once those run out.
+// Returns the vertex count, 0 when nothing is left, or -1 after writing the reason to `error`.
+static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char *error, int size) {
+    static uint32_t built_in;
+    if (id == 0) built_in = 0;
+    if (id == built_in) {
+        uint32_t count = engine_mesh(id, vertices, MAX_VERTICES);
+        if (render_trapped("engine_mesh", error, size)) return -1;
+        if (count) { built_in++; return (int)count; }
+    }
+    char name[64];
+#ifdef MARROW_EDITOR
+    // The editor learns its models from the level it opens. Its host is the scene.
+    uint32_t length = engine_editor_asset(host, id - built_in, (uint8_t *)name, sizeof name - 1);
+#else
+    uint32_t length = engine_asset(id - built_in, (uint8_t *)name, sizeof name - 1);
+#endif
+    if (render_trapped("engine_asset", error, size)) return -1;
+    if (!length) return 0;
+    if (length >= sizeof name) { snprintf(error, size, "the name of model %u is longer than %d letters", (unsigned)(id - built_in), (int)sizeof name - 1); return -1; }
+    if (id == MAX_MESHES) { snprintf(error, size, "the game has more than %d models", MAX_MESHES - (int)built_in); return -1; }
+    name[length] = 0;
+    size_t bytes = 0;
+    unsigned char *file = read(host, name, &bytes);
+    if (!file) { snprintf(error, size, "missing model %s", name); return -1; }
+    int count = unpack(id, name, file, bytes, vertices, error, size);
+    free(file);
+    if (count < 0) return -1;
 #ifdef MARROW_EDITOR
     engine_editor_ready(host, id - built_in, vertices, (size_t)count);
     if (render_trapped("engine_editor_ready", error, size)) return -1;
-#elif defined MARROW_STAGE
-    engine_stage_ready(host, id - built_in, vertices, (size_t)count);
-    if (render_trapped("engine_stage_ready", error, size)) return -1;
 #endif
     return count;
 }
@@ -464,6 +471,24 @@ static int open_puffs(char *error, int size) {
     return 1;
 }
 
+// Hands the triangles of mesh `id` to the GPU.
+static void upload(uint32_t id, const Vertex *vertices, int count) {
+    glGenVertexArrays(1, &meshes[id].array);
+    glBindVertexArray(meshes[id].array);
+    glGenBuffers(1, &meshes[id].buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, meshes[id].buffer);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * sizeof *vertices), vertices, GL_STATIC_DRAW);
+    const size_t offsets[] = {offsetof(Vertex, at), offsetof(Vertex, normal), offsetof(Vertex, color),
+                              offsetof(Vertex, bones), offsetof(Vertex, weights), offsetof(Vertex, uv), offsetof(Vertex, alpha), offsetof(Vertex, glow)};
+    const GLint lanes[] = {3, 3, 3, 4, 4, 2, 1, 3};
+    for (GLuint i = 0; i < 8; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, lanes[i], GL_FLOAT, GL_FALSE, sizeof *vertices, (void *)offsets[i]);
+    }
+    meshes[id].count = count;
+    measure((int)id, vertices, count);
+}
+
 int render_open(ReadAsset read, void *host, char *error, int size) {
     if (!load_gl()) { snprintf(error, size, "this computer has no OpenGL 3.3"); return 0; }
     if (!build(&paint, "", FRAGMENT, error, size) || !build(&paint_cut, "#define CUT\n", FRAGMENT, error, size) ||
@@ -476,6 +501,10 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     white = make_picture(blank, 1, 1);
     int ok = 1;
     memset(rigs, 0, sizeof rigs);
+    memset(meshes, 0, sizeof meshes); // what was on the GPU before went with it
+#ifndef MARROW_EDITOR
+    memset(staged, 0, sizeof staged);
+#endif
     baked_count = 0;
     // One round more than there is room for, which must find nothing.
     for (mesh_count = 0; mesh_count <= MAX_MESHES; mesh_count++) {
@@ -483,22 +512,9 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
         if (count < 0) ok = 0;
         if (count > 0 && !make_parts((int)mesh_count, vertices, count, error, size)) ok = 0;
         if (count <= 0 || !ok) break;
-        GLuint buffer;
-        glGenVertexArrays(1, &meshes[mesh_count].array);
-        glBindVertexArray(meshes[mesh_count].array);
-        glGenBuffers(1, &buffer);
-        glBindBuffer(GL_ARRAY_BUFFER, buffer);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count * sizeof *vertices), vertices, GL_STATIC_DRAW);
-        const size_t offsets[] = {offsetof(Vertex, at), offsetof(Vertex, normal), offsetof(Vertex, color),
-                                  offsetof(Vertex, bones), offsetof(Vertex, weights), offsetof(Vertex, uv), offsetof(Vertex, alpha), offsetof(Vertex, glow)};
-        const GLint lanes[] = {3, 3, 3, 4, 4, 2, 1, 3};
-        for (GLuint i = 0; i < 8; i++) {
-            glEnableVertexAttribArray(i);
-            glVertexAttribPointer(i, lanes[i], GL_FLOAT, GL_FALSE, sizeof *vertices, (void *)offsets[i]);
-        }
-        meshes[mesh_count].count = count;
-        measure((int)mesh_count, vertices, count);
+        upload(mesh_count, vertices, count);
     }
+    own_meshes = mesh_count;
     free(vertices);
     ok = ok && open_flat(read, host, error, size);
     glEnable(GL_DEPTH_TEST);
@@ -506,6 +522,110 @@ int render_open(ReadAsset read, void *host, char *error, int size) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     return ok;
 }
+
+#ifndef MARROW_EDITOR
+// Takes a model of the scene off the GPU. The clips of those after it move up.
+static void drop(uint32_t id) {
+    for (int k = 0; k < meshes[id].parts; k++)
+        if (meshes[id].part[k].picture != white) glDeleteTextures(1, &meshes[id].part[k].picture); // a name that is gone is skipped
+    glDeleteBuffers(1, &meshes[id].buffer);
+    glDeleteVertexArrays(1, &meshes[id].array);
+    memset(&meshes[id], 0, sizeof meshes[id]);
+    size_t from = staged[id].from, poses = staged[id].poses;
+    memmove(baked + from, baked + from + poses, (baked_count - from - poses) * sizeof *baked);
+    baked_count -= poses;
+    for (uint32_t i = own_meshes; i < MAX_MESHES && poses; i++) {
+        if (i == id || !staged[i].mark || staged[i].from < from) continue;
+        staged[i].from -= poses;
+        for (uint32_t k = 0; k < rigs[i].count; k++) rigs[i].clips[k].start -= (uint32_t)poses;
+    }
+    memset(&rigs[id], 0, sizeof rigs[id]);
+    memset(&staged[id], 0, sizeof staged[id]);
+}
+
+// The mesh of a model file, which is read unless it is there already. Returns 0 after writing the reason to `error`.
+static uint32_t stage_model(const char *name, ReadAsset read, void *host, Vertex *vertices, char *error, int size) {
+    size_t bytes = 0;
+    unsigned char *file = read(host, name, &bytes);
+    if (!file) { snprintf(error, size, "missing model %s", name); return 0; }
+    uint64_t mark = 14695981039346656037u;
+    for (size_t i = 0; i < bytes; i++) mark = (mark ^ file[i]) * 1099511628211u;
+    mark |= 1;
+    uint32_t id = 0;
+    for (uint32_t i = MAX_MESHES; i-- > own_meshes;) {
+        if (staged[i].mark == mark && !strcmp(staged[i].name, name)) { free(file); return i; }
+        if (!staged[i].mark) id = i;
+    }
+    if (!id) { snprintf(error, size, "the game and its scene have more than %d models", MAX_MESHES); free(file); return 0; }
+    size_t from = baked_count;
+    memset(pictures, 0, sizeof pictures);
+    int count = unpack(id, name, file, bytes, vertices, error, size);
+    free(file);
+    int ok = count > 0 && make_parts((int)id, vertices, count, error, size);
+    if (ok) {
+        // Pictures that no triangle uses would stay for ever.
+        for (int i = 0; i < MAX_PICTURES; i++) {
+            int seen = 0;
+            for (int k = 0; k < meshes[id].parts; k++) seen |= meshes[id].part[k].picture == pictures[i];
+            if (pictures[i] && !seen) glDeleteTextures(1, &pictures[i]);
+        }
+        upload(id, vertices, count);
+        engine_stage_measure(vertices, (size_t)count, &staged[id].model);
+        ok = !render_trapped(name, error, size);
+    }
+    snprintf(staged[id].name, sizeof staged[id].name, "%s", name);
+    staged[id].mark = mark;
+    staged[id].from = from;
+    staged[id].poses = baked_count - from;
+    staged[id].model.mesh = id;
+    if (id >= mesh_count) mesh_count = id + 1;
+    if (ok) return id;
+    // A file that failed halfway leaves pictures without a mesh.
+    if (!meshes[id].parts) for (int i = 0; i < MAX_PICTURES; i++) if (pictures[i]) glDeleteTextures(1, &pictures[i]);
+    drop(id);
+    return 0;
+}
+
+int render_stage(State *scene, ReadAsset read, void *host, char *error, int size) {
+    static engine_set_Model models[MAX_MESHES];
+    static char files[MAX_MESHES * 64], why[4096];
+    char name[64];
+    uint32_t length = engine_stage_asset((uint8_t *)name, sizeof name - 1);
+    if (render_trapped("engine_stage_asset", error, size)) return 0;
+    if (!length) return 1;
+    if (length >= sizeof name) { snprintf(error, size, "the scene's name is longer than %d letters", (int)sizeof name - 1); return 0; }
+    name[length] = 0;
+    size_t bytes = 0;
+    unsigned char *text = read(host, name, &bytes);
+    if (!text) { snprintf(error, size, "missing scene %s", name); return 0; }
+    length = engine_stage_wrong(text, bytes, (uint8_t *)why, sizeof why);
+    int ok = !render_trapped(name, error, size);
+    if (ok && length) { snprintf(error, size, "%s: %.*s", name, (int)length, why); ok = 0; }
+    if (ok) length = engine_stage_files(text, bytes, (uint8_t *)files, sizeof files - 1);
+    ok = ok && !render_trapped(name, error, size);
+    Vertex *vertices = ok ? malloc(MAX_VERTICES * sizeof *vertices) : NULL;
+    if (ok && !vertices) { snprintf(error, size, "out of memory"); ok = 0; }
+    unsigned char used[MAX_MESHES] = {0};
+    size_t count = 0;
+    files[ok && length < sizeof files ? length : 0] = 0;
+    for (char *file = files, *end; ok && (end = strchr(file, '\n')); file = end + 1) {
+        *end = 0;
+        uint32_t id = stage_model(file, read, host, vertices, error, size);
+        if (!id) { ok = 0; break; }
+        used[id] = 1;
+        models[count++] = staged[id].model;
+    }
+    free(vertices);
+    if (ok) {
+        engine_stage_open(scene, text, bytes, models, count);
+        ok = !render_trapped("engine_stage_open", error, size);
+    }
+    free(text);
+    // The old scene stays whole when the new one fails, so its models may only go now.
+    for (uint32_t id = own_meshes; ok && id < MAX_MESHES; id++) if (staged[id].mark && !used[id]) drop(id);
+    return ok;
+}
+#endif
 
 // Where the eye is, and the light a program of the picture works with. `lamps` are sorted, the nearest to the eye first.
 typedef struct {

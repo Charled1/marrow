@@ -270,6 +270,10 @@ pub fn loops(_: u32) -> bool { false }
 pub fn mixer(rate: f32) -> engine.sound.Mixer { engine.sound.start(rate) }
 pub fn cues(mut _: State, mut _: [engine.sound.Cue]) -> u32 { 0 }
 
+/// The level is not a scene of `engine.stage`.
+pub fn stage_name() -> str { "" }
+pub fn stage(mut _: State, _: str, _: [engine.set.Model]) {}
+
 test "the level has every spot, and a path that leads from the start to the finish" {
     let w = fresh()
     for a in 0..tower.rules.SPOTS { for b in 0..a { assert (w.spots[a].x - w.spots[b].x).abs() + (w.spots[a].z - w.spots[b].z).abs() > 4.0 } }

@@ -28,7 +28,7 @@ fn shape(mut s: str, ball: bool, at: engine.space.V3, angle: f32, size: engine.s
 }
 
 /// The lines whose color or clip has no place in a level: a level's things stand still in their own colors.
-pub fn lost(s: stage.words.Scene) -> Vec<u32> {
+pub fn lost(s: engine.words.Scene) -> Vec<u32> {
     let out: Vec<u32> = []
     for i in s.items {
         if i.kind == .Model && (i.clip != "" || i.alpha < 1.0 || i.tint.x != 1.0 || i.tint.y != 1.0 || i.tint.z != 1.0) { out.push(i.line) }
@@ -37,7 +37,7 @@ pub fn lost(s: stage.words.Scene) -> Vec<u32> {
 }
 
 /// `solids` has one shape for each of the scene's models. `from` is the scene's file.
-pub fn source(s: stage.words.Scene, set: stage.set.Set, solids: [engine.level.Solid], game: str, from: str) -> str {
+pub fn source(s: engine.words.Scene, set: engine.set.Set, solids: [engine.level.Solid], game: str, from: str) -> str {
     let out = "// Made from $from by tools/agent. Change that and write it again instead of changing this by hand.\n/// The things of a level and where they stand.\nnamespace $game.level;\n\npub const MODELS: u32 = ${s.models.len()}\nconst FILES: [str; ${s.models.len()}] = ["
     if s.models.len() > 0 { out.push("\n") }
     for m in s.models { out.push("    \"$m.glb\",\n") }
@@ -45,7 +45,7 @@ pub fn source(s: stage.words.Scene, set: stage.set.Set, solids: [engine.level.So
     let (things, count) = ("", 0u64)
     let (shapes, others) = ("", 0u64)
     if s.ground is .Some(g) {
-        shape(mut shapes, false, stage.words.v3(0.0, -0.05, 0.0), 0.0, stage.words.v3(g.size, 0.1, g.size), g.tint, 1.0, "ground")
+        shape(mut shapes, false, engine.words.v3(0.0, -0.05, 0.0), 0.0, engine.words.v3(g.size, 0.1, g.size), g.tint, 1.0, "ground")
         others += 1
     }
     for t in set.things {

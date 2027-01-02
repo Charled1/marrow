@@ -1,48 +1,34 @@
 // SPDX-License-Identifier: MPL-2.0
-/// A scene that the renderer's host loads as text, for `platform/linux/shot.c`. It stands still.
+/// A scene that stands still for a picture, for `platform/linux/shot.c`. It opens the scene the way a game does, and adds a
+/// camera where the scene has none.
 namespace stage.scene;
 
 const LETTERS: u64 = 65536
 
 @repr(C)
-pub struct State { text: [u8; 65536], size: u32, low: [engine.space.V3; 250], high: [engine.space.V3; 250] }
+pub struct State { stage: engine.stage.Stage, text: [u8; 65536], size: u32, models: [engine.set.Model; 250], count: u32 }
 
-fn words(s: State) -> stage.words.Scene {
-    let text = std.text.from_utf8_lossy(s.text[0..s.size.to_u64()])
-    let (scene, _) = stage.words.read(text)
-    scene
-}
+/// Any name will do, as the host looks up the scene itself.
+pub const FILE: str = "scene.stage"
 
-/// Returns 0, or the line of the first mistake, or 4294967295 for a text that is too long.
-pub fn open(mut s: State, text: [u8]) -> u32 {
+pub fn open(mut s: State) {
+    s.stage = engine.stage.start()
     s.size = 0
-    if text.len() > LETTERS { return std.u32.MAX }
-    for i in 0..text.len() { s.text[i] = text[i] }
+    s.count = 0
+}
+
+pub fn stage(mut s: State, text: str, models: [engine.set.Model]) {
+    if text.len() > LETTERS || models.len() > s.models.len() { return }
+    for i in 0..text.len() { s.text[i] = text.byte(i) }
     s.size = text.len().to_u32()
-    let plain = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return 1 }
-    let (_, wrong) = stage.words.read(plain)
-    if wrong.len() > 0 { wrong[0].line } else { 0 }
-}
-
-/// The file name of model `id`, or nothing past the last.
-pub fn asset(s: State, id: u32) -> str {
-    let scene = words(s)
-    if id.to_u64() < scene.models.len() { "${scene.models[id.to_u64()]}.glb" } else { "" }
-}
-
-/// The renderer has read model `id`.
-pub fn ready(mut s: State, id: u32, vertices: [engine.draw.Vertex]) {
-    if id.to_u64() >= stage.words.MODELS || vertices.len() == 0 { return }
-    let (low, high) = stage.look.bounds(vertices)
-    s.low[id.to_u64()] = low
-    s.high[id.to_u64()] = high
+    for k in 0..models.len() { s.models[k] = models[k].clone() }
+    s.count = models.len().to_u32()
+    let _ = engine.stage.open(mut s.stage, text, models)
 }
 
 pub fn frame(s: State, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw]) -> u32 {
-    let scene = words(s)
-    let models: Vec<stage.set.Model> = []
-    for k in 0..scene.models.len() { models.push(stage.set.Model { low: s.low[k], high: s.high[k], triangles: 0, clips: [] }) }
-    let set = stage.set.build(scene, models)
-    view = stage.set.view(scene, set, aspect)
-    stage.set.draw(scene, set, rigs, baked, mut joints, mut out)
+    let (scene, _) = engine.words.read(std.text.from_utf8_lossy(s.text[0..s.size.to_u64()]))
+    view = stage.check.view(scene, engine.set.build(scene, s.models[0..s.count.to_u64()]), aspect)
+    let used = 0u32
+    engine.stage.draw(s.stage, rigs, baked, mut joints, mut used, mut out, 0)
 }

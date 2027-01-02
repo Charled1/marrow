@@ -26,8 +26,8 @@ struct Which { game: str, name: str = "scene" }
 /// What stops a tool, in words for the assistant.
 struct Stop { why: str }
 
-/// A model file as the scene sees it. `solid` is measured for the size it is placed at.
-struct Loaded { models: Vec<stage.set.Model>, vertices: Vec<Vec<engine.draw.Vertex>> }
+/// The models of a scene, and what the report tells about each.
+struct Loaded { models: Vec<engine.set.Model>, known: Vec<stage.look.Known> }
 
 fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     let none = mcp.Schema.empty_object()
@@ -98,7 +98,7 @@ fn shelf(at: str) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
 }
 
 /// Reads a model as the engine does, or says why it cannot.
-fn load(at: str, name: str) -> (stage.set.Model, Vec<engine.draw.Vertex>) needs { std.sys.Fs } fails { Stop } {
+fn load(at: str, name: str) -> (engine.set.Model, stage.look.Known) needs { std.sys.Fs } fails { Stop } {
     let file = read("$at/models/$name.glb", "$name.glb")?
     let all: Vec<engine.draw.Vertex> = []
     let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
@@ -112,9 +112,7 @@ fn load(at: str, name: str) -> (stage.set.Model, Vec<engine.draw.Vertex>) needs 
         engine.glb.Unsupported { at: why } => fail Stop { why: "the engine cannot use $name.glb: ${engine.why.reason(why)} (check $why)" },
     }
     if n == 0 { fail Stop { why: "$name.glb holds no triangles" } }
-    all.truncate(n)
-    let (low, high) = stage.look.bounds(all)
-    (stage.set.Model { low, high, triangles: n / 3, clips }, move all)
+    (engine.set.measure(all[0..n]), stage.look.Known { triangles: n / 3, clips })
 }
 
 fn models(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
@@ -124,8 +122,8 @@ fn models(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
     let s = "name: width x height x depth in metres, triangles, clips\n"
     for name in names {
         let line = try {
-            let (m, _) = load(at, name)?
-            "$name: ${stage.look.size(m.low, m.high)}, ${m.triangles}${if m.clips.len() > 0 { ", ${std.text.join(m.clips, " ")}" } else { "" }}\n"
+            let (m, k) = load(at, name)?
+            "$name: ${stage.look.size(m.low, m.high)}, ${k.triangles}${if k.clips.len() > 0 { ", ${std.text.join(k.clips, " ")}" } else { "" }}\n"
         } catch { Stop { why } => "$name: not usable, $why\n" }
         s.push(line)
     }
@@ -156,23 +154,23 @@ fn plain(s: str) -> Answer { Answer { text: s.clone(), picture: .None, bad: fals
 fn told(s: str) -> Answer { Answer { text: s.clone(), picture: .None, bad: true } }
 
 /// Loads what the scene names. Missing models are mistakes of the text.
-fn loaded(at: str, scene: stage.words.Scene) -> (Loaded, Vec<stage.words.Problem>) needs { std.sys.Fs } fails { Stop } {
-    let out = Loaded { models: [], vertices: [] }
-    let wrong: Vec<stage.words.Problem> = []
+fn loaded(at: str, scene: engine.words.Scene) -> (Loaded, Vec<engine.words.Problem>) needs { std.sys.Fs } fails { Stop } {
+    let out = Loaded { models: [], known: [] }
+    let wrong: Vec<engine.words.Problem> = []
     let known = shelf(at)?
     for k in 0..scene.models.len() {
         let name = scene.models[k].clone()
         let line = 0u32
         for i in scene.items { if i.kind == .Model && i.model.to_u64() == k && line == 0 { line = i.line } }
-        let why = if !known.any(|m| m == name) { "the game has no model `$name`${stage.words.near(name, known)} The tool `models` lists them" } else {
+        let why = if !known.any(|m| m == name) { "the game has no model `$name`${engine.words.near(name, known)} The tool `models` lists them" } else {
             try {
                 let (m, v) = load(at, name)?
                 out.models.push(move m)
-                out.vertices.push(move v)
+                out.known.push(move v)
                 ""
             } catch { Stop { why } => why }
         }
-        if why != "" { wrong.push(stage.words.Problem { line, why }) }
+        if why != "" { wrong.push(engine.words.Problem { line, why }) }
     }
     (move out, move wrong)
 }
@@ -215,17 +213,17 @@ fn scene(root: str, a: Work) -> Answer needs { std.sys.Fs, std.sys.Process } fai
         if !there(file)? && a.edits.len() == 0 { fail Stop { why: "there is no $short yet. Send `text`" } }
         changed(if there(file)? { text(file, short)? } else { "" }, a.edits)?
     }
-    if now.len() > stage.words.LARGEST { fail Stop { why: "a scene is at most ${stage.words.LARGEST} letters" } }
+    if now.len() > engine.words.LARGEST { fail Stop { why: "a scene is at most ${engine.words.LARGEST} letters" } }
     // Kept even with mistakes, so that a small edit can mend them.
     if a.text != "" || a.edits.len() > 0 { write(file, short, now)? }
     let seen = if a.camera == "" { now.clone() } else { "$now\ncamera ${std.text.replace(a.camera, "\n", " ")}\n" }
-    let (s, wrong) = stage.words.read(seen)
+    let (s, wrong) = engine.words.read(seen)
     let (ready, missing) = loaded(at, s)?
-    for p in missing { wrong.push(stage.words.Problem { line: p.line, why: p.why.clone() }) }
-    if missing.len() == 0 { for p in stage.look.clips(s, ready.models) { wrong.push(stage.words.Problem { line: p.line, why: p.why.clone() }) } }
+    for p in missing { wrong.push(engine.words.Problem { line: p.line, why: p.why.clone() }) }
+    if missing.len() == 0 { for p in stage.look.clips(s, ready.known) { wrong.push(engine.words.Problem { line: p.line, why: p.why.clone() }) } }
     if wrong.len() > 0 { return told(stage.look.wrong(wrong)) }
-    let set = stage.set.build(s, ready.models)
-    let out = Answer { text: stage.look.report(s, ready.models, set, 1.6), picture: .None, bad: false }
+    let set = engine.set.build(s, ready.models)
+    let out = Answer { text: stage.look.report(s, ready.known, set, 1.6), picture: .None, bad: false }
     if a.picture > 0 {
         if !there("$root/build/stage/shot")? { out.text.push("No picture: build/stage/shot is not there. scripts/stage.sh builds it, on Linux only.\n") } else {
             try { out.picture = .Some(picture(root, at, seen, a.picture)?) } catch { Stop { why } => out.text.push("No picture: $why\n") }
@@ -237,7 +235,7 @@ fn scene(root: str, a: Work) -> Answer needs { std.sys.Fs, std.sys.Process } fai
 fn write_level(root: str, a: Which) -> str needs { std.sys.Fs } fails { Stop } {
     let at = home(root, a.game)?
     if !named(a.name) { fail Stop { why: "`${a.name}` is not a scene name" } }
-    let (s, wrong) = stage.words.read(text("$at/${a.name}.stage", "${a.name}.stage")?)
+    let (s, wrong) = engine.words.read(text("$at/${a.name}.stage", "${a.name}.stage")?)
     let (ready, missing) = loaded(at, s)?
     if wrong.len() + missing.len() > 0 { fail Stop { why: "the scene has mistakes; look at it with `scene` first" } }
     let old = "$at/level.blood"
@@ -246,24 +244,8 @@ fn write_level(root: str, a: Which) -> str needs { std.sys.Fs } fails { Stop } {
         let first = text(old, "level.blood")?
         if !first.starts_with("// Made from ${a.name}.stage by tools/agent.") { fail Stop { why: "examples/${a.game}/level.blood was not made from this scene, so it stays. Rename it and its namespace first" } }
     }
-    let set = stage.set.build(s, ready.models)
-    let things: Vec<engine.level.Thing> = []
-    for t in set.things {
-        let i = s.items[t.item.to_u64()]
-        if i.kind == .Model { things.push(engine.level.Thing { model: i.model, x: t.at.x, y: t.at.y, z: t.at.z, angle: t.turn, size: t.size }) }
-    }
-    let solids: Vec<engine.level.Solid> = []
-    for k in 0..ready.models.len() {
-        let m = ready.models[k]
-        let solid = engine.level.open()
-        for t in things {
-            if t.model.to_u64() != k { continue }
-            solid = engine.level.measure(ready.vertices[k], m.low.y, m.high.y, t.size)
-            if engine.level.ground(t, solid, things) { solid = engine.level.open() }
-            break
-        }
-        solids.push(solid)
-    }
+    let set = engine.set.build(s, ready.models)
+    let solids = engine.set.solids(s, set, ready.models)
     write(old, "level.blood", stage.level.source(s, set, solids, a.game, "${a.name}.stage"))?
     let out = "Wrote examples/${a.game}/level.blood: ${set.things.len()} things, ${s.models.len()} models. In scene.blood:\n- `model_name` returns `${a.game}.level.model_name(id)`; a game's own models come first, so pass `id - their count`\n- `frame`: `n = ${a.game}.level.draw(engine.draw.MODELS, mut out, n)`, plus that count\n- after `engine.walker.step`: `${a.game}.level.avoid(mut s.walker, 0.0)`\n- light: `engine.day.at(${a.game}.level.HOUR)`\n"
     let gone = stage.level.lost(s)
