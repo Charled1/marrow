@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Reads the short text an AI assistant writes a scene in: one thing to a line. Every mistake is found in one
+/// go, each with its line. `docs/STAGE.md` explains the language.
+namespace stage.words;
+
+pub const LARGEST: u64 = 65536
+/// What the renderer has room for, less the ground.
+pub const THINGS: u64 = 2000
+pub const MODELS: u64 = 250
+/// Numbers past this are mistakes, in metres.
+const FAR: f64 = 10000.0
+const DEGREE: f32 = 0.017453292
+
+pub struct Problem { line: u32, why: str }
+
+@derive(Copy, Eq)
+pub enum Kind { Model, Box, Ball }
+
+/// Where a line's copies go: one place, a row, or spread over a rectangle.
+@derive(Copy)
+pub enum Many { One, Row { way: engine.space.V3, times: u32 }, Spread { x0: f32, z0: f32, x1: f32, z1: f32, times: u32, seed: u32, gap: f32 } }
+
+/// One line that puts something down. `at.y` is the height of its lowest point. `model` counts the scene's own
+/// models. `upon` is one more than the number of the item it stands on. `most` is the largest size of a copy.
+/// `loose` things may float or stand in each other.
+pub struct Item {
+    line: u32, kind: Kind, model: u32, shape: engine.space.V3, at: engine.space.V3, turn: Option<f32>, size: f32, most: f32,
+    tint: engine.space.V3, alpha: f32, name: str, upon: u32, clip: str, time: f32, loose: bool, many: Many,
+}
+
+@derive(Copy)
+pub struct Lamp { line: u32, lamp: engine.draw.Lamp }
+
+@derive(Copy)
+pub struct Camera { eye: engine.space.V3, ahead: engine.space.V3, angle: f32 }
+
+@derive(Copy)
+pub struct Ground { size: f32, tint: engine.space.V3 }
+
+pub struct Scene { models: Vec<str>, items: Vec<Item>, lamps: Vec<Lamp>, camera: Option<Camera>, ground: Option<Ground>, hour: f32 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+/// The nearest of `known`, to suggest it.
+pub fn near(word: str, known: [str]) -> str {
+    let best = 3u64
+    let found = ""
+    for k in known {
+        if std.text.damerau_levenshtein(word, k, 2) is .Some(d) { if d < best { best = d; found = k.clone() } }
+    }
+    if found == "" { "." } else { ". Did you mean `$found`?" }
+}
+
+fn listed(words: [str]) -> str {
+    let s = ""
+    for k in 0..words.len() { s.push("${if k > 0 { ", " } else { "" }}${words[k]}") }
+    s
+}
+
+/// The words of a line and how far it has been read. `wrong` is the first mistake.
+struct Line { words: Vec<str>, at: u64, wrong: str }
+
+fn bad(mut l: Line, why: str) { if l.wrong == "" { l.wrong = why.clone() } }
+
+fn more(l: Line) -> bool { l.at < l.words.len() }
+
+fn word(mut l: Line, what: str) -> str {
+    if !more(l) { bad(mut l, "$what is missing at the end"); return "" }
+    l.at += 1
+    l.words[l.at - 1].clone()
+}
+
+fn digit(s: str) -> bool { s.len() > 0 && ((s.byte(0) >= 48 && s.byte(0) <= 57) || s.byte(0) == 45 || s.byte(0) == 46) }
+
+fn ahead(l: Line) -> bool { more(l) && digit(l.words[l.at]) }
+
+fn number(mut l: Line, what: str) -> f32 {
+    let w = word(mut l, what)
+    if w == "" { return 0.0 }
+    let x = std.num.parse_f64(w) catch { std.Malformed { .. } => { bad(mut l, "$what must be a number, not `$w`"); 0.0 } }
+    if !(x.abs() <= FAR) { bad(mut l, "$what is out of range: $w"); return 0.0 }
+    x.to_f32()
+}
+
+fn above(mut l: Line, what: str) -> f32 {
+    let x = number(mut l, what)
+    if l.wrong == "" && !(x > 0.0) { bad(mut l, "$what must be above 0") }
+    x
+}
+
+fn whole(mut l: Line, what: str, most: u32) -> u32 {
+    let x = number(mut l, what)
+    if l.wrong != "" { return 1 }
+    if x != x.floor() || x < 1.0 || x > most.to_f32() { bad(mut l, "$what must be a whole number from 1 to $most"); return 1 }
+    x.to_u32()
+}
+
+fn point(mut l: Line, what: str) -> engine.space.V3 { v3(number(mut l, "x of $what"), number(mut l, "y of $what"), number(mut l, "z of $what")) }
+
+fn nibble(b: u8) -> Option<u32> {
+    if b >= 48 && b <= 57 { .Some(b.to_u32() - 48) } else if b >= 97 && b <= 102 { .Some(b.to_u32() - 87) } else if b >= 65 && b <= 70 { .Some(b.to_u32() - 55) } else { .None }
+}
+
+/// `#rgb` or `#rrggbb`.
+pub fn color(s: str) -> Option<engine.space.V3> {
+    if (s.len() != 4 && s.len() != 7) || s.byte(0) != 35 { return .None }
+    let part = [0.0f32, 0.0, 0.0]
+    for i in 0..3u64 {
+        let .Some(a) = nibble(if s.len() == 4 { s.byte(1 + i) } else { s.byte(1 + i * 2) }) else { return .None }
+        let .Some(b) = nibble(if s.len() == 4 { s.byte(1 + i) } else { s.byte(2 + i * 2) }) else { return .None }
+        part[i] = (a * 16 + b).to_f32() / 255.0
+    }
+    .Some(v3(part[0], part[1], part[2]))
+}
+
+fn paint(mut l: Line) -> engine.space.V3 {
+    let w = word(mut l, "the color")
+    if color(w) is .Some(c) { return c }
+    bad(mut l, "a color is written #rrggbb or #rgb, not `$w`")
+    v3(1.0, 1.0, 1.0)
+}
+
+/// Letters, digits and _ - . only, so a name is never a path.
+pub fn plain(s: str) -> bool {
+    if s.len() == 0 || s.len() > 58 || s.byte(0) == 46 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 45 || b == 46) { return false }
+    }
+    true
+}
+
+/// What follows a thing's name on its line.
+const OPTIONS: [str; 15] = ["at", "on", "turn", "size", "color", "alpha", "as", "play", "every", "times", "in", "seed", "gap", "loose", "time"]
+const STARTS: [str; 7] = ["put", "box", "ball", "ground", "camera", "sky", "lamp"]
+
+fn said(words: Vec<str>, w: str) -> bool { words.any(|x| x == w) }
+
+fn thing(mut l: Line, mut s: Scene, kind: Kind, line: u32) {
+    let i = Item {
+        line, kind, model: 0, shape: v3(1.0, 1.0, 1.0), at: v3(0.0, 0.0, 0.0), turn: .None, size: 1.0, most: 1.0,
+        tint: v3(1.0, 1.0, 1.0), alpha: 1.0, name: "", upon: 0, clip: "", time: 0.0, loose: false, many: .One,
+    }
+    let file = ""
+    match kind {
+        .Model => {
+            file = word(mut l, "the model's name")
+            if file.ends_with(".glb") { file = file[0..file.len() - 4].clone() }
+            if l.wrong == "" && !plain(file) { bad(mut l, "`$file` is not a model's name") }
+        }
+        .Box => { i.shape = v3(above(mut l, "the width"), above(mut l, "the height"), above(mut l, "the depth")) }
+        .Ball => {
+            let d = above(mut l, "the ball's width")
+            i.shape = v3(d, d, d)
+        }
+    }
+    let way: Option<engine.space.V3> = .None
+    let field: Option<(f32, f32, f32, f32)> = .None
+    let (times, seed, gap) = (0u32, 1u32, 0.0f32)
+    let seen: Vec<str> = []
+    while l.wrong == "" && more(l) {
+        let o = word(mut l, "an option")
+        if seen.any(|w| w == o) { bad(mut l, "`$o` is there twice"); break }
+        seen.push(o.clone())
+        if o == "at" {
+            let x = number(mut l, "x")
+            let b = number(mut l, "z")
+            i.at = if ahead(l) { v3(x, b, number(mut l, "z")) } else { v3(x, 0.0, b) }
+        } else if o == "on" {
+            let n = word(mut l, "the name after `on`")
+            for k in 0..s.items.len() { if s.items[k].name == n { i.upon = k.to_u32() + 1 } }
+            if i.upon == 0 && l.wrong == "" {
+                let names = s.items.filter(|t| t.name != "").map(|t| t.name.clone())
+                bad(mut l, "nothing above is named `$n`${near(n, names)} Name a thing with `as $n` at the end of its line")
+            }
+        } else if o == "turn" { i.turn = .Some(number(mut l, "the turn") * DEGREE) }
+        else if o == "size" {
+            i.size = above(mut l, "the size")
+            i.most = if ahead(l) { above(mut l, "the largest size") } else { i.size }
+            if i.most < i.size { bad(mut l, "the second size must be the larger one") }
+        } else if o == "color" { i.tint = paint(mut l) }
+        else if o == "alpha" {
+            i.alpha = above(mut l, "alpha")
+            if i.alpha > 1.0 { bad(mut l, "alpha goes from 0 to 1") }
+        } else if o == "as" {
+            i.name = word(mut l, "the name after `as`")
+            let n = i.name.clone()
+            if l.wrong == "" && !plain(n) { bad(mut l, "`$n` is not a name: use letters, digits and _") }
+            if s.items.any(|t| t.name == n) { bad(mut l, "the name `$n` is taken") }
+        } else if o == "play" { i.clip = word(mut l, "the clip's name") }
+        else if o == "time" { i.time = number(mut l, "the time") }
+        else if o == "every" { way = .Some(point(mut l, "the step")) }
+        else if o == "times" { times = whole(mut l, "times", THINGS.to_u32()) }
+        else if o == "in" {
+            let (a, b) = (number(mut l, "x1"), number(mut l, "z1"))
+            let (c, d) = (number(mut l, "x2"), number(mut l, "z2"))
+            field = .Some((if a < c { a } else { c }, if b < d { b } else { d }, if a < c { c } else { a }, if b < d { d } else { b }))
+        } else if o == "seed" { seed = whole(mut l, "the seed", 1000000) }
+        else if o == "gap" { gap = number(mut l, "the gap") }
+        else if o == "loose" { i.loose = true }
+        else { bad(mut l, "`$o` is not an option${near(o, OPTIONS)} The options are ${listed(OPTIONS)}") }
+    }
+    if l.wrong != "" { return }
+    if way is .Some(w) {
+        if field is .Some(_) { bad(mut l, "use `every` for a row or `in` to spread things, not both"); return }
+        if times == 0 { bad(mut l, "`every` needs `times`, the number of copies"); return }
+        i.many = .Row { way: w, times }
+    } else if field is .Some((x0, z0, x1, z1)) {
+        if times == 0 { bad(mut l, "`in` needs `times`, the number of copies"); return }
+        if said(seen, "at") || said(seen, "on") { bad(mut l, "`in` chooses the places itself, so leave `at` and `on` out"); return }
+        i.many = .Spread { x0, z0, x1, z1, times, seed, gap }
+    } else if times != 0 { bad(mut l, "`times` needs `every dx dy dz` for a row, or `in x1 z1 x2 z2` to spread things"); return }
+    if field is .None && (i.most != i.size || said(seen, "seed") || said(seen, "gap")) { bad(mut l, "two sizes, `seed` and `gap` only go with `in`"); return }
+    if kind == .Model {
+        let at = s.models.len()
+        for k in 0..s.models.len() { if s.models[k] == file { at = k } }
+        if at == s.models.len() {
+            if at >= MODELS { bad(mut l, "a scene holds $MODELS different models"); return }
+            s.models.push(move file)
+        }
+        i.model = at.to_u32()
+    } else if said(seen, "play") { bad(mut l, "only models have clips to play"); return }
+    s.items.push(move i)
+}
+
+fn lamp(mut l: Line, mut s: Scene, line: u32) {
+    let at: Option<engine.space.V3> = .None
+    let (tint, reach, power) = (v3(1.0, 0.8, 0.5), 6.0f32, 1.0f32)
+    while l.wrong == "" && more(l) {
+        let o = word(mut l, "an option")
+        if o == "at" { at = .Some(point(mut l, "the lamp")) }
+        else if o == "color" { tint = paint(mut l) }
+        else if o == "reach" { reach = above(mut l, "the reach") }
+        else if o == "power" { power = above(mut l, "the power") }
+        else { bad(mut l, "a lamp has `at`, `color`, `reach` and `power`, not `$o`") }
+    }
+    let .Some(p) = at else { bad(mut l, "a lamp needs `at x y z`"); return }
+    if s.lamps.len() >= engine.draw.LAMPS { bad(mut l, "a picture holds ${engine.draw.LAMPS} lamps"); return }
+    s.lamps.push(Lamp { line, lamp: engine.draw.lamp(p, engine.space.scale(tint, power), reach) })
+}
+
+fn camera(mut l: Line, mut s: Scene) {
+    let eye = point(mut l, "the camera")
+    let w = word(mut l, "`to`")
+    if w != "to" { bad(mut l, "a camera is written `camera x y z to x y z`, with `to` before the point it looks at") }
+    let ahead = point(mut l, "the point it looks at")
+    let angle = 50.0f32
+    if l.wrong == "" && more(l) {
+        let o = word(mut l, "an option")
+        if o == "angle" { angle = number(mut l, "the angle") } else { bad(mut l, "a camera has only `angle`, not `$o`") }
+        if angle < 5.0 || angle > 120.0 { bad(mut l, "the angle goes from 5 to 120 degrees") }
+    }
+    let way = engine.space.sub(ahead, eye)
+    if engine.space.dot(way, way) < 0.0001 { bad(mut l, "the camera stands in the point it looks at") }
+    // Straight up or down has no upper edge.
+    if way.x.abs() + way.z.abs() < 0.001 { eye.z += 0.01 }
+    s.camera = .Some(Camera { eye, ahead, angle: angle * DEGREE })
+}
+
+/// Splits at spaces and tabs, and leaves a `//` note out.
+fn split(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w = ""
+    for c in std.text.replace(std.text.replace(line, "\t", " "), "\r", " ").split(" ") {
+        w = c.clone()
+        if w.starts_with("//") { break }
+        if w != "" { out.push(move w) }
+    }
+    out
+}
+
+/// The scene, and what is wrong with it. Lines with a mistake are left out.
+pub fn read(text: str) -> (Scene, Vec<Problem>) {
+    let s = Scene { models: [], items: [], lamps: [], camera: .None, ground: .None, hour: 15.0 }
+    let out: Vec<Problem> = []
+    if text.len() > LARGEST {
+        out.push(Problem { line: 0, why: "the scene is longer than $LARGEST letters" })
+        return (move s, move out)
+    }
+    let n = 0u32
+    for line in text.split("\n") {
+        n += 1
+        let l = Line { words: split(line), at: 0, wrong: "" }
+        if !more(l) { continue }
+        let w = word(mut l, "a word")
+        if w == "put" { thing(mut l, mut s, .Model, n) }
+        else if w == "box" { thing(mut l, mut s, .Box, n) }
+        else if w == "ball" { thing(mut l, mut s, .Ball, n) }
+        else if w == "lamp" { lamp(mut l, mut s, n) }
+        else if w == "camera" { camera(mut l, mut s) }
+        else if w == "sky" {
+            s.hour = number(mut l, "the hour")
+            if s.hour < 0.0 || s.hour > 24.0 { bad(mut l, "the hour goes from 0 to 24") }
+        } else if w == "ground" {
+            let size = above(mut l, "the ground's width")
+            s.ground = .Some(Ground { size, tint: if more(l) { paint(mut l) } else { v3(0.45, 0.62, 0.42) } })
+        } else { bad(mut l, "a line cannot start with `$w`${near(w, STARTS)} It starts with ${listed(STARTS)}") }
+        if l.wrong == "" && more(l) { bad(mut l, "`${l.words[l.at]}` is left over at the end") }
+        if l.wrong != "" { out.push(Problem { line: n, why: l.wrong.clone() }) }
+    }
+    (move s, move out)
+}
+
+test "a scene is read line by line" {
+    let (s, wrong) = read("// a yard\nsky 18.5\nground 20 #6a9a5a\nput house at 0 -2 turn 90 as home\nput house.glb at 5 1 2 size 2\nbox 1 0.5 2 on home color #f00\nput tree in 4 4 -4 -4 times 5 size 0.8 1.2 seed 3\nball 0.5 at 1 1 every 1 0 0 times 3\nlamp at 1 2 3 color #fc8 reach 5 power 2\ncamera 5 4 8 to 0 1 0 angle 40\n")
+    assert wrong.len() == 0
+    assert s.models.len() == 2 && s.items.len() == 5 && s.hour == 18.5
+    assert s.items[0].at.z == -2.0 && s.items[0].at.y == 0.0
+    assert s.items[1].at.y == 1.0 && s.items[1].model == 0 && s.items[1].size == 2.0
+    assert s.items[2].upon == 1 && s.items[2].tint.x == 1.0 && s.items[2].tint.y == 0.0
+    assert s.items[3].many is .Spread { .. } && s.items[3].most == 1.2f32
+    assert s.items[4].many is .Row { .. }
+    assert s.lamps.len() == 1 && s.lamps[0].lamp.color.x == 2.0
+    assert s.camera is .Some(_) && s.ground is .Some(_)
+}
+
+test "every mistake is told at once, with its line" {
+    let (s, wrong) = read("putt house\nput house at 1\n\nbox 1 2 at 0 0\nput house on roof\nput a/b at 0 0\nball 1 colour #fff\nball 1 color red\nput x times 3\nput x at 1 2 3 4\nball 1 at 1e9 0\nball 1 size 0\nput x at 0 0 at 1 1\ncamera 0 0 0 to 0 0 0\nsky 25\nball 1 play walk\nput x in 0 0 1 1\nball 1 at nan 0")
+    assert s.items.len() == 0
+    let lines = [1u32, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    assert wrong.len() == lines.len()
+    for i in 0..lines.len() { assert wrong[i].line == lines[i] }
+    assert std.text.contains(wrong[0].why, "Did you mean `put`?")
+    assert std.text.contains(wrong[5].why, "Did you mean `color`?")
+}
+
+test "colors" {
+    assert color("#fff") is .Some(_) && color("#0a0B0c") is .Some(_)
+    for bad in ["", "#", "#ff", "fff", "#ggg", "#12345", "#1234567"] { assert color(bad) is .None }
+}

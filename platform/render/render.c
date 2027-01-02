@@ -354,6 +354,9 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
 #ifdef MARROW_EDITOR
     // The editor learns its models from the level it opens. Its host is the scene.
     uint32_t length = engine_editor_asset(host, id - built_in, (uint8_t *)name, sizeof name - 1);
+#elif defined MARROW_STAGE
+    // So does a scene that is written as text.
+    uint32_t length = engine_stage_asset(host, id - built_in, (uint8_t *)name, sizeof name - 1);
 #else
     uint32_t length = engine_asset(id - built_in, (uint8_t *)name, sizeof name - 1);
 #endif
@@ -388,6 +391,9 @@ static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char
 #ifdef MARROW_EDITOR
     engine_editor_ready(host, id - built_in, vertices, (size_t)count);
     if (render_trapped("engine_editor_ready", error, size)) return -1;
+#elif defined MARROW_STAGE
+    engine_stage_ready(host, id - built_in, vertices, (size_t)count);
+    if (render_trapped("engine_stage_ready", error, size)) return -1;
 #endif
     return count;
 }

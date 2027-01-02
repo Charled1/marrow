@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MPL-2.0
+/// The C interface of a scene written as text: what `platform/render` calls, and `engine_stage_open`. There is no
+/// game, so there is no input, sound or save.
+namespace stage.exports;
+
+/// Returns the whole length even when the name does not fit, so the host can say so.
+fn write_name(name: str, mut out: [u8]) -> u32 {
+    if name.len() <= out.len() { for i in 0..name.len() { out[i] = name.byte(i) } }
+    name.len().to_u32()
+}
+
+@export("engine_state_size")
+pub fn state_size() -> u64 { std.mem.size_of<stage.scene.State>() }
+
+/// Returns 0, or the line of the first mistake.
+@export("engine_stage_open")
+pub fn open(mut s: stage.scene.State, text: [u8]) -> u32 { stage.scene.open(mut s, text) }
+
+/// Writes the file name of model `id` and returns its length, or zero past the last.
+@export("engine_stage_asset")
+pub fn asset(s: stage.scene.State, id: u32, mut out: [u8]) -> u32 { write_name(stage.scene.asset(s, id), mut out) }
+
+/// Model `id` has been read.
+@export("engine_stage_ready")
+pub fn ready(mut s: stage.scene.State, id: u32, vertices: [engine.draw.Vertex]) { stage.scene.ready(mut s, id, vertices) }
+
+@export("engine_frame")
+pub fn frame(
+    mut s: stage.scene.State, _: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], _: [engine.font.Glyph],
+    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad], mut _: [engine.puff.Puff],
+) -> u32 { stage.scene.frame(s, aspect, rigs, baked, mut view, mut joints, mut out) }
+
+/// A scene has no writing.
+@export("engine_font_asset")
+pub fn font_asset(mut _: [u8]) -> u32 { 0 }
+
+/// Writes built-in mesh `id` and returns its vertex count, or zero past the last one.
+@export("engine_mesh")
+pub fn mesh(id: u32, mut out: [engine.draw.Vertex]) -> u32 { engine.draw.mesh(id, mut out) }
+
+@export("engine_shade_size")
+pub fn shade_size() -> u32 { engine.draw.SHADE_SIZE }
+
+/// Width and height of the picture that holds the letters.
+@export("engine_font_size")
+pub fn font_size() -> u32 { engine.font.SIZE }
+
+/// The next five open files; see `engine.files` for what they return.
+@export("engine_model")
+pub fn model(file: [u8], mut out: [engine.draw.Vertex]) -> i32 { engine.files.model(file, mut out) }
+
+@export("engine_picture_size")
+pub fn picture_size(file: [u8], id: u32, mut size: engine.draw.Size) -> i32 { engine.files.picture_size(file, id, mut size) }
+
+@export("engine_picture")
+pub fn picture(file: [u8], id: u32, mut raw: [u8], mut out: [u8]) -> i32 { engine.files.picture(file, id, mut raw, mut out) }
+
+@export("engine_rig")
+pub fn rig(file: [u8], mut rig: engine.rig.Rig, mut out: [engine.space.Mat4]) -> i32 { engine.files.rig(file, mut rig, mut out) }
+
+@export("engine_font")
+pub fn font(file: [u8], mut out: [engine.font.Glyph], mut picture: [u8]) -> i32 { engine.files.font(file, mut out, mut picture) }

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MPL-2.0
+Package {
+    name: "agent"
+    entry: "agent.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "engine", caps: [] },
+        Dep { name: "stage", caps: [], allow_ffi: true },
+        Dep { name: "mcp", source: .Blood },
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] },
+    ]
+}
