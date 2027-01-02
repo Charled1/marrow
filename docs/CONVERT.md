@@ -108,7 +108,7 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 
 - Physics: `engine.body` has boxes and balls (Unity: `Rigidbody` with a box or sphere collider), up to 64 of them. No capsules, meshes, joints or triggers. The walking character is apart from it and pushes loose bodies through `engine.shove` (Unity: `CharacterController` with `OnControllerColliderHit` and `AddForce`). `engine.body.press` is a force for one step.
 - Characters with more than 72 bones or 24 clips, two moves at once on different parts of the body, feet that fit the ground, shape keys.
-- Shadows of lamps, more than eight lamps on one thing, normal maps, metal, custom shaders. Materials that blend or cut come over by themselves; glass bends nothing, and only its front is drawn.
+- Shadows of lamps, more than eight lamps on one thing, glowing pictures, reflections of other things, custom shaders. Gloss, metal, normal maps and materials that blend, cut or let light through come over by themselves; glass bends nothing, and only its front is drawn.
 - Particle systems do not come over, but `engine.puff` has smoke, dust, sparks and flames to start from (Unity: `ParticleSystem.Emit`). No pictures on particles and no collision.
 - Painting terrain, more than one terrain or caves and bridges in it, level of detail. The camera sees 80 m, with haze
   from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.

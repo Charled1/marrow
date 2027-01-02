@@ -69,9 +69,10 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Android (arm64, API 28+, OpenGL ES 3.0) | Runs on the one phone tried so far |
 | Windows (x64, OpenGL 3.3) | Works |
 | Game loop | Rules run 60 times a second on any screen; the picture is drawn between two steps |
-| Models from Blender (`.glb`) | Meshes, node transforms, normals, one colour and one picture per material, vertex colours |
-| Textures | PNG inside the `.glb` or beside it, up to 2048 wide and 4096 high, always repeating. No JPEG or normal maps |
-| See-through | Glass and water from a material that blends, leaves from one that cuts; any thing can fade as a whole. Glass does not bend what is behind it |
+| Models from Blender (`.glb`) | Meshes, node transforms, normals, a colour, a picture and a finish per material, vertex colours |
+| Gloss, metal and bumps | From roughness, metal, clear coat and normal maps of a material, and five patterns without a picture from Bob models. A mirror shows the sky and the ground, not the things around it. A surface of roughness 0.5 or more without any of these is drawn as before, at the same cost |
+| Textures | PNG inside the `.glb` or beside it, up to 2048 wide and 4096 high, always repeating. No JPEG |
+| See-through | Glass and water from a material that blends or lets light through (`KHR_materials_transmission`), leaves from one that cuts; any thing can fade as a whole. Glass does not bend what is behind it |
 | Outdoors | Leaves and grass in the wind, a sea with foam, a sky with clouds, snow, wet ground, mist and turning leaves, each off until a [game asks for it](docs/OUTDOORS.md) |
 | Particles | Up to 1,024 round ones in a picture: smoke, dust, sparks, flames or your own. They do not bump into anything |
 | Skeletal animation | Many characters at once, each up to 72 bones and 24 named clips, blending from one move to the next. No separate moves for upper and lower body, no feet fitted to the ground |

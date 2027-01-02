@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 TRY=build/stage/try
 rm -rf "$TRY"; mkdir -p "$TRY/examples" "$TRY/docs" "$TRY/build/stage"
 cp -r core "$TRY/"; cp -r examples/cube "$TRY/examples/"; cp docs/STAGE.md "$TRY/docs/"
-mkdir "$TRY/examples/cube/models"; cp examples/farm/models/{house,tree,player,hen,crate,pond}.glb "$TRY/examples/cube/models/"
+mkdir "$TRY/examples/cube/models"; cp examples/farm/models/{house,tree,player,hen,crate,pond}.glb tools/stage/test/finish.glb "$TRY/examples/cube/models/"
 cp "build/stage/shot$END" "$(library build/stage stage)" "$TRY/build/stage/"
 echo 'Workspace { members: ["core", "examples/*"] }' > "$TRY/workspace.blood"
 call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$@"; }
@@ -50,7 +50,7 @@ want 11 yes 'is not a scene name'
 [ -z "$(ls "$TRY/build/stage" | grep -e '\.stage$' -e '\.ppm$')" ]
 # A game shows a changed scene without a new build.
 printf 'ground 14 #6f9b58\nput house at 0 -4\nput player at 2 2 play walk time 0.2\nput hen at -2 2 play peck\nput pond at -4 0\n' > "$TRY/one.stage"
-printf 'ground 14 #6f9b58\nput hen at 2 2 play walk time 0.3\nput crate at -2 0 every 1.1 0 0 times 3\nput tree at 0 -4\nput player at -2 3\nbox 1 2 1 at 4 0 color #a33\n' > "$TRY/two.stage"
+printf 'ground 14 #6f9b58\nput hen at 2 2 play walk time 0.3\nput crate at -2 0 every 1.1 0 0 times 3\nput tree at 0 -4\nput player at -2 3\nput finish at 0 4\nbox 1 2 1 at 4 0 color #a33\n' > "$TRY/two.stage"
 (cd "$TRY" && blood build cube.exports --emit cdylib --emit-header build/stage/engine.h -o "$(library build/stage game)")
 program live "$TRY/build/stage" game
 "$TRY/build/stage/live$END" "$TRY/examples/cube" "$TRY/one.stage" "$TRY/two.stage" "$TRY/two.ppm"

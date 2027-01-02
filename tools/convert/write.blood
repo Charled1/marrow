@@ -19,8 +19,8 @@ fn alike(a: engine.draw.Vertex, b: engine.draw.Vertex) -> bool {
 fn same(a: engine.space.V3, b: engine.space.V3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
 
 /// `pictures` are places of PNG files inside `source`; a vertex names its picture by its place in that
-/// list, plus one.
-pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)]) -> Vec<u8> {
+/// list, plus one. `finishes` has those that the corners name in their `look`, by number; their pictures count like the others.
+pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)], finishes: [(u32, engine.draw.Finish)]) -> Vec<u8> {
     let bin = std.bytes.Bytes.new()
     let runs: Vec<Run> = []
     let views = ""
@@ -53,7 +53,10 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
             real(mut bin, v.normal.z)
         }
         let image = some[0].image
-        if image > 0 {
+        let finish = Option<engine.draw.Finish>.None
+        for (number, f) in finishes { if number > 0 && number == some[0].look / engine.draw.FINISH { finish = .Some(f) } }
+        let spread = image > 0 || (if finish is .Some(f) { f.bumps > 0 || f.map > 0 } else { false })
+        if spread {
             for v in some {
                 real(mut bin, v.uv.x)
                 real(mut bin, v.uv.y)
@@ -94,15 +97,22 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         let base = n * 5
         accessors.push("]},{\"bufferView\":$n,\"byteOffset\":${count * 12},\"componentType\":5126,\"type\":\"VEC3\",\"count\":$count}")
         // The last three are kept even when nothing uses them, so the numbers stay easy to follow.
-        accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if image > 0 { count * 24 } else { 0 }},\"componentType\":5126,\"type\":\"VEC2\",\"count\":$count}")
+        accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if spread { count * 24 } else { 0 }},\"componentType\":5126,\"type\":\"VEC2\",\"count\":$count}")
         accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if painted { paints } else { 0 }},\"componentType\":5126,\"type\":\"VEC3\",\"count\":$count}")
         accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if windy { winds } else { 0 }},\"componentType\":5126,\"type\":\"VEC2\",\"count\":$count}")
         primitives.push("$comma{\"attributes\":{\"POSITION\":$base,\"NORMAL\":${base + 1}")
-        if image > 0 { primitives.push(",\"TEXCOORD_0\":${base + 2}") }
+        if spread { primitives.push(",\"TEXCOORD_0\":${base + 2}") }
         if painted { primitives.push(",\"COLOR_0\":${base + 3}") }
         if windy { primitives.push(",\"TEXCOORD_1\":${base + 4}") }
         primitives.push("},\"material\":$n}")
-        materials.push("$comma{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"baseColorFactor\":[")
+        materials.push("$comma{\"pbrMetallicRoughness\":{\"metallicFactor\":")
+        number(mut materials, if finish is .Some(f) { f.metal } else { 0.0 })
+        if finish is .Some(f) {
+            materials.push(",\"roughnessFactor\":")
+            number(mut materials, f.rough)
+            if f.map > 0 { materials.push(",\"metallicRoughnessTexture\":{\"index\":${f.map - 1}}") }
+        }
+        materials.push(",\"baseColorFactor\":[")
         let tint = if painted { engine.space.v3(1.0, 1.0, 1.0) } else { some[0].color }
         number(mut materials, engine.glb.linear(tint.x))
         materials.push(",")
@@ -114,6 +124,13 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         materials.push("]")
         if image > 0 { materials.push(",\"baseColorTexture\":{\"index\":${image - 1}}") }
         materials.push("}")
+        if finish is .Some(f) {
+            if f.bumps > 0 {
+                materials.push(",\"normalTexture\":{\"index\":${f.bumps - 1},\"scale\":")
+                number(mut materials, f.depth)
+                materials.push("}")
+            }
+        }
         let glow = some[0].glow
         if glow.x + glow.y + glow.z > 0.0 {
             materials.push(",\"emissiveFactor\":[")
@@ -132,6 +149,23 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         if some[0].clear == engine.draw.WATER { more.push("\"water\":1") }
         if some[0].look & engine.draw.WRAP != 0 { more.push("\"wrap\":1") }
         if windy { more.push("\"wind\":1") }
+        if finish is .Some(f) {
+            if f.grain > 0 {
+                let words = ["", "noise", "wood", "marble", "brick", "checker"]
+                let s = "\"bob_shader\":\"${words[f.grain.to_u64()]}\",\"bob_scale\":"
+                number(mut s, f.scale)
+                for (name, c) in [("bob_color", f.pale), ("bob_color2", f.deep)] {
+                    s.push(",\"$name\":[")
+                    number(mut s, engine.glb.linear(tint.x * c.x))
+                    s.push(",")
+                    number(mut s, engine.glb.linear(tint.y * c.y))
+                    s.push(",")
+                    number(mut s, engine.glb.linear(tint.z * c.z))
+                    s.push("]")
+                }
+                more.push(s)
+            }
+        }
         if more.len() > 0 { materials.push(",\"extras\":{${std.text.join(more, ",")}}") }
         materials.push("}")
         n += 1
@@ -180,11 +214,37 @@ priv fn corner(x: f32, image: u32, red: f32) -> engine.draw.Vertex {
     v
 }
 
+priv fn no_finish() -> Vec<(u32, engine.draw.Finish)> { [] }
+
+test "a finish comes back, and a dull surface has none" {
+    let all: Vec<engine.draw.Vertex> = []
+    for i in 0..9 {
+        let v = corner(i.to_f32(), 0, 0.75)
+        v.uv.x = 0.5
+        v.look = if i < 3 { engine.draw.SIDES + 7 * engine.draw.FINISH } else if i < 6 { 9 * engine.draw.FINISH } else { 0 }
+        all.push(v)
+    }
+    let pale = engine.space.v3(1.2, 1.0, 1.1)
+    let deep = engine.space.v3(0.5, 0.6, 0.7)
+    let metal = engine.draw.Finish { rough: 0.25, metal: 1.0, depth: 0.5, bumps: 1, map: 2, grain: 0, scale: 1.0, pale, deep }
+    let oak = engine.draw.Finish { rough: 0.75, metal: 0.0, depth: 1.0, bumps: 0, map: 0, grain: engine.draw.WOOD, scale: 6.0, pale, deep }
+    let file = glb(all, [9, 8, 7, 6, 5], [(1, 4), (0, 2)], [(7, metal), (9, oak)])
+    let back: Vec<engine.draw.Vertex> = []
+    for _ in 0..9 { back.push(convert.scene.blank()) }
+    assert engine.glb.read(file, mut back)? == 9
+    assert back[0].look % engine.draw.FINISH == engine.draw.SIDES && back[0].uv.x == 0.5 && back[8].look == 0
+    let .Some(a) = engine.glb.finish_of(file, (back[0].look / engine.draw.FINISH - 1).to_u64())? else { assert false; return }
+    assert a.rough == 0.25 && a.metal == 1.0 && a.depth == 0.5 && a.bumps == 1 && a.map == 2 && a.grain == 0
+    let .Some(b) = engine.glb.finish_of(file, (back[3].look / engine.draw.FINISH - 1).to_u64())? else { assert false; return }
+    assert b.rough == 0.75 && b.metal == 0.0 && b.grain == engine.draw.WOOD && b.scale == 6.0
+    assert (b.pale.x - 1.2).abs() < 0.001 && (b.deep.z - 0.7).abs() < 0.001
+}
+
 test "the engine reads back what is written" {
     let all: Vec<engine.draw.Vertex> = []
     for i in 0..9 { all.push(corner(i.to_f32(), if i < 3 { 0u32 } else { 1u32 }, if i < 6 { 0.75 } else { 0.5 })) }
     // The engine only looks inside a picture later, so any bytes will do.
-    let file = glb(all, [9, 8, 7, 6, 5], [(1, 4)])
+    let file = glb(all, [9, 8, 7, 6, 5], [(1, 4)], no_finish())
     let back: Vec<engine.draw.Vertex> = []
     for _ in 0..12 { back.push(convert.scene.blank()) }
     assert engine.glb.read(file, mut back)? == 9
@@ -207,7 +267,7 @@ test "paint, wind and the look of a surface survive too" {
         all.push(v)
     }
     let none: Vec<(u64, u64)> = []
-    let file = glb(all, [], none)
+    let file = glb(all, [], none, no_finish())
     let back: Vec<engine.draw.Vertex> = []
     for _ in 0..9 { back.push(convert.scene.blank()) }
     assert engine.glb.read(file, mut back)? == 9

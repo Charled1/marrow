@@ -114,6 +114,10 @@ static int damage(const char *path) {
         float n = out[i].normal.x * out[i].normal.x + out[i].normal.y * out[i].normal.y + out[i].normal.z * out[i].normal.z;
         broken |= !(fabsf(n - 1) < 0.001f);
     }
+    for (int i = 0; i < count; i++) {
+        engine_draw_Finish finish;
+        if (out[i].look / 256 && (!i || out[i].look != out[i - 1].look)) broken |= engine_finish(file, size, out[i].look / 256, &finish) != 1;
+    }
     // Every picture must open. The small models also have them damaged below.
     static unsigned char raw[1 << 21], pixels[1 << 21];
     engine_draw_Size area = {0};
@@ -141,6 +145,11 @@ static int damage(const char *path) {
         for (int k = 0; k < 1 + round % 5; k++) copy[(unsigned)(rand() * 32768 + rand()) % size] = (unsigned char)rand();
         refused += engine_model(copy, length, out, ROOM) < 0;
         int trap = blood_last_trap_code();
+        for (uint32_t number = 1; !trap && number <= 3; number++) {
+            engine_draw_Finish finish;
+            engine_finish(copy, length, number, &finish);
+            trap = blood_last_trap_code();
+        }
         if (!trap && named) {
             engine_picture_name(copy, length, 0, name, sizeof name - 1);
             trap = blood_last_trap_code();

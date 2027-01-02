@@ -4,7 +4,7 @@ namespace engine.draw;
 
 /// `image` is one more than the number of the picture in the model's file, or zero for plain colour. `clear` is
 /// one of the kinds below, and `alpha` how much of the surface covers what is behind it. `glow` is light of its own. `look` adds up
-/// `WRAP` and `SIDES`. `sway` is how far the wind moves the corner, in metres, and `shine` how much it lights up in its own colour
+/// `WRAP` and `SIDES`, and from `FINISH` on holds the number of a `Finish` in the model's file, or zero for a dull surface. `sway` is how far the wind moves the corner, in metres, and `shine` how much it lights up in its own colour
 /// when `Mood.glow` does, such as a window at night.
 @repr(C)
 pub struct Vertex {
@@ -25,6 +25,22 @@ pub const WATER: u32 = 3
 pub const WRAP: u32 = 1
 /// Seen from both sides.
 pub const SIDES: u32 = 2
+
+/// What a surface does besides having a colour. Such surfaces cost more to draw, so a dull one, which is what Blender makes unless told
+/// otherwise, has none. `rough` is from 0, a mirror, to 1, and at a half or more only metal still shines. `metal` is how much of a metal it
+/// is. `bumps` and `map` are one more than the number of a picture, or zero: a normal map, and one with roughness in its green and metal in
+/// its blue. `depth` is how strong the bumps are. `grain` is a pattern that needs no picture: `scale` patches to a metre, between the two
+/// colours `pale` and `deep`, which multiply the surface's own.
+@repr(C) @derive(Copy)
+pub struct Finish { rough: f32, metal: f32, depth: f32, bumps: u32, map: u32, grain: u32, scale: f32, pale: engine.space.V3, deep: engine.space.V3 }
+
+pub const FINISH: u32 = 256
+
+pub const NOISE: u32 = 1
+pub const WOOD: u32 = 2
+pub const MARBLE: u32 = 3
+pub const BRICK: u32 = 4
+pub const CHECKER: u32 = 5
 
 @repr(C) @derive(Copy)
 pub struct Size { width: u32, height: u32 }

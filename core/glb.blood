@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// Reads the meshes of a binary glTF 2.0 file (`.glb`), as Blender exports it.
-/// Uses node transforms, normals, bone weights and each material's base colour and PNG picture. Refuses what it cannot draw
+/// Uses node transforms, normals, bone weights and each material's base colour, finish and PNG pictures. Refuses what it cannot draw
 /// instead of guessing: outside buffers, sparse or compressed data, and shapes other than triangles.
 namespace engine.glb;
 
@@ -121,12 +121,80 @@ fn shown(c: f32) -> f32 { if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.pow(1
 pub fn linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).pow(2.4) } }
 
 /// A material's colour, one more than the number of its picture, or zero without one, what of it can be seen through, its `look`, and
-/// whether the second UV map of its meshes holds wind and shine.
+/// whether the second UV map of its meshes holds wind and shine. `spread` asks for the first UV map even without a picture of colours.
 @derive(Copy)
-struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32, glow: engine.space.V3, look: u32, wind: bool }
+struct Surface { tint: engine.space.V3, image: u32, clear: u32, alpha: f32, glow: engine.space.V3, look: u32, wind: bool, spread: bool }
+
+/// A picture of a material that only adds to its look: one more than its number, or zero where the renderer could not lay it on right.
+fn extra(doc: std.json.Cursor, place: std.json.Cursor) -> u32 fails { std.json.Bad } {
+    if place.u64_or("texCoord", 0)? != 0 || place.opt_field("extensions")? is .Some(_) { return 0 }
+    let source = doc.field("textures")?.index(place.field("index")?.as_u64()?)?.opt_u64("source")? ?? PICTURES
+    if source < PICTURES { source.to_u32() + 1 } else { 0 }
+}
+
+fn within(x: f32, low: f32, high: f32) -> f32 { if x > low { if x < high { x } else { high } } else { low } }
+
+fn part(material: std.json.Cursor, extension: str, name: str) -> f32 fails { std.json.Bad } {
+    let .Some(all) = material.opt_field("extensions")? else { return 0.0 }
+    let .Some(one) = all.opt_field(extension)? else { return 0.0 }
+    let .Some(x) = one.opt_field(name)? else { return 0.0 }
+    within(x.as_f64()?.to_f32(), 0.0, 1.0)
+}
+
+fn over(c: f32, base: f32) -> f32 { if base > 0.001 { within(shown(within(c, 0.0, 1.0)) / base, 0.0, 8.0) } else { 1.0 } }
+
+/// How a colour of the pattern differs from the colour of the whole.
+fn against(list: std.json.Cursor, base: engine.space.V3) -> engine.space.V3 fails { std.json.Bad } {
+    engine.space.v3(over(number(list, 0)?, base.x), over(number(list, 1)?, base.y), over(number(list, 2)?, base.z))
+}
+
+/// What material `id` does besides having a colour, or nothing for a dull one.
+pub fn finish(doc: std.json.Cursor, id: u64) -> Option<engine.draw.Finish> fails { std.json.Bad } {
+    let material = doc.field("materials")?.index(id)?
+    let one = engine.space.v3(1.0, 1.0, 1.0)
+    // Without these two words glTF means rough metal.
+    let f = engine.draw.Finish { rough: 1.0, metal: 1.0, depth: 1.0, bumps: 0, map: 0, grain: 0, scale: 1.0, pale: one, deep: one }
+    let base = one
+    if material.opt_field("pbrMetallicRoughness")? is .Some(pbr) {
+        if pbr.opt_field("roughnessFactor")? is .Some(x) { f.rough = within(x.as_f64()?.to_f32(), 0.0, 1.0) }
+        if pbr.opt_field("metallicFactor")? is .Some(x) { f.metal = within(x.as_f64()?.to_f32(), 0.0, 1.0) }
+        if pbr.opt_field("metallicRoughnessTexture")? is .Some(t) { f.map = extra(doc, t)? }
+        if pbr.opt_field("baseColorFactor")? is .Some(c) { base = engine.space.v3(shown(number(c, 0)?), shown(number(c, 1)?), shown(number(c, 2)?)) }
+    } else { f.metal = 0.0 }
+    if material.opt_field("normalTexture")? is .Some(t) {
+        f.bumps = extra(doc, t)?
+        if t.opt_field("scale")? is .Some(x) { f.depth = within(x.as_f64()?.to_f32(), -4.0, 4.0) }
+    }
+    // Lacquer over a dull surface counts as a smoother surface.
+    let coat = part(material, "KHR_materials_clearcoat", "clearcoatFactor")?
+    let smooth = part(material, "KHR_materials_clearcoat", "clearcoatRoughnessFactor")?
+    if smooth < f.rough { f.rough = f.rough + (smooth - f.rough) * coat }
+    // Patterns in the words of Bob, a modelling tool.
+    if material.opt_field("extras")? is .Some(e) {
+        let kind = if e.opt_field("bob_shader")? is .Some(k) { k.as_str()? } else { "" }
+        let grain = if kind == "noise" { engine.draw.NOISE } else if kind == "wood" { engine.draw.WOOD } else if kind == "marble" { engine.draw.MARBLE } else if kind == "brick" { engine.draw.BRICK } else if kind == "checker" { engine.draw.CHECKER } else { 0u32 }
+        if grain > 0 {
+            if e.opt_field("bob_color")? is .Some(a) {
+                if e.opt_field("bob_color2")? is .Some(b) {
+                    f.grain = grain
+                    f.pale = against(a, base)?
+                    f.deep = against(b, base)?
+                    if e.opt_field("bob_scale")? is .Some(x) { f.scale = within(x.as_f64()?.to_f32(), 0.001, 1000.0) }
+                }
+            }
+        }
+    }
+    if f.rough < 0.5 || f.metal > 0.0 || f.bumps > 0 || f.map > 0 || f.grain > 0 { .Some(f) } else { .None }
+}
+
+/// The finish with this number, as `look` of a corner holds it.
+pub fn finish_of(file: [u8], id: u64) -> Option<engine.draw.Finish> fails { std.json.Bad, Unsupported } {
+    let (json, json_end, _, _) = chunks(file)?
+    finish(std.json.Cursor.new(file[json..json_end]), id)?
+}
 
 fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { std.json.Bad, Unsupported } {
-    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0), look: 0, wind: false }
+    let s = Surface { tint: engine.space.v3(1.0, 1.0, 1.0), image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0), look: 0, wind: false, spread: false }
     let .Some(id) = primitive.opt_u64("material")? else { return s }
     let material = doc.field("materials")?.index(id)?
     if material.opt_field("alphaMode")? is .Some(a) {
@@ -145,10 +213,24 @@ fn surface(doc: std.json.Cursor, primitive: std.json.Cursor) -> Surface fails { 
     if material.opt_field("emissiveTexture")? is .None {
         if material.opt_field("emissiveFactor")? is .Some(g) { s.glow = engine.space.v3(shown(number(g, 0)?), shown(number(g, 1)?), shown(number(g, 2)?)) }
     }
-    let .Some(pbr) = material.opt_field("pbrMetallicRoughness")? else { return s }
+    // Glass, unless the file says itself how it blends. Dark or frosted glass hides more of what is behind it.
+    let through = if material.opt_field("alphaMode")? is .None && s.clear == engine.draw.SOLID { part(material, "KHR_materials_transmission", "transmissionFactor")? } else { 0.0f32 }
+    if through > 0.0 { s.clear = engine.draw.CLEAR }
+    if s.clear == engine.draw.SOLID || s.clear == engine.draw.CLEAR {
+        need(id < 1000000, 40)?
+        if finish(doc, id)? is .Some(f) {
+            s.look = s.look | (id.to_u32() + 1) * engine.draw.FINISH
+            s.spread = f.bumps > 0 || f.map > 0
+        }
+    }
+    let .Some(pbr) = material.opt_field("pbrMetallicRoughness")? else { if through > 0.0 { s.alpha = 1.0 - through * 0.5 }; return s }
     if pbr.opt_field("baseColorFactor")? is .Some(c) {
         s.tint = engine.space.v3(shown(number(c, 0)?), shown(number(c, 1)?), shown(number(c, 2)?))
-        if s.clear == engine.draw.CUT || s.clear == engine.draw.CLEAR { s.alpha = number(c, 3)? }
+        if s.clear == engine.draw.CUT || (s.clear == engine.draw.CLEAR && through == 0.0) { s.alpha = number(c, 3)? }
+    }
+    if through > 0.0 {
+        let frost = if pbr.opt_field("roughnessFactor")? is .Some(x) { within(x.as_f64()?.to_f32(), 0.0, 1.0) } else { 1.0f32 }
+        s.alpha = 1.0 - through * (0.9 - 0.4 * frost) * (0.4 + 0.2 * (within(s.tint.x, 0.0, 1.0) + within(s.tint.y, 0.0, 1.0) + within(s.tint.z, 0.0, 1.0)))
     }
     if s.clear == engine.draw.CUT {
         // The renderer cuts at half, so a file that cuts elsewhere gets its alpha moved there.
@@ -264,6 +346,13 @@ pub fn mesh(doc: std.json.Cursor, id: u64, m: engine.space.Mat4, skinned: bool, 
         let look = surface(doc, p)?
         let spread = if look.image > 0 { Option<Accessor>.Some(accessor(doc, attributes.field("TEXCOORD_0")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
         if spread is .Some(u) { need(u.lanes == 2 && u.kind == FLOAT && u.count >= place.count, 36)? }
+        // Bumps alone are no reason to refuse a file.
+        if look.spread && spread is .None {
+            if attributes.opt_u64("TEXCOORD_0")? is .Some(u) {
+                let all = accessor(doc, u, bin)?
+                if all.lanes == 2 && all.kind == FLOAT && all.count >= place.count { spread = .Some(all) }
+            }
+        }
         let paints = if attributes.opt_u64("COLOR_0")? is .Some(c) { Option<Accessor>.Some(accessor(doc, c, bin)?) } else { Option<Accessor>.None }
         if paints is .Some(c) { need((c.lanes == 3 || c.lanes == 4) && c.kind != 5125 && c.count >= place.count, 38)? }
         let extras = if look.wind { Option<Accessor>.Some(accessor(doc, attributes.field("TEXCOORD_1")?.as_u64()?, bin)?) } else { Option<Accessor>.None }
@@ -327,4 +416,28 @@ pub fn read(file: [u8], mut out: [engine.draw.Vertex]) -> u64 fails { std.json.B
     }
     for i in 0..n { need(out[i].image.to_u64() <= PICTURES, 33)? }
     n
+}
+
+test "a surface gets a finish only when it does more than having a colour" {
+    let text = std.bytes.of_str("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.5}},{\"pbrMetallicRoughness\":{}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.9},\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":0.5,\"clearcoatRoughnessFactor\":0.1}}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"normalTexture\":{\"index\":0,\"scale\":99}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"normalTexture\":{\"index\":0,\"texCoord\":1}},{}],\"textures\":[{\"source\":3}]}")
+    let doc = std.json.Cursor.new(text)
+    assert finish(doc, 0)? is .None && finish(doc, 2)? is .None && finish(doc, 4)? is .None && finish(doc, 5)? is .None
+    // A file that says nothing means rough metal.
+    let .Some(metal) = finish(doc, 1)? else { assert false; return }
+    assert metal.metal == 1.0 && metal.rough == 1.0 && metal.bumps == 0
+    let .Some(studs) = finish(doc, 3)? else { assert false; return }
+    assert studs.bumps == 4 && studs.depth == 4.0 && studs.metal == 0.0
+}
+
+test "glass can be seen through, and the more so the clearer it is" {
+    let text = std.bytes.of_str("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1}}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":1,\"baseColorFactor\":[0,0.1,0,1]},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1}}},{\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"baseColorFactor\":[1,1,1,0.3]}}],\"parts\":[{\"material\":0},{\"material\":1},{\"material\":2},{}]}")
+    let doc = std.json.Cursor.new(text)
+    let parts = doc.field("parts")?
+    let clean = surface(doc, parts.index(0)?)?
+    let frosted = surface(doc, parts.index(1)?)?
+    let old = surface(doc, parts.index(2)?)?
+    assert clean.clear == engine.draw.CLEAR && (clean.alpha - 0.1).abs() < 0.001 && clean.look == engine.draw.FINISH
+    assert frosted.clear == engine.draw.CLEAR && frosted.alpha > 0.5 && frosted.alpha < 1.0 && frosted.look == 0
+    assert old.clear == engine.draw.CLEAR && (old.alpha - 0.3).abs() < 0.001 && old.look == 0
+    assert surface(doc, parts.index(3)?)?.clear == engine.draw.SOLID
 }
