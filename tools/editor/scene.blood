@@ -667,6 +667,12 @@ pub fn frame(
 }
 
 pub fn font_name() -> str { "baloo2-bold.ttf" }
+/// The time of day does not matter here.
+pub fn now(mut _: State, _: u64, _: f32) {}
+pub fn sheet_name() -> str { "" }
+/// Nothing to type here.
+pub fn text_wanted(mut _: State) -> Option<str> { .None }
+pub fn text(mut _: State, _: str, _: bool) {}
 /// The host asks `exports.blood` instead, because the models depend on the level.
 pub fn model_name(_: u32) -> str { "" }
 pub fn sound_name(_: u32) -> str { "" }

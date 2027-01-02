@@ -10,6 +10,7 @@ Skinned characters walk through a lit, textured 3D scene with real-time shadows 
 - [AGENTS.md](AGENTS.md): rules for coding agents
 - [docs/CONVERT.md](docs/CONVERT.md): moving a game from Unity, Godot, Unreal or Blender, with the MCP server in [tools/convert](tools/convert/main.blood)
 - [docs/STAGE.md](docs/STAGE.md): building scenes as text with pictures back, through the MCP server in [tools/agent](tools/agent/main.blood)
+- [docs/OUTDOORS.md](docs/OUTDOORS.md): weather, water, wind, what a material can say, and the phone's own keyboard, vibration and links
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to send changes
 
 ## Code

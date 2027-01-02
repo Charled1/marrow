@@ -45,6 +45,14 @@ pub fn frame(
 @export("engine_asset")
 pub fn asset(_: u32, mut _: [u8]) -> u32 { 0 }
 
+/// The hour does not matter here.
+@export("engine_now")
+pub fn now(mut _: stage.scene.State, _: u64, _: f32) {}
+
+/// A scene has no buttons.
+@export("engine_sheet_asset")
+pub fn sheet_asset(mut _: [u8]) -> u32 { 0 }
+
 /// A scene has no writing.
 @export("engine_font_asset")
 pub fn font_asset(mut _: [u8]) -> u32 { 0 }
@@ -60,7 +68,7 @@ pub fn shade_size() -> u32 { engine.draw.SHADE_SIZE }
 @export("engine_font_size")
 pub fn font_size() -> u32 { engine.font.SIZE }
 
-/// The next five open files; see `engine.files` for what they return.
+/// The next eight open files; see `engine.files` for what they return.
 @export("engine_model")
 pub fn model(file: [u8], mut out: [engine.draw.Vertex]) -> i32 { engine.files.model(file, mut out) }
 
@@ -69,6 +77,16 @@ pub fn picture_size(file: [u8], id: u32, mut size: engine.draw.Size) -> i32 { en
 
 @export("engine_picture")
 pub fn picture(file: [u8], id: u32, mut raw: [u8], mut out: [u8]) -> i32 { engine.files.picture(file, id, mut raw, mut out) }
+
+/// The name of a picture that is a file of its own beside the model.
+@export("engine_picture_name")
+pub fn picture_name(file: [u8], id: u32, mut out: [u8]) -> i32 { engine.files.picture_name(file, id, mut out) }
+
+@export("engine_image_size")
+pub fn image_size(file: [u8], mut size: engine.draw.Size) -> i32 { engine.files.image_size(file, mut size) }
+
+@export("engine_image")
+pub fn image(file: [u8], mut raw: [u8], mut out: [u8]) -> i32 { engine.files.image(file, mut raw, mut out) }
 
 @export("engine_rig")
 pub fn rig(file: [u8], mut rig: engine.rig.Rig, mut out: [engine.space.Mat4]) -> i32 { engine.files.rig(file, mut rig, mut out) }

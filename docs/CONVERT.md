@@ -112,9 +112,9 @@ pub const SOLIDS: [engine.level.Solid; 0] = []
 - Particle systems do not come over, but `engine.puff` has smoke, dust, sparks and flames to start from (Unity: `ParticleSystem.Emit`). No pictures on particles and no collision.
 - Painting terrain, more than one terrain or caves and bridges in it, level of detail. The camera sees 80 m, with haze
   from 18 to 42 m, unless you pick a longer lens with `engine.draw.view_through`.
-- One model holds 21,845 triangles, 16 pictures of up to 2048 x 2048, and always repeats them. `import_scene` splits larger
-  meshes by itself. A game holds 255 models and 1,024 things on screen.
-- Networking, video, vibration, shops and advertisements.
+- One model holds 21,845 triangles, 16 pictures of up to 2048 x 4096, and always repeats them. `import_scene` splits larger
+  meshes by itself. A game holds 1,022 models and 8,192 things on screen.
+- Networking, video, shops and advertisements.
 
 ## Blood in one minute
 

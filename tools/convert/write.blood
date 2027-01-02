@@ -2,7 +2,7 @@
 /// Writes triangles as a small `.glb` file that `engine.glb` reads back.
 namespace convert.write;
 
-/// One primitive: triangles with the same colour and picture.
+/// One primitive: triangles with the same picture and look.
 @derive(Copy)
 struct Run { from: u64, to: u64 }
 
@@ -13,8 +13,10 @@ fn pad(mut b: std.bytes.Bytes, with: u8) { while b.len() % 4 != 0 { b.push_byte(
 fn real(mut b: std.bytes.Bytes, x: f32) { b.push_u32_le(x.to_bits()) }
 
 fn alike(a: engine.draw.Vertex, b: engine.draw.Vertex) -> bool {
-    a.image == b.image && a.clear == b.clear && a.alpha == b.alpha && a.glow.x == b.glow.x && a.glow.y == b.glow.y && a.glow.z == b.glow.z && a.color.x == b.color.x && a.color.y == b.color.y && a.color.z == b.color.z
+    a.image == b.image && a.clear == b.clear && a.alpha == b.alpha && a.glow.x == b.glow.x && a.glow.y == b.glow.y && a.glow.z == b.glow.z && a.look == b.look
 }
+
+fn same(a: engine.space.V3, b: engine.space.V3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
 
 /// `pictures` are places of PNG files inside `source`; a vertex names its picture by its place in that
 /// list, plus one.
@@ -57,6 +59,23 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
                 real(mut bin, v.uv.y)
             }
         }
+        let painted = some.any(|v| !same(v.color, some[0].color))
+        let paints = bin.len() - start
+        if painted {
+            for v in some {
+                real(mut bin, engine.glb.linear(v.color.x))
+                real(mut bin, engine.glb.linear(v.color.y))
+                real(mut bin, engine.glb.linear(v.color.z))
+            }
+        }
+        let windy = some.any(|v| v.sway != 0.0 || v.shine != 0.0)
+        let winds = bin.len() - start
+        if windy {
+            for v in some {
+                real(mut bin, v.sway)
+                real(mut bin, v.shine)
+            }
+        }
         let comma = if n > 0 { "," } else { "" }
         let size = bin.len() - start
         views.push("$comma{\"buffer\":0,\"byteOffset\":$start,\"byteLength\":$size}")
@@ -72,19 +91,24 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         number(mut accessors, high.y)
         accessors.push(",")
         number(mut accessors, high.z)
-        let base = n * 3
+        let base = n * 5
         accessors.push("]},{\"bufferView\":$n,\"byteOffset\":${count * 12},\"componentType\":5126,\"type\":\"VEC3\",\"count\":$count}")
-        // Kept even without a picture, so the numbers stay easy to follow.
+        // The last three are kept even when nothing uses them, so the numbers stay easy to follow.
         accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if image > 0 { count * 24 } else { 0 }},\"componentType\":5126,\"type\":\"VEC2\",\"count\":$count}")
+        accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if painted { paints } else { 0 }},\"componentType\":5126,\"type\":\"VEC3\",\"count\":$count}")
+        accessors.push(",{\"bufferView\":$n,\"byteOffset\":${if windy { winds } else { 0 }},\"componentType\":5126,\"type\":\"VEC2\",\"count\":$count}")
         primitives.push("$comma{\"attributes\":{\"POSITION\":$base,\"NORMAL\":${base + 1}")
         if image > 0 { primitives.push(",\"TEXCOORD_0\":${base + 2}") }
+        if painted { primitives.push(",\"COLOR_0\":${base + 3}") }
+        if windy { primitives.push(",\"TEXCOORD_1\":${base + 4}") }
         primitives.push("},\"material\":$n}")
         materials.push("$comma{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"baseColorFactor\":[")
-        number(mut materials, engine.glb.linear(some[0].color.x))
+        let tint = if painted { engine.space.v3(1.0, 1.0, 1.0) } else { some[0].color }
+        number(mut materials, engine.glb.linear(tint.x))
         materials.push(",")
-        number(mut materials, engine.glb.linear(some[0].color.y))
+        number(mut materials, engine.glb.linear(tint.y))
         materials.push(",")
-        number(mut materials, engine.glb.linear(some[0].color.z))
+        number(mut materials, engine.glb.linear(tint.z))
         materials.push(",")
         number(mut materials, some[0].alpha)
         materials.push("]")
@@ -103,6 +127,12 @@ pub fn glb(vertices: [engine.draw.Vertex], source: [u8], pictures: [(u64, u64)])
         // The engine cuts at half, which is also what a file without a number means.
         if some[0].clear == engine.draw.CUT { materials.push(",\"alphaMode\":\"MASK\"") }
         if some[0].clear == engine.draw.CLEAR { materials.push(",\"alphaMode\":\"BLEND\"") }
+        let more: Vec<str> = []
+        if some[0].look & engine.draw.SIDES != 0 { more.push("\"sides\":1") }
+        if some[0].clear == engine.draw.WATER { more.push("\"water\":1") }
+        if some[0].look & engine.draw.WRAP != 0 { more.push("\"wrap\":1") }
+        if windy { more.push("\"wind\":1") }
+        if more.len() > 0 { materials.push(",\"extras\":{${std.text.join(more, ",")}}") }
         materials.push("}")
         n += 1
     }
@@ -166,4 +196,23 @@ test "the engine reads back what is written" {
     }
     let .Some((from, to)) = engine.glb.picture(file, 0)? else { assert false; return }
     assert to - from == 3 && file[from] == 8
+}
+
+test "paint, wind and the look of a surface survive too" {
+    let all: Vec<engine.draw.Vertex> = []
+    for i in 0..9 {
+        let v = corner(i.to_f32(), 0, 0.75)
+        v.color.y = i.to_f32() * 0.1
+        if i < 3 { v.sway = 0.25; v.shine = i.to_f32() * 0.5; v.look = engine.draw.SIDES } else if i < 6 { v.clear = engine.draw.WATER; v.alpha = 1.0 } else { v.look = engine.draw.WRAP }
+        all.push(v)
+    }
+    let none: Vec<(u64, u64)> = []
+    let file = glb(all, [], none)
+    let back: Vec<engine.draw.Vertex> = []
+    for _ in 0..9 { back.push(convert.scene.blank()) }
+    assert engine.glb.read(file, mut back)? == 9
+    for i in 0..9 {
+        assert (back[i].color.y - all[i].color.y).abs() < 0.001 && (back[i].color.x - 0.75).abs() < 0.001
+        assert back[i].sway == all[i].sway && back[i].shine == all[i].shine && back[i].look == all[i].look && back[i].clear == all[i].clear
+    }
 }

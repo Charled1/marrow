@@ -134,6 +134,12 @@ pub fn stage_name() -> str { "" }
 pub fn stage(mut _: State, _: str, _: [engine.set.Model]) {}
 
 pub fn font_name() -> str { "baloo2-bold.ttf" }
+/// The time of day does not matter here.
+pub fn now(mut _: State, _: u64, _: f32) {}
+pub fn sheet_name() -> str { "" }
+/// Nothing to type here.
+pub fn text_wanted(mut _: State) -> Option<str> { .None }
+pub fn text(mut _: State, _: str, _: bool) {}
 
 /// The next chance number, from zero to just under one.
 fn chance(mut e: Ear) -> f32 {

@@ -21,7 +21,7 @@ if [ "${2:-}" = "--game" ]; then
     [ -n "$(find platform "$OUT/host.exe" -newer "$OUT/host.exe" -name '*.[ch]' 2>&1)" ] &&
         gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I platform/render -I platform/sound -I platform/save "${PARTS[@]}" "$OUT/engine.lib" -lopengl32 -lgdi32 -lwinmm -o "$OUT/host.exe"
     rm -f "$OUT"/files/*
-    FILES=(examples/"$GAME"/models/*.glb examples/"$GAME"/sounds/*.wav examples/"$GAME"/fonts/*.ttf examples/"$GAME"/*.stage)
+    FILES=(examples/"$GAME"/models/*.glb examples/"$GAME"/models/*.png examples/"$GAME"/sounds/*.wav examples/"$GAME"/fonts/*.ttf examples/"$GAME"/*.stage)
     [ ${#FILES[@]} = 0 ] || cp "${FILES[@]}" "$OUT/files/"
     exit 0
 fi
@@ -32,7 +32,7 @@ blood build editor.exports --emit cdylib --emit-header "$OUT/engine.h" -o "$OUT/
 gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -DMARROW_EDITOR -I "$OUT" -I platform/render -I platform/sound -I platform/save platform/windows/host.c platform/windows/edit.c platform/render/render.c platform/sound/sound.c platform/save/save.c "$OUT/engine.lib" -lopengl32 -lgdi32 -lwinmm -o "$OUT/editor.exe"
 rm -f "$OUT"/files/*
 cp tools/editor/fonts/*.ttf "$OUT/files/"
-MODELS=(examples/"$GAME"/models/*.glb)
+MODELS=(examples/"$GAME"/models/*.glb examples/"$GAME"/models/*.png)
 [ ${#MODELS[@]} = 0 ] || cp "${MODELS[@]}" "$OUT/files/"
 LEVEL="examples/$GAME/level.blood"
 FROM="$LEVEL"

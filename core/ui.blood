@@ -3,7 +3,7 @@
 /// order they should cover each other. Places are in screen heights from the top left.
 namespace engine.ui;
 
-/// `radius` rounds the corners and `soft` blurs the edge. For a letter, `letter` is 1 and `u`, `v`,
+/// `radius` rounds the corners and `soft` blurs the edge. For a letter, `letter` is 1, for a piece of the sheet 2, and `u`, `v`,
 /// `across` and `down` find it in the font's picture.
 @repr(C) @derive(Copy)
 pub struct Quad {
@@ -41,8 +41,46 @@ pub fn plate(mut out: [Quad], mut n: u64, r: Rect, radius: f32, c: engine.space.
     put(mut out, mut n, Quad { x: r.x, y: r.y, wide: r.wide, high: r.high, u: 0.0, v: 0.0, across: 0.0, down: 0.0, color: c, radius, soft: 0.0, letter: 0.0 })
 }
 
+/// Only the edge of a circle, `line` wide inside the radius.
+pub fn ring(mut out: [Quad], mut n: u64, x: f32, y: f32, radius: f32, line: f32, c: engine.space.V4) {
+    put(mut out, mut n, Quad { x: x - radius, y: y - radius, wide: radius * 2.0, high: radius * 2.0, u: 0.0, v: 0.0, across: 0.0, down: 0.0, color: c, radius, soft: -line, letter: 0.0 })
+}
+
 pub fn circle(mut out: [Quad], mut n: u64, x: f32, y: f32, radius: f32, c: engine.space.V4) {
     plate(mut out, mut n, rect(x - radius, y - radius, radius * 2.0, radius * 2.0), radius, c)
+}
+
+/// A piece of the sheet, the one picture a game brings for buttons and icons. `u`, `v`, `across` and `down` are parts of
+/// that picture; `c` multiplies its colours.
+pub fn picture(mut out: [Quad], mut n: u64, r: Rect, piece: Rect, c: engine.space.V4) {
+    put(mut out, mut n, Quad { x: r.x, y: r.y, wide: r.wide, high: r.high, u: piece.x, v: piece.y, across: piece.wide, down: piece.high, color: c, radius: 0.0, soft: 0.0, letter: 2.0 })
+}
+
+/// How much of a piece's four sides keeps its size: parts of the sheet, and beside them the size on the screen.
+@derive(Copy)
+pub struct Edges { left: f32, right: f32, top: f32, bottom: f32, scale: f32 }
+
+/// A piece whose corners stay as they are while its middle stretches.
+pub fn framed(mut out: [Quad], mut n: u64, r: Rect, piece: Rect, e: Edges, c: engine.space.V4) {
+    let xs = [r.x, r.x + e.left * e.scale, r.x + r.wide - e.right * e.scale, r.x + r.wide]
+    let ys = [r.y, r.y + e.top * e.scale, r.y + r.high - e.bottom * e.scale, r.y + r.high]
+    let us = [piece.x, piece.x + e.left, piece.x + piece.wide - e.right, piece.x + piece.wide]
+    let vs = [piece.y, piece.y + e.top, piece.y + piece.high - e.bottom, piece.y + piece.high]
+    // Too small a place squeezes the corners together instead of crossing them.
+    if xs[2] < xs[1] {
+        xs[1] = r.x + r.wide * 0.5
+        xs[2] = xs[1]
+    }
+    if ys[2] < ys[1] {
+        ys[1] = r.y + r.high * 0.5
+        ys[2] = ys[1]
+    }
+    for j in 0..3 {
+        for i in 0..3 {
+            if xs[i + 1] - xs[i] <= 0.0 || ys[j + 1] - ys[j] <= 0.0 { continue }
+            picture(mut out, mut n, rect(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]), rect(us[i], vs[j], us[i + 1] - us[i], vs[j + 1] - vs[j]), c)
+        }
+    }
 }
 
 /// The blurred shadow of a plate.
@@ -120,11 +158,16 @@ pub fn lines(font: [engine.font.Glyph], text: str, size: f32, most: f32) -> u32 
 
 /// Text over several centred lines, from `top` down. Each takes `size * 1.25`.
 pub fn block(mut out: [Quad], mut n: u64, font: [engine.font.Glyph], text: str, x: f32, top: f32, size: f32, most: f32, c: engine.space.V4) {
+    block_from(mut out, mut n, font, text, x, top, size, most, MIDDLE, c)
+}
+
+/// Like `block`; `side` is 0 for lines that begin at `x`, one half for centred ones.
+pub fn block_from(mut out: [Quad], mut n: u64, font: [engine.font.Glyph], text: str, x: f32, top: f32, size: f32, most: f32, side: f32, c: engine.space.V4) {
     let y = top + size * LINE * 0.5
     let at = 0u64
     while at < text.len() {
         let end = line_end(font, text, at, size, most)
-        line(mut out, mut n, font, text[at..end], x, y, size, MIDDLE, c)
+        line(mut out, mut n, font, text[at..end], x, y, size, side, c)
         at = end
         while at < text.len() && text.byte(at) == 32 { at += 1 }
         y = y + size * LINE
@@ -162,4 +205,15 @@ test "a full list keeps what it has" {
     let n = 0u64
     for _ in 0..5 { plate(mut out, mut n, rect(0.0, 0.0, 1.0, 1.0), 0.1, color(1.0, 1.0, 1.0, 1.0)) }
     assert n == 2
+}
+
+test "a framed piece covers its place without gaps, however small" {
+    for wide in [1.0f32, 0.1] {
+        let out = [blank(); 9]
+        let n = 0u64
+        framed(mut out, mut n, rect(2.0, 3.0, wide, 0.5), rect(0.0, 0.0, 0.5, 0.5), Edges { left: 0.1, right: 0.1, top: 0.1, bottom: 0.2, scale: 1.0 }, color(1.0, 1.0, 1.0, 1.0))
+        let covered = 0.0f32
+        for i in 0..n { covered = covered + out[i].wide * out[i].high }
+        assert (covered - wide * 0.5).abs() < 0.0001
+    }
 }

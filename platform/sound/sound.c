@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_SOUNDS 32
-#define MAX_SAMPLES (1 << 20)
+#define MAX_SOUNDS 80
+#define MAX_SAMPLES (1 << 22)
 #define RING 64 // a power of two
 
 typedef engine_sound_Cue Cue;

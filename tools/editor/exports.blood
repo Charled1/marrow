@@ -31,6 +31,10 @@ pub fn pointer(mut s: editor.scene.State, id: u32, phase: u32, x: f32, y: f32) {
 @export("engine_keys")
 pub fn keys(mut s: editor.scene.State, x: f32, y: f32) { editor.scene.keys(mut s, x, y) }
 
+/// Before every picture: seconds since 1970 and the hour of the day where the player is, from 0 to 24.
+@export("engine_now")
+pub fn now(mut s: editor.scene.State, seconds: u64, hour: f32) { editor.scene.now(mut s, seconds, hour) }
+
 /// The back button of a phone or Escape. Returns 1 if the game used it.
 @export("engine_back")
 pub fn back(mut s: editor.scene.State) -> u32 { if editor.scene.back(mut s) { 1 } else { 0 } }
@@ -73,6 +77,21 @@ pub fn frame(
 @export("engine_cues")
 pub fn cues(mut s: editor.scene.State, mut out: [engine.sound.Cue]) -> u32 { editor.scene.cues(mut s, mut out) }
 
+/// What the player should type: the question, a line break and what stands there now. Given once for every
+/// wish; -1 when nothing is wanted. The host opens the keyboard its own way and answers with `engine_text`.
+@export("engine_text_wanted")
+pub fn text_wanted(mut s: editor.scene.State, mut out: [u8]) -> i32 {
+    if editor.scene.text_wanted(mut s) is .Some(t) { return write_name(t, mut out).to_i32() }
+    -1
+}
+
+/// What stands there so far. `done` is 1 when the keyboard has closed.
+@export("engine_text")
+pub fn text(mut s: editor.scene.State, typed: [u8], done: u32) {
+    let t = std.text.from_utf8_slice(typed) catch { std.Malformed{..} => return }
+    editor.scene.text(mut s, t, done == 1)
+}
+
 /// Writes built-in mesh `id` and returns its vertex count, or zero past the last one.
 @export("engine_mesh")
 pub fn mesh(id: u32, mut out: [engine.draw.Vertex]) -> u32 { engine.draw.mesh(id, mut out) }
@@ -88,6 +107,10 @@ pub fn asset(id: u32, mut out: [u8]) -> u32 { write_name(editor.scene.model_name
 @export("engine_sound_asset")
 pub fn sound_asset(id: u32, mut out: [u8]) -> u32 { write_name(editor.scene.sound_name(id), mut out) }
 
+/// Like `engine_asset`, for the one picture with buttons and icons; see `engine.ui.picture`.
+@export("engine_sheet_asset")
+pub fn sheet_asset(mut out: [u8]) -> u32 { write_name(editor.scene.sheet_name(), mut out) }
+
 /// Like `engine_asset`, for the one font.
 @export("engine_font_asset")
 pub fn font_asset(mut out: [u8]) -> u32 { write_name(editor.scene.font_name(), mut out) }
@@ -96,7 +119,7 @@ pub fn font_asset(mut out: [u8]) -> u32 { write_name(editor.scene.font_name(), m
 @export("engine_font_size")
 pub fn font_size() -> u32 { engine.font.SIZE }
 
-/// The next six open files; see `engine.files` for what they return.
+/// The next nine open files; see `engine.files` for what they return.
 @export("engine_model")
 pub fn model(file: [u8], mut out: [engine.draw.Vertex]) -> i32 { engine.files.model(file, mut out) }
 
@@ -105,6 +128,16 @@ pub fn picture_size(file: [u8], id: u32, mut size: engine.draw.Size) -> i32 { en
 
 @export("engine_picture")
 pub fn picture(file: [u8], id: u32, mut raw: [u8], mut out: [u8]) -> i32 { engine.files.picture(file, id, mut raw, mut out) }
+
+/// The name of a picture that is a file of its own beside the model.
+@export("engine_picture_name")
+pub fn picture_name(file: [u8], id: u32, mut out: [u8]) -> i32 { engine.files.picture_name(file, id, mut out) }
+
+@export("engine_image_size")
+pub fn image_size(file: [u8], mut size: engine.draw.Size) -> i32 { engine.files.image_size(file, mut size) }
+
+@export("engine_image")
+pub fn image(file: [u8], mut raw: [u8], mut out: [u8]) -> i32 { engine.files.image(file, mut raw, mut out) }
 
 @export("engine_rig")
 pub fn rig(file: [u8], mut rig: engine.rig.Rig, mut out: [engine.space.Mat4]) -> i32 { engine.files.rig(file, mut rig, mut out) }

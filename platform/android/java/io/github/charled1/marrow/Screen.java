@@ -3,7 +3,11 @@ package io.github.charled1.marrow;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.WindowManager;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -21,6 +25,31 @@ import java.io.OutputStream;
 public class Screen extends NativeActivity {
     private static final int GIVE = 7001, TAKE = 7002, MOST = 1 << 16;
 
+    /**
+     * With {@code <meta-data android:name="whole_screen" android:value="true"/>} in its manifest a game also fills the strip beside a
+     * camera hole. It should then keep its buttons clear of it; see edge.h.
+     */
+    @Override
+    protected void onCreate(Bundle state) {
+        if (wholeScreen()) {
+            WindowManager.LayoutParams how = getWindow().getAttributes();
+            how.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(how);
+        }
+        super.onCreate(state);
+    }
+
+    private boolean wholeScreen() {
+        try {
+            Bundle said = getPackageManager().getActivityInfo(getComponentName(), PackageManager.GET_META_DATA).metaData;
+            return said != null && said.getBoolean("whole_screen");
+        } catch (PackageManager.NameNotFoundException e) { // it is this one
+            return false;
+        }
+    }
+
     /** Asks where `file.out` should go. Called from files.c. */
     public void give(String name) {
         ask(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name), GIVE);
@@ -29,6 +58,23 @@ public class Screen extends NativeActivity {
     /** Asks which file should become `file.in`. Called from files.c. */
     public void take() {
         ask(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), TAKE);
+    }
+
+    /** Opens a page or a letter in the app the player uses for it. Called from files.c. */
+    public void link(String address) {
+        try {
+            boolean letter = address.startsWith("mailto:");
+            if (letter) address = address.replace("{about}", Uri.encode(about()));
+            startActivity(new Intent(letter ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW, Uri.parse(address)));
+        } catch (RuntimeException e) { // no mail app and no browser
+            android.util.Log.w("Marrow", "no app for it");
+        }
+    }
+
+    private String about() {
+        String version = "?";
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (PackageManager.NameNotFoundException e) { /* it is this one */ }
+        return version + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE;
     }
 
     private void ask(Intent question, int code) {

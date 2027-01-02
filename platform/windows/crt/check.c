@@ -49,6 +49,7 @@ static int damage_sound(const char *path) {
         if (trap && !traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
     }
     printf("%s: %d samples, damaged copies refused %d of 3000, traps %d\n", path, count, refused, traps);
+    if (broken) printf("%s: FAILED\n", path);
     return broken || traps;
 }
 
@@ -80,16 +81,19 @@ static int damage_font(const char *path) {
         if (blood_last_trap_code() && !traps++) printf("first trap in round %d: %s\n", rounds, blood_last_trap_msg());
     }
     printf("%s: %d letters in %.0f ms, damaged copies refused %d of %d, traps %d\n", path, count, ms, refused, rounds, traps);
+    if (broken) printf("%s: FAILED\n", path);
     return broken || traps;
 }
 
 #define ROOM 65536
 static int damage(const char *path) {
     static engine_draw_Vertex out[ROOM];
-    static unsigned char file[1 << 20], copy[1 << 20];
+    static unsigned char file[1 << 21], copy[1 << 21];
     FILE *f = fopen(path, "rb");
     if (!f) { printf("cannot open %s\n", path); return 1; }
     size_t size = fread(file, 1, sizeof file, f);
+    // A file cut short here would be refused, and nothing would have been checked.
+    if (size == sizeof file) { printf("%s is too large for this check\n", path); fclose(f); return 1; }
     fclose(f);
     static engine_space_Mat4 poses[8192];
     engine_rig_Rig rig = {0};
@@ -97,7 +101,8 @@ static int damage(const char *path) {
     for (int i = 0; i < count; i++) bones |= out[i].weights.x > 0;
     int broken = count <= 0 || blood_last_trap_code() || engine_model(file, size, out, (size_t)count - 1) >= 0;
     if (bones) {
-        broken |= engine_rig(file, size, &rig, poses, 8192) <= 0 || !rig.joints || !rig.count;
+        int baked = engine_rig(file, size, &rig, poses, 8192);
+        broken |= baked < 0 || (baked > 0 && !rig.joints); // without clips the game moves the bones itself
         for (uint32_t i = 0; i < rig.count; i++) broken |= rig.clips[i].frames < 2 || (rig.clips[i].start + rig.clips[i].frames * rig.joints) > 8192;
         printf("%s: %u bones, %u clips\n", path, rig.joints, rig.count);
     }
@@ -112,9 +117,21 @@ static int damage(const char *path) {
     // Every picture must open. The small models also have them damaged below.
     static unsigned char raw[1 << 21], pixels[1 << 21];
     engine_draw_Size area = {0};
-    uint32_t pictures = 0;
-    while (engine_picture_size(file, size, pictures, &area) > 0 && engine_picture(file, size, pictures, raw, sizeof raw, pixels, sizeof pixels) == 1) pictures++;
-    broken |= engine_picture_size(file, size, pictures, &area) != 0 || blood_last_trap_code();
+    uint32_t pictures = 0, named = 0;
+    uint8_t name[256];
+    // A picture may be a file of its own next to the model; the damaged copies below only open the ones inside.
+    for (int32_t length; (length = engine_picture_name(file, size, pictures + named, name, sizeof name - 1)) > 0; named++) {
+        char beside[512];
+        name[length] = 0;
+        const char *slash = strrchr(path, '/');
+        snprintf(beside, sizeof beside, "%.*s%s", slash ? (int)(slash - path + 1) : 0, path, (char *)name);
+        FILE *other = fopen(beside, "rb");
+        size_t bytes = other ? fread(raw, 1, sizeof raw, other) : 0;
+        if (other) fclose(other);
+        if (!bytes || engine_image_size(raw, bytes, &area) <= 0) { printf("%s: picture %s is missing or damaged\n", path, beside); broken = 1; }
+    }
+    while (!named && engine_picture_size(file, size, pictures, &area) > 0 && engine_picture(file, size, pictures, raw, sizeof raw, pixels, sizeof pixels) == 1) pictures++;
+    broken |= (!named && engine_picture_size(file, size, pictures, &area) != 0) || blood_last_trap_code();
     srand(1);
     // Reading a skeleton takes longer, so it gets fewer rounds.
     int rounds = bones ? 1500 : 20000;
@@ -124,6 +141,10 @@ static int damage(const char *path) {
         for (int k = 0; k < 1 + round % 5; k++) copy[(unsigned)(rand() * 32768 + rand()) % size] = (unsigned char)rand();
         refused += engine_model(copy, length, out, ROOM) < 0;
         int trap = blood_last_trap_code();
+        if (!trap && named) {
+            engine_picture_name(copy, length, 0, name, sizeof name - 1);
+            trap = blood_last_trap_code();
+        }
         if (!trap && bones) {
             engine_rig(copy, length, &rig, poses, 8192);
             trap = blood_last_trap_code();
@@ -137,7 +158,8 @@ static int damage(const char *path) {
             if (!traps++) printf("first trap in round %d: %s\n", round, blood_last_trap_msg());
         }
     }
-    printf("%s: %d vertices, %u pictures, height %.2f to %.2f, damaged copies refused %d of %d, traps %d\n", path, count, pictures, low, high, refused, rounds, traps);
+    printf("%s: %d vertices, %u pictures inside, %u beside, height %.2f to %.2f, damaged copies refused %d of %d, traps %d\n", path, count, pictures, named, low, high, refused, rounds, traps);
+    if (broken) printf("%s: FAILED\n", path);
     return broken || traps;
 }
 
@@ -175,13 +197,13 @@ static int check_save(const char *folder) {
     // Something that ends up in the save changes.
     engine_load(s, one, first);
     engine_keys(s, 1, 0);
-    static engine_draw_Draw draws[1024];
+    static engine_draw_Draw draws[8192];
     static engine_ui_Quad quads[1024];
     engine_draw_View view;
     static engine_puff_Puff puffs[1024];
-    static engine_rig_Rig rigs[256];
+    static engine_rig_Rig rigs[1024];
     static engine_space_Mat4 joints[4096];
-    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024, puffs, 1024);
+    for (int i = 0; i < 60; i++) engine_frame(s, 1.0f / 60, 1.5f, rigs, 1024, NULL, 0, NULL, 0, &view, joints, 4096, draws, 8192, quads, 1024, puffs, 1024);
     EXPECT(save_now(s, error, sizeof error));
     size_t second = get(current, two);
     EXPECT(first && first == second && memcmp(one, two, first));
@@ -216,7 +238,7 @@ static int check_save(const char *folder) {
         memcpy(now + 12, &c, 4);
         engine_open(s, 0, 0);
         EXPECT(engine_load(s, now, second) == 1);
-        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, rigs, 256, NULL, 0, NULL, 0, &view, joints, 4096, draws, 1024, quads, 1024, puffs, 1024);
+        uint32_t count = engine_frame(s, 1.0f / 60, 1.5f, rigs, 1024, NULL, 0, NULL, 0, &view, joints, 4096, draws, 8192, quads, 1024, puffs, 1024);
         if ((blood_last_trap_code() || !count || !isfinite(view.eye.x + view.eye.y + view.eye.z)) && !traps++) printf("save: trap in round %d: %s\n", round, blood_last_trap_msg());
     }
     remove(current);

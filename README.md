@@ -69,9 +69,10 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Android (arm64, API 28+, OpenGL ES 3.0) | Runs on the one phone tried so far |
 | Windows (x64, OpenGL 3.3) | Works |
 | Game loop | Rules run 60 times a second on any screen; the picture is drawn between two steps |
-| Models from Blender (`.glb`) | Meshes, node transforms, normals, one colour and one picture per material |
-| Textures | PNG inside the `.glb`, up to 2048 x 2048, always repeating. No JPEG or normal maps |
-| See-through | Glass and water from a material that blends, leaves from one that cuts; any thing can fade as a whole. Glass does not bend what is behind it, and water lies still |
+| Models from Blender (`.glb`) | Meshes, node transforms, normals, one colour and one picture per material, vertex colours |
+| Textures | PNG inside the `.glb` or beside it, up to 2048 wide and 4096 high, always repeating. No JPEG or normal maps |
+| See-through | Glass and water from a material that blends, leaves from one that cuts; any thing can fade as a whole. Glass does not bend what is behind it |
+| Outdoors | Leaves and grass in the wind, a sea with foam, a sky with clouds, snow, wet ground, mist and turning leaves, each off until a [game asks for it](docs/OUTDOORS.md) |
 | Particles | Up to 1,024 round ones in a picture: smoke, dust, sparks, flames or your own. They do not bump into anything |
 | Skeletal animation | Many characters at once, each up to 72 bones and 24 named clips, blending from one move to the next. No separate moves for upper and lower body, no feet fitted to the ground |
 | Walking | Touch stick or WASD; slides along whatever stands in the way, climbs hills and turns aside where they are too steep |
@@ -81,7 +82,7 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Light and shadow | One sun or moon with a time of day, sky light, distance haze; soft-edged shadows within 13 m of the character. Up to 32 lamps in a picture, round or as a cone, of which the eight nearest to the camera light each thing. Lamps cast no shadows, so they shine through walls |
 | Sound | 16-bit `.wav`, 16 at once, with left and right, pitch and loops |
 | Text | Any TrueType font (`.ttf`), sharp at every size; Latin letters with accents, line breaks. No other scripts and no kerning |
-| Interface | Rounded plates, shadows, buttons, a slider and a choice; adapts to wide and tall screens. The example is in English and Turkish |
+| Interface | Rounded plates, rings, shadows, pictures from one sheet, buttons, a slider and a choice; text from the system's keyboard; adapts to wide and tall screens. The example is in English and Turkish |
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
 | Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
 | Scenes as text | An MCP server with which an AI assistant builds a scene in a few lines, gets sizes, mistakes and a picture back, and a game opens the text without a new build; on Windows it follows changes while it runs. Pictures for the assistant on Linux only |

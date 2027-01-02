@@ -163,7 +163,7 @@ pub fn size(doc: std.json.Cursor, id: u64) -> u64 fails { std.json.Bad, engine.g
 pub fn blank() -> engine.draw.Vertex {
     let o = engine.space.v3(0.0, 0.0, 0.0)
     let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
-    engine.draw.Vertex { at: o, normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0) }
+    engine.draw.Vertex { at: o, normal: o, color: o, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: engine.draw.SOLID, alpha: 1.0, glow: engine.space.v3(0.0, 0.0, 0.0), look: 0, sway: 0.0, shine: 0.0 }
 }
 
 pub fn grow(mut low: engine.space.V3, mut high: engine.space.V3, p: engine.space.V3) {
@@ -223,7 +223,7 @@ fn model(file: [u8], piece: [engine.draw.Vertex], move name: str, solid: engine.
             }
             image = k.to_u32() + 1
         }
-        out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image, clear: v.clear, alpha: v.alpha, glow: v.glow })
+        out.push(engine.draw.Vertex { at: v.at, normal: v.normal, color: v.color, bones: v.bones, weights: v.weights, uv: v.uv, image, clear: v.clear, alpha: v.alpha, glow: v.glow, look: v.look, sway: v.sway, shine: v.shine })
     }
     Model { name, file: convert.write.glb(out, file, places), triangles: piece.len() / 3, solid }
 }
