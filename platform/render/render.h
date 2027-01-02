@@ -15,6 +15,9 @@ typedef unsigned char *(*ReadAsset)(void *host, const char *name, size_t *size);
 
 // Both need a current OpenGL context. Return 0 after writing the reason to `error`.
 int render_open(ReadAsset read, void *host, char *error, int size);
+// Draws into memory from now on, where nothing can lie in front of it, instead of into the window. Call it after `render_open`; the
+// picture is read with `glReadPixels`. Returns 0 when the computer refuses the size.
+int render_aside(int width, int height);
 // Reads the game's scene, if it has one, with the models it names, and hands it to the game. Call it after `render_open`,
 // and again when the files have changed: a scene with a mistake then changes nothing. The reason can take a few lines.
 int render_stage(State *scene, ReadAsset read, void *host, char *error, int size);

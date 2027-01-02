@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// A scene that stands still for a picture, for `platform/linux/shot.c`. It opens the scene the way a game does, and adds a
+/// A scene that stands still for a picture, for `platform/agent/shot.c`. It opens the scene the way a game does, and adds a
 /// camera where the scene has none.
 namespace stage.scene;
 

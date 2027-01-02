@@ -6,11 +6,9 @@
 #include "render.h"
 #include "window.h"
 #include <math.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 enum { LARGEST_SIDE = 2048, TAP = 4, PATIENCE = 180, WORDS = 256, NAMES = 1024, SOUNDS = 32, LONGEST_STEP = 8 };
 static const float STEP = 1.0f / 60;
@@ -54,10 +52,9 @@ static void broken(void) {
     exit(0);
 }
 
-// A step of the game takes far less than a second, so this one has a loop without an end. The signal comes in the middle of the
+// A step of the game takes far less than a second, so this one has a loop without an end. This comes in the middle of the
 // game's own code, never while something is being written.
-static void endless(int signal) {
-    (void)signal;
+static void endless(void) {
     answer("broken");
     printf("\ta step of the rules takes more than %d seconds, as a loop without an end does\n", LONGEST_STEP);
     fflush(stdout);
@@ -158,9 +155,9 @@ static void check(const char *where) { if (render_trapped(where, error, sizeof e
 
 static void step(void) {
     render_time = 1767268800 + frames / 60;
-    alarm(LONGEST_STEP);
+    limit(LONGEST_STEP, endless);
     const int whole = render_step(scene, STEP, aspect, error, sizeof error);
-    alarm(0);
+    limit(0, endless);
     if (!whole) broken();
     frames++;
     static engine_sound_Cue cues[16];
@@ -311,8 +308,8 @@ static int run(char **part, int n) {
 }
 
 int main(int count, char **args) {
+    args = begin(count, args);
     if (count != 6) return fail("usage: play <folder of the game> <steps file> <width> <height> <start of the picture files>");
-    signal(SIGALRM, endless);
     folder = args[1];
     width = atoi(args[3]);
     height = atoi(args[4]);
@@ -326,13 +323,18 @@ int main(int count, char **args) {
     // The first line says how the game starts: a touch screen or not, the language, the hour.
     int touch_screen = 1, language = 0, used = 0;
     if (sscanf(steps, "%d\t%d\t%f\n%n", &touch_screen, &language, &render_hour, &used) != 3) return fail("the steps have no beginning");
+#ifdef _WIN32
+    _putenv("TZ=UTC");
+#else
     setenv("TZ", "UTC", 1);
+#endif
     scene = calloc(1, engine_state_size());
     if (!scene) return fail("out of memory");
-    if (!open_gl(width * 2, height * 2)) return fail("this computer has no OpenGL 3.3 without a window; on Debian and Ubuntu it is in libegl1 and libgl1-mesa-dri");
+    if (!open_gl()) return fail(NO_GL);
     engine_open(scene, (uint32_t)touch_screen, (uint32_t)language);
     check("engine_open");
     if (!render_open(read_asset, NULL, error, sizeof error) || !render_stage(scene, read_asset, NULL, error, sizeof error)) broken();
+    if (!render_aside(width * 2, height * 2)) return fail("this graphics driver cannot draw a picture of this size");
     step();
     look("start"); // to tell later what has moved
     for (char *at = steps + used, *next; *at; at = next) {

@@ -58,6 +58,8 @@ jobs:
       # Builds, then runs the thread and damaged-model checks. The runner has no OpenGL 3.3, so no picture.
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh cube
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/mcp.sh && BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" scripts/mcp-check.sh
+      # Without OpenGL 3.3 this only shows that the server finds the compiler by itself.
+      - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/stage.sh && BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/play-check.sh
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh tower
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh topple
       - run: BLOOD_HOME="$(cygpath -u "$RUNNER_TEMP")/blood" ANDROID_HOME="$(cygpath -u "$ANDROID_HOME")" scripts/windows.sh farm

@@ -76,6 +76,12 @@ fn there(path: str) -> bool needs { std.sys.Fs } fails { Stop } {
     std.sys.Fs.exists(path) catch { e => fail Stop { why: "cannot look at $path: ${said(e)}" } }
 }
 
+/// Where a program lies that the scripts have built. On Windows its name has an ending.
+fn built(path: str) -> Option<str> needs { std.sys.Fs } fails { Stop } {
+    for end in ["", ".exe"] { if there("$path$end")? { return .Some("$path$end") } }
+    .None
+}
+
 /// A name that is safe as a file or folder.
 fn named(s: str) -> bool {
     if s.len() == 0 || s.len() > 32 || s.byte(0) < 97 || s.byte(0) > 122 { return false }
@@ -184,9 +190,9 @@ fn loaded(at: str, scene: engine.words.Scene) -> (Loaded, Vec<engine.words.Probl
 }
 
 /// Draws the picture with the program for it, and reads it back as a `.png`.
-fn drawn(root: str, at: str, own: str, width: u32) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+fn drawn(shot: str, at: str, own: str, width: u32) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
     let high = width * 5 / 8
-    let cmd = std.sys.command("$root/build/stage/shot")
+    let cmd = std.sys.command(shot)
     for a in ["$own.stage", "$at/models", "$width", "$high", "$own.ppm"] { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 90 * SECOND)
     try { let _ = std.sys.Process.run(cmd)? } catch {
@@ -197,10 +203,10 @@ fn drawn(root: str, at: str, own: str, width: u32) -> Vec<u8> needs { std.sys.Fs
 }
 
 /// The picture of a scene, or why there is none. Its two files are gone afterwards either way.
-fn picture(root: str, at: str, scene: str, width: u32) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+fn picture(root: str, shot: str, at: str, scene: str, width: u32) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
     let own = "$root/build/stage/${std.sys.Process.pid()}"
     write("$own.stage", "the scene for the picture", scene)?
-    let out: Result<Vec<u8>, str> = try { .Ok(drawn(root, at, own, width)?) } catch { Stop { why } => .Err(why) }
+    let out: Result<Vec<u8>, str> = try { .Ok(drawn(shot, at, own, width)?) } catch { Stop { why } => .Err(why) }
     for file in ["$own.stage", "$own.ppm"] {
         if there(file)? { std.sys.Fs.remove(file) catch { e => fail Stop { why: "cannot delete $file: ${said(e)}" } } }
     }
@@ -226,17 +232,20 @@ fn scene(root: str, a: Work) -> Answer needs { std.sys.Fs, std.sys.Process } fai
     let set = engine.set.build(s, ready.models)
     let out = Answer { text: stage.look.report(s, ready.known, set, 1.6), pictures: [], bad: false }
     if a.picture > 0 {
-        if !there("$root/build/stage/shot")? { out.text.push("No picture: build/stage/shot is not there. scripts/stage.sh builds it, on Linux only.\n") } else {
-            try { out.pictures.push(picture(root, at, seen, a.picture)?) } catch { Stop { why } => out.text.push("No picture: $why\n") }
-        }
+        if built("$root/build/stage/shot")? is .Some(shot) {
+            try { out.pictures.push(picture(root, shot, at, seen, a.picture)?) } catch { Stop { why } => out.text.push("No picture: $why\n") }
+        } else { out.text.push("No picture: build/stage/shot is not there. scripts/stage.sh builds it.\n") }
     }
     out
 }
 
-/// Makes the game ready to be played: `scripts/play.sh` compiles what has changed.
-fn compiled(root: str, game: str) needs { std.sys.Process } fails { Stop } {
-    let cmd = std.sys.command("bash")
-    for a in ["$root/scripts/play.sh", "$game"] { std.sys.arg(mut cmd, a) }
+/// Makes the game ready to be played: `scripts/play.sh` compiles what has changed. On Windows a plain `bash` may be another system's,
+/// so `scripts/stage.sh` has written down which one to take, and how to begin there.
+fn compiled(root: str, game: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let here = there("$root/build/stage/here.sh")?
+    let bash = if here { text("$root/build/stage/bash.txt", "build/stage/bash.txt")?.trim().clone() } else { "bash" }
+    let cmd = std.sys.command(bash)
+    for a in [if here { "$root/build/stage/here.sh" } else { "$root/scripts/play.sh" }, "$game"] { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 300 * SECOND)
     try { let _ = std.sys.Process.run(cmd)? } catch {
         std.sys.IoError { .. } => fail Stop { why: "the compiler could not start, or took more than five minutes" },
@@ -256,7 +265,8 @@ fn tail(s: str, most: u64) -> str {
 
 /// Carries out the steps, and brings the answer with its pictures.
 fn played(root: str, at: str, game: str, own: str, p: play.words.Play) -> Answer needs { std.sys.Fs, std.sys.Process } fails { Stop } {
-    let cmd = std.sys.command("$root/build/play/$game/play")
+    let .Some(program) = built("$root/build/play/$game/play")? else { fail Stop { why: "build/play/$game/play is not there, though the game compiled" } }
+    let cmd = std.sys.command(program)
     for a in ["$at", "$own.steps", "${p.width}", "${p.height}", "$own"] { std.sys.arg(mut cmd, a) }
     std.sys.timeout(mut cmd, 110 * SECOND)
     let said = try { std.sys.Process.run(cmd)?.stdout } catch {
@@ -277,7 +287,7 @@ fn play(root: str, a: Game) -> Answer needs { std.sys.Fs, std.sys.Process } fail
     let now = kept("$at/${a.name}.play", short, a.text, a.edits, play.words.LARGEST)?
     let (p, wrong) = play.words.read(now, a.picture)
     if wrong.len() > 0 { return told(std.text.replace(stage.look.wrong(wrong), "nothing drawn", "nothing played")) }
-    if !there("$root/build/stage/shot")? { fail Stop { why: "games are played on Linux only, after scripts/stage.sh" } }
+    if built("$root/build/stage/shot")? is .None { fail Stop { why: "run scripts/stage.sh once; it builds what playing needs" } }
     compiled(root, a.game)?
     let own = "$root/build/play/${a.game}/${std.sys.Process.pid()}-"
     write("$own.steps", "the steps", p.steps)?
