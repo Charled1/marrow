@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Writes a picture as a small `.png` file.
+namespace agent.png;
+
+fn big(mut out: Vec<u8>, n: u32) { for k in 0..4u32 { out.push((n >> (24 - k * 8) & 255).to_u8()) } }
+
+fn chunk(mut out: Vec<u8>, kind: str, data: [u8]) {
+    big(mut out, data.len().to_u32())
+    let from = out.len()
+    for i in 0..4u64 { out.push(kind.byte(i)) }
+    for b in data { out.push(b) }
+    let sum = std.hash.crc32(out[from..out.len()])
+    big(mut out, sum)
+}
+
+/// `ppm` ends in the three colors of each pixel, row by row. Nothing when it is too short.
+pub fn write(ppm: [u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let line = width.to_u64() * 3
+    let size = line * height.to_u64()
+    if size == 0 || ppm.len() < size { return .None }
+    let raw = ppm[ppm.len() - size..ppm.len()]
+    let rows: Vec<u8> = []
+    for y in 0..height.to_u64() {
+        // Each row as the difference to the pixel on the left or above, whichever is smaller.
+        let (left, up) = (0u64, 0u64)
+        for x in 0..line {
+            left += far(raw, y * line + x, x >= 3, 3)
+            up += far(raw, y * line + x, y > 0, line)
+        }
+        let back = if left <= up { 3u64 } else { line }
+        rows.push(if left <= up { 1 } else { 2 })
+        for x in 0..line {
+            let at = y * line + x
+            let before = if (if back == 3 { x >= 3 } else { y > 0 }) { raw[at - back].to_u32() } else { 0u32 }
+            rows.push(((raw[at].to_u32() + 256 - before) % 256).to_u8())
+        }
+    }
+    let out: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
+    let head: Vec<u8> = []
+    big(mut head, width)
+    big(mut head, height)
+    for b in [8u8, 2, 0, 0, 0] { head.push(b) }
+    chunk(mut out, "IHDR", head)
+    chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(rows, 9))
+    chunk(mut out, "IEND", [])
+    .Some(out)
+}
+
+/// How much a byte differs from the one `back` before it, where there is one.
+fn far(raw: [u8], at: u64, there: bool, back: u64) -> u64 {
+    let b = (raw[at].to_u32() + 256 - (if there { raw[at - back].to_u32() } else { 0 })) % 256
+    (if b < 128 { b } else { 256 - b }).to_u64()
+}
+
+test "the engine reads the picture back" {
+    let ppm: Vec<u8> = [80, 54, 10]
+    for i in 0..36u32 { ppm.push((i * 37 % 251).to_u8()) }
+    let .Some(file) = write(ppm, 4, 3) else { assert false; return }
+    let image = engine.png.head(file)?
+    assert image.width == 4 && image.height == 3
+    let raw = Vec.filled(engine.png.working(image), 0u8)
+    let out = Vec.filled(48, 0u8)
+    engine.png.decode(file, image, mut raw, mut out)?
+    for p in 0..12u64 { for c in 0..3u64 { assert out[p * 4 + c] == ppm[3 + p * 3 + c] } }
+    assert write([1, 2, 3], 4, 3) is .None
+}

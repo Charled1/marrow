@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Says in few words what a scene holds and what is wrong with it.
+namespace stage.look;
+
+/// More would cost the assistant more to read than it helps.
+const MOST: u64 = 12
+
+pub fn bounds(all: [engine.draw.Vertex]) -> (engine.space.V3, engine.space.V3) {
+    let (low, high) = (all[0].at, all[0].at)
+    for v in all {
+        if v.at.x < low.x { low.x = v.at.x }
+        if v.at.y < low.y { low.y = v.at.y }
+        if v.at.z < low.z { low.z = v.at.z }
+        if v.at.x > high.x { high.x = v.at.x }
+        if v.at.y > high.y { high.y = v.at.y }
+        if v.at.z > high.z { high.z = v.at.z }
+    }
+    (low, high)
+}
+
+/// A number with up to two digits after the point.
+pub fn short(x: f32) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, if x.abs() < 0.005 { 0.0 } else { x.to_f64() }, 2)
+    s
+}
+
+pub fn size(low: engine.space.V3, high: engine.space.V3) -> str { "${short(high.x - low.x)} x ${short(high.y - low.y)} x ${short(high.z - low.z)}" }
+
+/// One line for each mistake.
+pub fn wrong(all: Vec<stage.words.Problem>) -> str {
+    let s = "${all.len()} ${if all.len() == 1 { "mistake" } else { "mistakes" }}, nothing drawn:\n"
+    for k in 0..all.len() {
+        if k == MOST { s.push("and ${all.len() - MOST} more\n"); break }
+        s.push("line ${all[k].line}: ${all[k].why}\n")
+    }
+    s
+}
+
+/// Clips that a model does not have.
+pub fn clips(scene: stage.words.Scene, models: [stage.set.Model]) -> Vec<stage.words.Problem> {
+    let out: Vec<stage.words.Problem> = []
+    for i in scene.items {
+        if i.clip == "" { continue }
+        let m = models[i.model.to_u64()]
+        if m.clips.any(|c| c == i.clip) { continue }
+        let name = scene.models[i.model.to_u64()].clone()
+        out.push(stage.words.Problem { line: i.line, why: if m.clips.len() == 0 { "`$name` has no clips to play" } else { "`$name` has no clip `${i.clip}`; it has ${std.text.join(m.clips, ", ")}" } })
+    }
+    out
+}
+
+fn name(s: stage.words.Scene, line: u32) -> str {
+    for i in s.items {
+        if i.line != line { continue }
+        let what = if i.name != "" { i.name.clone() } else { match i.kind { .Model => s.models[i.model.to_u64()].clone(), .Box => "box", .Ball => "ball" } }
+        return "line $line ($what)"
+    }
+    "line $line"
+}
+
+/// How much there is and how large, then what looks like a mistake.
+pub fn report(s: stage.words.Scene, models: [stage.set.Model], set: stage.set.Set, aspect: f32) -> str {
+    let triangles = if s.ground is .Some(_) { 12u64 } else { 0 }
+    for t in set.things {
+        let i = s.items[t.item.to_u64()]
+        triangles += match i.kind { .Model => models[i.model.to_u64()].triangles, .Box => 12, .Ball => 480 }
+    }
+    let (low, high) = stage.set.around(set)
+    let out = "${set.things.len()} things, $triangles triangles, ${size(low, high)} m (x ${short(low.x)}..${short(high.x)}, y ${short(low.y)}..${short(high.y)}, z ${short(low.z)}..${short(high.z)})\n"
+    if set.full { out.push("- only the first ${stage.words.THINGS} things fit\n") }
+    for (line, fit) in set.short { out.push("- ${name(s, line)}: room for only $fit\n") }
+    let all = stage.set.faults(s, set)
+    for k in 0..all.len() {
+        if k == MOST { out.push("- and ${if all.len() == stage.set.FAULTS { "at least " } else { "" }}${all.len() - MOST} more like these\n"); break }
+        let f = all[k]
+        let often = if f.times > 1 { ", ${f.times} times" } else { "" }
+        out.push("- ${name(s, f.line)} ")
+        out.push(match f.fault {
+            .Floats => "floats ${short(f.by)} m above what is under it$often\n",
+            .Sinks => "reaches ${short(f.by)} m under the ground$often\n",
+            .Overlaps => if f.line == f.other { "has copies that reach ${short(f.by)} m into each other$often\n" } else { "and ${name(s, f.other)} reach ${short(f.by)} m into each other$often\n" },
+        })
+    }
+    let gone = stage.set.unseen(s, set, aspect)
+    if gone.len() > 0 { out.push("- not in the picture: ${std.text.join(gone.map(|l| name(s, l)), ", ")}\n") }
+    out
+}

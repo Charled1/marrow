@@ -3,6 +3,7 @@
 - Blood 0.0.24 changes often: trust `blood guide` and the compiler over memory.
 - `core/` is the engine, a library with no capabilities and no C. `examples/` are games. `platform/` is all the C: `render/`, `sound/` and `save/` are shared, `android/` and `windows/` are hosts.
 - `tools/convert` is the MCP server that brings levels, models, sounds and fonts from other engines over. If you help someone move a game, read `docs/CONVERT.md` first.
+- `tools/stage` reads scenes written as text and has no capabilities; `tools/agent` is the MCP server around it, and `platform/linux/shot.c` draws one picture of a scene without a window. To build a scene, read `docs/STAGE.md`.
 - `tools/editor` is the scene editor, opened with `scripts/edit.sh <game>`. It keeps `FILES`, `THINGS`, `MARKS`, `SOLIDS` and `MODELS` in `level.blood` in the form `core/level.blood` writes; change that form in both places. Its `exports.blood` carries the game interface too.
 - A new `need` check gets its own number, and words for people in `core/why.blood`.
 - Blood only exports functions from the game's own package, so every example carries the same `exports.blood`. Change all copies together; CI compares them.

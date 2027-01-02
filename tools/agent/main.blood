@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: MPL-2.0
+/// An MCP server with which an AI assistant builds scenes: it writes a few lines of text and gets back sizes,
+/// mistakes and a small picture. It writes only inside `examples/` and `build/stage/` of the engine folder, and
+/// the one program it starts is `build/stage/shot`, which draws the picture. It cannot use the network.
+namespace agent;
+
+const VERSION: str = "0.1.0"
+const LARGEST: u64 = 268435456
+const SECOND: u64 = 1000000000
+
+@derive(std.Json, Copy) @std.Json(deny_unknown_fields)
+struct Nothing {}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct OneGame { game: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct Edit { find: str, put: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct Work { game: str, name: str = "scene", text: str = "", edits: Vec<Edit> = [], camera: str = "", picture: u32 = 480 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct Which { game: str, name: str = "scene" }
+
+/// What stops a tool, in words for the assistant.
+struct Stop { why: str }
+
+/// A model file as the scene sees it. `solid` is measured for the size it is placed at.
+struct Loaded { models: Vec<stage.set.Model>, vertices: Vec<Vec<engine.draw.Vertex>> }
+
+fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    let none = mcp.Schema.empty_object()
+    let game = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"}},"required":["game"],"additionalProperties":false}"#)?
+    let work = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"},"name":{"type":"string","description":"The scene's name, `scene` when left out"},"text":{"type":"string","description":"The whole scene. Only for a new one; later send edits"},"edits":{"type":"array","items":{"type":"object","properties":{"find":{"type":"string","description":"Text that is there exactly once. Empty adds `put` at the end"},"put":{"type":"string"}},"required":["find","put"],"additionalProperties":false}},"camera":{"type":"string","description":"Look from elsewhere this once: `x y z to x y z`"},"picture":{"type":"integer","description":"Width in pixels, 0 for none. 480 when left out","minimum":0,"maximum":1600}},"required":["game"],"additionalProperties":false}"#)?
+    let which = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"},"name":{"type":"string","description":"The scene's name, `scene` when left out"}},"required":["game"],"additionalProperties":false}"#)?
+    let reads = mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) }
+    let swaps = mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(true), open_world_hint: .Some(false) }
+    [
+        mcp.Tool.new("guide", "The scene language on one page. Read it once before `scene`.", move none).with_annotations(reads.clone()),
+        mcp.Tool.new("models", "The models a game has, with size, triangles and clips.", move game).with_annotations(move reads),
+        mcp.Tool.new("scene", "Write a scene, or change it with `edits`, and see it: answers with sizes, mistakes and a picture. Without text and edits it only looks.", move work).with_annotations(swaps.clone()),
+        mcp.Tool.new("write_level", "Turn a finished scene into the game's level.blood.", move which).with_annotations(move swaps),
+    ]
+}
+
+fn said(e: std.sys.IoError) -> str {
+    match e.kind { .NotFound => "it is not there", .Denied => "access is denied", .IsDir => "it is a folder", _ => "the system refused" }
+}
+
+fn read(path: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { e => fail Stop { why: "cannot read $name: ${said(e)}" } }
+    if size > LARGEST { fail Stop { why: "$name is larger than 256 MB" } }
+    std.sys.Fs.read(path) catch { e => fail Stop { why: "cannot read $name: ${said(e)}" } }
+}
+
+fn text(path: str, name: str) -> str needs { std.sys.Fs } fails { Stop } {
+    std.bytes.to_str(read(path, name)?) catch { _ => fail Stop { why: "$name is not text" } }
+}
+
+fn write(path: str, name: str, s: str) needs { std.sys.Fs } fails { Stop } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    std.sys.Fs.write(path, b.into_vec()) catch { e => fail Stop { why: "cannot write $name: ${said(e)}" } }
+}
+
+fn there(path: str) -> bool needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.exists(path) catch { e => fail Stop { why: "cannot look at $path: ${said(e)}" } }
+}
+
+/// A name that is safe as a file or folder.
+fn named(s: str) -> bool {
+    if s.len() == 0 || s.len() > 32 || s.byte(0) < 97 || s.byte(0) > 122 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95) { return false }
+    }
+    true
+}
+
+/// The folder of a game that exists.
+fn home(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
+    if !named(game) { fail Stop { why: "`$game` is not a game name: small letters, digits and _" } }
+    let at = "$root/examples/$game"
+    if !there("$at/scene.blood")? { fail Stop { why: "there is no game `$game` in examples/" } }
+    at
+}
+
+/// The names of the game's models, without `.glb`.
+fn shelf(at: str) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let out: Vec<str> = []
+    if !there("$at/models")? { return out }
+    for e in std.sys.Fs.list("$at/models") catch { e => fail Stop { why: "cannot look at the models: ${said(e)}" } } {
+        if e.name.ends_with(".glb") { out.push(e.name[0..e.name.len() - 4].clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// Reads a model as the engine does, or says why it cannot.
+fn load(at: str, name: str) -> (stage.set.Model, Vec<engine.draw.Vertex>) needs { std.sys.Fs } fails { Stop } {
+    let file = read("$at/models/$name.glb", "$name.glb")?
+    let all: Vec<engine.draw.Vertex> = []
+    let none = engine.space.v4(0.0, 0.0, 0.0, 0.0)
+    let zero = engine.space.v3(0.0, 0.0, 0.0)
+    for _ in 0..65535 { all.push(engine.draw.Vertex { at: zero, normal: zero, color: zero, bones: none, weights: none, uv: engine.space.V2 { x: 0.0, y: 0.0 }, image: 0, clear: 0, alpha: 1.0, glow: zero }) }
+    let (n, clips) = try {
+        let n = engine.glb.read(file, mut all)?
+        (n, if all[0..n].any(|v| v.weights.x > 0.0) { engine.rig.names(file)? } else { [] })
+    } catch {
+        std.json.Bad { .. } => fail Stop { why: "$name.glb is damaged" },
+        engine.glb.Unsupported { at: why } => fail Stop { why: "the engine cannot use $name.glb: ${engine.why.reason(why)} (check $why)" },
+    }
+    if n == 0 { fail Stop { why: "$name.glb holds no triangles" } }
+    all.truncate(n)
+    let (low, high) = stage.look.bounds(all)
+    (stage.set.Model { low, high, triangles: n / 3, clips }, move all)
+}
+
+fn models(root: str, game: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let at = home(root, game)?
+    let names = shelf(at)?
+    if names.len() == 0 { return "$game has no models yet. Put .glb files in examples/$game/models. `box` and `ball` need none.\n" }
+    let s = "name: width x height x depth in metres, triangles, clips\n"
+    for name in names {
+        let line = try {
+            let (m, _) = load(at, name)?
+            "$name: ${stage.look.size(m.low, m.high)}, ${m.triangles}${if m.clips.len() > 0 { ", ${std.text.join(m.clips, " ")}" } else { "" }}\n"
+        } catch { Stop { why } => "$name: not usable, $why\n" }
+        s.push(line)
+    }
+    s
+}
+
+/// Applies the edits in order. All of them or none.
+fn changed(old: str, edits: Vec<Edit>) -> str fails { Stop } {
+    let s = old.clone()
+    for k in 0..edits.len() {
+        let e = edits[k]
+        if e.find == "" {
+            if s.len() > 0 && !s.ends_with("\n") { s.push("\n") }
+            s.push(e.put)
+            continue
+        }
+        let n = std.text.count(s, e.find)
+        if n != 1 { fail Stop { why: "edit ${k + 1}: `${e.find}` is there ${if n == 0 { "not at all" } else { "$n times" }}, so nothing was changed" } }
+        s = std.text.replace(s, e.find, e.put)
+    }
+    s
+}
+
+/// What a tool says. `bad` text is a mistake to mend.
+struct Answer { text: str, picture: Option<Vec<u8>>, bad: bool }
+
+fn plain(s: str) -> Answer { Answer { text: s.clone(), picture: .None, bad: false } }
+fn told(s: str) -> Answer { Answer { text: s.clone(), picture: .None, bad: true } }
+
+/// Loads what the scene names. Missing models are mistakes of the text.
+fn loaded(at: str, scene: stage.words.Scene) -> (Loaded, Vec<stage.words.Problem>) needs { std.sys.Fs } fails { Stop } {
+    let out = Loaded { models: [], vertices: [] }
+    let wrong: Vec<stage.words.Problem> = []
+    let known = shelf(at)?
+    for k in 0..scene.models.len() {
+        let name = scene.models[k].clone()
+        let line = 0u32
+        for i in scene.items { if i.kind == .Model && i.model.to_u64() == k && line == 0 { line = i.line } }
+        let why = if !known.any(|m| m == name) { "the game has no model `$name`${stage.words.near(name, known)} The tool `models` lists them" } else {
+            try {
+                let (m, v) = load(at, name)?
+                out.models.push(move m)
+                out.vertices.push(move v)
+                ""
+            } catch { Stop { why } => why }
+        }
+        if why != "" { wrong.push(stage.words.Problem { line, why }) }
+    }
+    (move out, move wrong)
+}
+
+/// Draws the picture with the program for it, and reads it back as a `.png`.
+fn drawn(root: str, at: str, own: str, width: u32) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let high = width * 5 / 8
+    let cmd = std.sys.command("$root/build/stage/shot")
+    for a in ["$own.stage", "$at/models", "$width", "$high", "$own.ppm"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 90 * SECOND)
+    try { let _ = std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => fail Stop { why: "the picture program could not start" },
+        std.sys.Nonzero { output, .. } => fail Stop { why: output.stderr.trim() },
+    }
+    agent.png.write(read("$own.ppm", "the picture")?, width, high) ?? fail Stop { why: "the picture came out damaged" }
+}
+
+/// The picture of a scene, or why there is none. Its two files are gone afterwards either way.
+fn picture(root: str, at: str, scene: str, width: u32) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let own = "$root/build/stage/${std.sys.Process.pid()}"
+    write("$own.stage", "the scene for the picture", scene)?
+    let out: Result<Vec<u8>, str> = try { .Ok(drawn(root, at, own, width)?) } catch { Stop { why } => .Err(why) }
+    for file in ["$own.stage", "$own.ppm"] {
+        if there(file)? { std.sys.Fs.remove(file) catch { e => fail Stop { why: "cannot delete $file: ${said(e)}" } } }
+    }
+    match move out {
+        .Ok(png) => png,
+        .Err(why) => fail Stop { why },
+    }
+}
+
+fn scene(root: str, a: Work) -> Answer needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let at = home(root, a.game)?
+    if !named(a.name) { fail Stop { why: "`${a.name}` is not a scene name: small letters, digits and _" } }
+    if a.picture > 1600 || (a.picture > 0 && a.picture < 64) { fail Stop { why: "a picture is 64 to 1600 wide, or 0 for none" } }
+    let file = "$at/${a.name}.stage"
+    let short = "examples/${a.game}/${a.name}.stage"
+    if a.text != "" && a.edits.len() > 0 { fail Stop { why: "send the whole text or edits, not both" } }
+    let now = if a.text != "" { a.text.clone() } else {
+        if !there(file)? && a.edits.len() == 0 { fail Stop { why: "there is no $short yet. Send `text`" } }
+        changed(if there(file)? { text(file, short)? } else { "" }, a.edits)?
+    }
+    if now.len() > stage.words.LARGEST { fail Stop { why: "a scene is at most ${stage.words.LARGEST} letters" } }
+    // Kept even with mistakes, so that a small edit can mend them.
+    if a.text != "" || a.edits.len() > 0 { write(file, short, now)? }
+    let seen = if a.camera == "" { now.clone() } else { "$now\ncamera ${std.text.replace(a.camera, "\n", " ")}\n" }
+    let (s, wrong) = stage.words.read(seen)
+    let (ready, missing) = loaded(at, s)?
+    for p in missing { wrong.push(stage.words.Problem { line: p.line, why: p.why.clone() }) }
+    if missing.len() == 0 { for p in stage.look.clips(s, ready.models) { wrong.push(stage.words.Problem { line: p.line, why: p.why.clone() }) } }
+    if wrong.len() > 0 { return told(stage.look.wrong(wrong)) }
+    let set = stage.set.build(s, ready.models)
+    let out = Answer { text: stage.look.report(s, ready.models, set, 1.6), picture: .None, bad: false }
+    if a.picture > 0 {
+        if !there("$root/build/stage/shot")? { out.text.push("No picture: build/stage/shot is not there. scripts/stage.sh builds it, on Linux only.\n") } else {
+            try { out.picture = .Some(picture(root, at, seen, a.picture)?) } catch { Stop { why } => out.text.push("No picture: $why\n") }
+        }
+    }
+    out
+}
+
+fn write_level(root: str, a: Which) -> str needs { std.sys.Fs } fails { Stop } {
+    let at = home(root, a.game)?
+    if !named(a.name) { fail Stop { why: "`${a.name}` is not a scene name" } }
+    let (s, wrong) = stage.words.read(text("$at/${a.name}.stage", "${a.name}.stage")?)
+    let (ready, missing) = loaded(at, s)?
+    if wrong.len() + missing.len() > 0 { fail Stop { why: "the scene has mistakes; look at it with `scene` first" } }
+    let old = "$at/level.blood"
+    // A level written by hand, or changed in the editor, is never overwritten.
+    if there(old)? {
+        let first = text(old, "level.blood")?
+        if !first.starts_with("// Made from ${a.name}.stage by tools/agent.") { fail Stop { why: "examples/${a.game}/level.blood was not made from this scene, so it stays. Rename it and its namespace first" } }
+    }
+    let set = stage.set.build(s, ready.models)
+    let things: Vec<engine.level.Thing> = []
+    for t in set.things {
+        let i = s.items[t.item.to_u64()]
+        if i.kind == .Model { things.push(engine.level.Thing { model: i.model, x: t.at.x, y: t.at.y, z: t.at.z, angle: t.turn, size: t.size }) }
+    }
+    let solids: Vec<engine.level.Solid> = []
+    for k in 0..ready.models.len() {
+        let m = ready.models[k]
+        let solid = engine.level.open()
+        for t in things {
+            if t.model.to_u64() != k { continue }
+            solid = engine.level.measure(ready.vertices[k], m.low.y, m.high.y, t.size)
+            if engine.level.ground(t, solid, things) { solid = engine.level.open() }
+            break
+        }
+        solids.push(solid)
+    }
+    write(old, "level.blood", stage.level.source(s, set, solids, a.game, "${a.name}.stage"))?
+    let out = "Wrote examples/${a.game}/level.blood: ${set.things.len()} things, ${s.models.len()} models. In scene.blood:\n- `model_name` returns `${a.game}.level.model_name(id)`; a game's own models come first, so pass `id - their count`\n- `frame`: `n = ${a.game}.level.draw(engine.draw.MODELS, mut out, n)`, plus that count\n- after `engine.walker.step`: `${a.game}.level.avoid(mut s.walker, 0.0)`\n- light: `engine.day.at(${a.game}.level.HOUR)`\n"
+    let gone = stage.level.lost(s)
+    if gone.len() > 0 { out.push("Lines ${std.text.join(gone.map(|l| "$l"), ", ")}: a level keeps no color, alpha or clip of a model. Draw those things in scene.blood.\n") }
+    out
+}
+
+fn answer(root: str, call: mcp.Tool.Call) -> Answer needs { std.sys.Fs, std.sys.Process } fails { Stop, std.json.Bad } {
+    if call.name == "guide" {
+        let _ = call.decode<Nothing>()?
+        return plain(text("$root/docs/STAGE.md", "docs/STAGE.md")?)
+    }
+    if call.name == "models" { return plain(models(root, call.decode<OneGame>()?.game)?) }
+    if call.name == "write_level" { return plain(write_level(root, call.decode<Which>()?)?) }
+    scene(root, call.decode<Work>()?)?
+}
+
+/// The picture as the protocol wants it, in base64.
+fn letters(p: [u8]) -> str {
+    let out = Vec.filled(std.enc.base64_encoded_len(p.len(), .Standard), 0u8)
+    let n = std.enc.base64_encode_into(p, .Standard, mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+fn result(a: Answer) -> mcp.Tool.Result {
+    if a.bad { return mcp.Tool.Result.error(a.text.clone()) }
+    let r = mcp.Tool.Result.text(a.text.clone())
+    if a.picture is .Some(p) { r.content.push(mcp.Content.Image { data_base64: letters(p), mime_type: "image/png" }) }
+    r
+}
+
+fn serve(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+    let session = mcp.Session.new(mcp.Session.Config.new("marrow-stage", VERSION.clone()), mcp.Catalog.new(tools: tools()?)?)?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut session)? is .Some(event) {
+        if event is .CallTool(call) {
+            let out = try { result(answer(root, call)?) } catch {
+                Stop { why } => mcp.Tool.Result.error(why),
+                std.json.Bad { .. } => mcp.Tool.Result.error("the arguments do not fit this tool; see its schema"),
+            }
+            let _ = session.reply_tool(call.id, move out)
+        }
+    }
+}
+
+/// The first argument is the engine folder; without it, the folder the server starts in.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let root = if std.sys.Env.arg(0) is .Some(a) { a } else { "." }
+    if !(try { there("$root/docs/STAGE.md")? } catch { Stop { why } => { std.sys.Stdio.eprintln("marrow-stage: $why"); false } }) {
+        std.sys.Stdio.eprintln("marrow-stage: $root is not the engine folder. Give its path as the first argument.")
+        return 1
+    }
+    try { serve(root)?; 0 } catch {
+        mcp.Error { message, .. } => { std.sys.Stdio.eprintln("marrow-stage: $message"); 1 }
+        mcp.stdio.Error { message, .. } => { std.sys.Stdio.eprintln("marrow-stage: $message"); 1 }
+    }
+}
+
+test "edits change all or nothing" {
+    assert changed("put a at 0 0\nput b at 1 1", [Edit { find: "b at 1 1", put: "b at 2 2" }, Edit { find: "", put: "ball 1" }])? == "put a at 0 0\nput b at 2 2\nball 1"
+    for bad in ["put", "c"] {
+        let gone = false
+        let _ = changed("put a\nput b", [Edit { find: bad.clone(), put: "x" }]) catch { Stop { .. } => { gone = true; "" } }
+        assert gone
+    }
+}
+
+test "names never leave the folder" {
+    assert named("yard_2")
+    for bad in ["", "..", "a/b", "A", "a.b"] { assert !named(bad) }
+}

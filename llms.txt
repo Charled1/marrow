@@ -9,6 +9,7 @@ Skinned characters walk through a lit, textured 3D scene with real-time shadows 
 - [README](README.md): features, build steps, architecture, roadmap, FAQ
 - [AGENTS.md](AGENTS.md): rules for coding agents
 - [docs/CONVERT.md](docs/CONVERT.md): moving a game from Unity, Godot, Unreal or Blender, with the MCP server in [tools/convert](tools/convert/main.blood)
+- [docs/STAGE.md](docs/STAGE.md): building scenes as text with pictures back, through the MCP server in [tools/agent](tools/agent/main.blood)
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to send changes
 
 ## Code

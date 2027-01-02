@@ -30,6 +30,8 @@ jobs:
           # The exports are the same in every example, except for its name.
           for e in farm tower topple; do diff <(sed "s/$e/NAME/g" examples/$e/exports.blood) <(sed 's/cube/NAME/g' examples/cube/exports.blood); done
       - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp.sh && BLOOD_HOME="$RUNNER_TEMP/blood" scripts/mcp-check.sh
+      - run: sudo apt-get update && sudo apt-get install -y libegl-dev libgl-dev libgl1-mesa-dri
+      - run: BLOOD_HOME="$RUNNER_TEMP/blood" scripts/stage.sh && BLOOD_HOME="$RUNNER_TEMP/blood" scripts/stage-check.sh
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

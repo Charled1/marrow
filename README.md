@@ -84,6 +84,7 @@ A small Unity game already runs on it, and its level can be changed in the [scen
 | Interface | Rounded plates, shadows, buttons, a slider and a choice; adapts to wide and tall screens. The example is in English and Turkish |
 | Saving | Numbered fields with a checksum, so old saves open in new versions; the last good file always survives a crash or a full disk |
 | Moving from other engines | An MCP server for AI assistants, written in Blood: takes a whole level apart into models and places. Rules are written again |
+| Scenes as text | An MCP server with which an AI assistant builds a scene in a few lines, gets sizes, mistakes and a picture back, and turns it into a level. Pictures on Linux only |
 | Scene editor | Windows only. Places models and markers; colours, sounds and rules are still written in Blood |
 | Physics | Up to 64 boxes and balls that fall, tip, slide, bounce and stack, and sleep when they rest. A walking character pushes them, slower the heavier they are. No other shapes, joints or springs yet |
 | Linux, macOS, iOS, web | Not supported |
@@ -162,6 +163,17 @@ It moves what can be seen and heard. **Scripts are not translated by a button**:
 [guide](docs/CONVERT.md), which also says what the engine cannot do yet. The server reads the files you name, writes only
 inside `examples/`, and can neither start programs nor use the network.
 
+A second server lets an assistant build scenes itself. It writes a few lines of text, gets back sizes, mistakes such as a cup that
+floats, and a small picture from the engine's own renderer, and sends only what changes:
+
+```sh
+scripts/stage.sh                                                      # builds build/stage/marrow-stage
+claude mcp add marrow-stage -- "$PWD/build/stage/marrow-stage" "$PWD"
+```
+
+The language fits on [one page](docs/STAGE.md). Scenes are kept as `examples/<game>/<name>.stage`, and one of them can become the game's
+`level.blood`. Pictures need Linux, with GCC, `libegl-dev` and `libgl-dev`; no window or graphics card. Elsewhere the numbers still come.
+
 ## How it works
 
 ```text
@@ -173,7 +185,7 @@ core/         Blood: maths, camera, input, walking, animation, sound mixer, inte
 platform/     C: render/ (OpenGL), sound/ and save/ are shared; android/ and windows/ own the window, input and speaker.
 ```
 
-`tools/convert` is the MCP server and uses the readers in `core/`; `tools/editor` is the scene editor. `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
+`tools/convert` is the MCP server and uses the readers in `core/`; `tools/editor` is the scene editor; `tools/stage` reads scenes written as text, and `tools/agent` is the MCP server for them. `platform/` calls the game and never the other way round. Each frame, `engine_frame` returns a camera, the sun's view, the
 character's bones and a list of *mesh, position, colour*; `engine_cues` returns the sounds to start. The interface is a second list, of flat rectangles and letters. Replacing OpenGL, or
 adding a system, means writing one folder in `platform/`.
 
@@ -216,6 +228,7 @@ scripts/windows.sh farm --shot # threads, saves, 120,000 damaged files, three pi
 scripts/edit.sh tower --play steps.txt # works in the editor by such a list, on a copy of the level
 build/windows/host.exe --play steps.txt # plays a game by a list of taps and saves pictures; see platform/windows/host.c
 scripts/mcp.sh && scripts/mcp-check.sh # a whole conversation with the MCP server, then compiles what it made
+scripts/stage.sh && scripts/stage-check.sh # builds a scene through the other server, then compiles its level
 scripts/lifecycle.sh           # on a phone: background and reopen 20 times, watching memory
 ```
 

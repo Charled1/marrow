@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
-// OpenGL names. Android links them; Windows only exports OpenGL 1.1, so the rest is loaded.
+// OpenGL names. Android links them; Windows only exports OpenGL 1.1, so the rest is loaded, there and on Linux.
 #pragma once
 #ifdef __ANDROID__
 #include <GLES3/gl3.h>
 #define SHADER_HEADER "#version 300 es\nprecision highp float;\nprecision highp sampler2DShadow;\n"
 static int load_gl(void) { return 1; }
 #else
+#ifdef _WIN32
 #include <windows.h>
 #include <GL/gl.h>
+#define FIND_GL(name) wglGetProcAddress(name)
+#else
+// Linux declares a few of the functions below by itself, which would clash with the pointers.
+#define glActiveTexture glActiveTexture_of_the_system
+#include <GL/gl.h>
+#undef glActiveTexture
+#include <EGL/egl.h>
+#define FIND_GL(name) eglGetProcAddress(name)
+#endif
 #include <GL/glext.h>
 #define SHADER_HEADER "#version 330 core\n"
 #define GL_FUNCTIONS(X) \
@@ -33,7 +43,7 @@ GL_FUNCTIONS(X)
 #undef X
 static int load_gl(void) {
     int ok = 1;
-#define X(type, name) ok &= (name = (type)(void *)wglGetProcAddress(#name)) != NULL;
+#define X(type, name) ok &= (name = (type)(void *)FIND_GL(#name)) != NULL;
     GL_FUNCTIONS(X)
 #undef X
     return ok;

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MPL-2.0
+/// A scene that the renderer's host loads as text, for `platform/linux/shot.c`. It stands still.
+namespace stage.scene;
+
+const LETTERS: u64 = 65536
+
+@repr(C)
+pub struct State { text: [u8; 65536], size: u32, low: [engine.space.V3; 250], high: [engine.space.V3; 250] }
+
+fn words(s: State) -> stage.words.Scene {
+    let text = std.text.from_utf8_lossy(s.text[0..s.size.to_u64()])
+    let (scene, _) = stage.words.read(text)
+    scene
+}
+
+/// Returns 0, or the line of the first mistake, or 4294967295 for a text that is too long.
+pub fn open(mut s: State, text: [u8]) -> u32 {
+    s.size = 0
+    if text.len() > LETTERS { return std.u32.MAX }
+    for i in 0..text.len() { s.text[i] = text[i] }
+    s.size = text.len().to_u32()
+    let plain = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return 1 }
+    let (_, wrong) = stage.words.read(plain)
+    if wrong.len() > 0 { wrong[0].line } else { 0 }
+}
+
+/// The file name of model `id`, or nothing past the last.
+pub fn asset(s: State, id: u32) -> str {
+    let scene = words(s)
+    if id.to_u64() < scene.models.len() { "${scene.models[id.to_u64()]}.glb" } else { "" }
+}
+
+/// The renderer has read model `id`.
+pub fn ready(mut s: State, id: u32, vertices: [engine.draw.Vertex]) {
+    if id.to_u64() >= stage.words.MODELS || vertices.len() == 0 { return }
+    let (low, high) = stage.look.bounds(vertices)
+    s.low[id.to_u64()] = low
+    s.high[id.to_u64()] = high
+}
+
+pub fn frame(s: State, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw]) -> u32 {
+    let scene = words(s)
+    let models: Vec<stage.set.Model> = []
+    for k in 0..scene.models.len() { models.push(stage.set.Model { low: s.low[k], high: s.high[k], triangles: 0, clips: [] }) }
+    let set = stage.set.build(scene, models)
+    view = stage.set.view(scene, set, aspect)
+    stage.set.draw(scene, set, rigs, baked, mut joints, mut out)
+}
