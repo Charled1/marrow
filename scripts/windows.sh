@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Usage: scripts/windows.sh [example] [--shot]. The example is a folder in examples/, farm by default.
+# Usage: scripts/windows.sh [example] [--shot | --live]. The example is a folder in examples/, farm by default.
 # Builds build/windows/{engine.dll,host.exe} with Blood and MinGW-w64 GCC, then runs the checks.
+# --live then starts the game and shows its scene again whenever a .stage file or a model of it changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/env.sh
@@ -14,7 +15,9 @@ FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav example
 OUT=build/windows
 mkdir -p "$OUT/files"
 rm -f "$OUT"/files/*
+SCENES=(examples/"$EXAMPLE"/*.stage)
 [ ${#FILES[@]} = 0 ] || cp "${FILES[@]}" "$OUT/files/"
+[ ${#SCENES[@]} = 0 ] || cp "${SCENES[@]}" "$OUT/files/"
 . scripts/windows-link.sh
 
 blood build "$EXAMPLE.exports" --emit cdylib --emit-header "$OUT/engine.h" -o "$OUT/engine.dll"
@@ -28,3 +31,4 @@ if [ "$FLAG" = "--shot" ]; then
     "$OUT/host.exe" --shot "$OUT/shot-moved.bmp" -0.35 0 1.6 -0.8 -0.4 50
     "$OUT/host.exe" --shot "$OUT/shot-menu.bmp" 0 0 1 0 0 50 menu
 fi
+if [ "$FLAG" = "--live" ]; then "$OUT/host.exe" --live "examples/$EXAMPLE"; fi

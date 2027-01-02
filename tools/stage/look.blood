@@ -5,18 +5,8 @@ namespace stage.look;
 /// More would cost the assistant more to read than it helps.
 const MOST: u64 = 12
 
-pub fn bounds(all: [engine.draw.Vertex]) -> (engine.space.V3, engine.space.V3) {
-    let (low, high) = (all[0].at, all[0].at)
-    for v in all {
-        if v.at.x < low.x { low.x = v.at.x }
-        if v.at.y < low.y { low.y = v.at.y }
-        if v.at.z < low.z { low.z = v.at.z }
-        if v.at.x > high.x { high.x = v.at.x }
-        if v.at.y > high.y { high.y = v.at.y }
-        if v.at.z > high.z { high.z = v.at.z }
-    }
-    (low, high)
-}
+/// What the report tells about a model.
+pub struct Known { triangles: u64, clips: Vec<str> }
 
 /// A number with up to two digits after the point.
 pub fn short(x: f32) -> str {
@@ -28,7 +18,7 @@ pub fn short(x: f32) -> str {
 pub fn size(low: engine.space.V3, high: engine.space.V3) -> str { "${short(high.x - low.x)} x ${short(high.y - low.y)} x ${short(high.z - low.z)}" }
 
 /// One line for each mistake.
-pub fn wrong(all: Vec<stage.words.Problem>) -> str {
+pub fn wrong(all: Vec<engine.words.Problem>) -> str {
     let s = "${all.len()} ${if all.len() == 1 { "mistake" } else { "mistakes" }}, nothing drawn:\n"
     for k in 0..all.len() {
         if k == MOST { s.push("and ${all.len() - MOST} more\n"); break }
@@ -38,19 +28,19 @@ pub fn wrong(all: Vec<stage.words.Problem>) -> str {
 }
 
 /// Clips that a model does not have.
-pub fn clips(scene: stage.words.Scene, models: [stage.set.Model]) -> Vec<stage.words.Problem> {
-    let out: Vec<stage.words.Problem> = []
+pub fn clips(scene: engine.words.Scene, models: [Known]) -> Vec<engine.words.Problem> {
+    let out: Vec<engine.words.Problem> = []
     for i in scene.items {
         if i.clip == "" { continue }
         let m = models[i.model.to_u64()]
         if m.clips.any(|c| c == i.clip) { continue }
         let name = scene.models[i.model.to_u64()].clone()
-        out.push(stage.words.Problem { line: i.line, why: if m.clips.len() == 0 { "`$name` has no clips to play" } else { "`$name` has no clip `${i.clip}`; it has ${std.text.join(m.clips, ", ")}" } })
+        out.push(engine.words.Problem { line: i.line, why: if m.clips.len() == 0 { "`$name` has no clips to play" } else { "`$name` has no clip `${i.clip}`; it has ${std.text.join(m.clips, ", ")}" } })
     }
     out
 }
 
-fn name(s: stage.words.Scene, line: u32) -> str {
+fn name(s: engine.words.Scene, line: u32) -> str {
     for i in s.items {
         if i.line != line { continue }
         let what = if i.name != "" { i.name.clone() } else { match i.kind { .Model => s.models[i.model.to_u64()].clone(), .Box => "box", .Ball => "ball" } }
@@ -60,19 +50,19 @@ fn name(s: stage.words.Scene, line: u32) -> str {
 }
 
 /// How much there is and how large, then what looks like a mistake.
-pub fn report(s: stage.words.Scene, models: [stage.set.Model], set: stage.set.Set, aspect: f32) -> str {
+pub fn report(s: engine.words.Scene, models: [Known], set: engine.set.Set, aspect: f32) -> str {
     let triangles = if s.ground is .Some(_) { 12u64 } else { 0 }
     for t in set.things {
         let i = s.items[t.item.to_u64()]
         triangles += match i.kind { .Model => models[i.model.to_u64()].triangles, .Box => 12, .Ball => 480 }
     }
-    let (low, high) = stage.set.around(set)
+    let (low, high) = stage.check.around(set)
     let out = "${set.things.len()} things, $triangles triangles, ${size(low, high)} m (x ${short(low.x)}..${short(high.x)}, y ${short(low.y)}..${short(high.y)}, z ${short(low.z)}..${short(high.z)})\n"
-    if set.full { out.push("- only the first ${stage.words.THINGS} things fit\n") }
+    if set.full { out.push("- only the first ${engine.words.THINGS} things fit\n") }
     for (line, fit) in set.short { out.push("- ${name(s, line)}: room for only $fit\n") }
-    let all = stage.set.faults(s, set)
+    let all = stage.check.faults(s, set)
     for k in 0..all.len() {
-        if k == MOST { out.push("- and ${if all.len() == stage.set.FAULTS { "at least " } else { "" }}${all.len() - MOST} more like these\n"); break }
+        if k == MOST { out.push("- and ${if all.len() == stage.check.FAULTS { "at least " } else { "" }}${all.len() - MOST} more like these\n"); break }
         let f = all[k]
         let often = if f.times > 1 { ", ${f.times} times" } else { "" }
         out.push("- ${name(s, f.line)} ")
@@ -82,7 +72,7 @@ pub fn report(s: stage.words.Scene, models: [stage.set.Model], set: stage.set.Se
             .Overlaps => if f.line == f.other { "has copies that reach ${short(f.by)} m into each other$often\n" } else { "and ${name(s, f.other)} reach ${short(f.by)} m into each other$often\n" },
         })
     }
-    let gone = stage.set.unseen(s, set, aspect)
+    let gone = stage.check.unseen(s, set, aspect)
     if gone.len() > 0 { out.push("- not in the picture: ${std.text.join(gone.map(|l| name(s, l)), ", ")}\n") }
     out
 }

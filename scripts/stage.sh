@@ -13,6 +13,6 @@ case "$(uname -s)" in
 MINGW* | MSYS*) . scripts/windows-link.sh; END=.exe ;;
 Linux)
     blood build stage.exports --emit cdylib --emit-header "$OUT/engine.h" -o "$OUT/libstage.so"
-    gcc -std=gnu17 -O2 -Wall -Wextra -DMARROW_STAGE -I "$OUT" -I platform/render platform/linux/shot.c platform/render/render.c -L "$OUT" -lstage -lEGL -lGL -lm -Wl,-rpath,'$ORIGIN' -o "$OUT/shot" ;;
+    gcc -std=gnu17 -O2 -Wall -Wextra -I "$OUT" -I platform/render platform/linux/shot.c platform/render/render.c -L "$OUT" -lstage -lEGL -lGL -lm -Wl,-rpath,'$ORIGIN' -o "$OUT/shot" ;;
 esac
 blood build agent.main --release -o "$OUT/marrow-stage$END"

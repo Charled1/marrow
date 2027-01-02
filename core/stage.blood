@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MPL-2.0
+/// A scene written as text, in a game. The game names the file in `stage_name`; the renderer reads it and its models
+/// when the game starts, and hands them to `stage`. So a change of the text needs no new build, and a host that
+/// looks after the file shows it in the running game.
+namespace engine.stage;
+
+/// What stands for a box or a ball in `solid`.
+const BOX: u32 = 1000
+const BALL: u32 = 1001
+
+/// One thing. `name` is `engine.rig.tag` of what follows `as` in the text, or zero, and `clip` of what follows `play`.
+/// Rules may move, turn, tint and hide it.
+@repr(C) @derive(Copy)
+pub struct Stood { at: engine.space.V3, turn: f32, size: f32, shape: engine.space.V3, tint: engine.space.V3, alpha: f32, mesh: u32, clip: u32, time: f32, name: u32, solid: u32, hidden: u32 }
+
+/// `time` runs the clips. `eye`, `ahead` and `angle` are the scene's camera if `looks` is 1. `seal` tells one scene from
+/// another.
+@repr(C)
+pub struct Stage {
+    things: [Stood; 2001], count: u32, solids: [engine.level.Solid; 250], lamps: [engine.draw.Lamp; 32], lit: u32, hour: f32,
+    looks: u32, eye: engine.space.V3, ahead: engine.space.V3, angle: f32, time: f32, seal: u32,
+}
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+/// An empty stage. A game that starts anew must keep the stage it has, since the file is read only once.
+pub fn start() -> Stage {
+    let none = v3(0.0, 0.0, 0.0)
+    let thing = Stood { at: none, turn: 0.0, size: 1.0, shape: none, tint: none, alpha: 1.0, mesh: 0, clip: 0, time: 0.0, name: 0, solid: 0, hidden: 0 }
+    Stage {
+        things: [thing; 2001], count: 0, solids: [engine.level.open(); 250], lamps: [engine.draw.lamp(none, none, 0.0); 32], lit: 0, hour: 15.0,
+        looks: 0, eye: none, ahead: none, angle: 0.0, time: 0.0, seal: 0,
+    }
+}
+
+/// What is wrong with the text, a few lines for the person who wrote it, or nothing.
+pub fn wrong(text: str) -> str {
+    let (_, all) = engine.words.read(text)
+    let s = ""
+    for k in 0..all.len() {
+        if k == 5 { s.push("and ${all.len() - 5} more\n"); break }
+        s.push("line ${all[k].line}: ${all[k].why}\n")
+    }
+    s
+}
+
+/// The model files the text names, one to a line.
+pub fn files(text: str) -> str {
+    let (scene, _) = engine.words.read(text)
+    let s = ""
+    for m in scene.models { s.push("$m.glb\n") }
+    s
+}
+
+/// Puts up the scene. `models` are those of `files`, in that order. Returns false, and leaves everything where the
+/// game has moved it, when this very scene stands already, as after a phone has taken the window away for a while.
+pub fn open(mut g: Stage, text: str, models: [engine.set.Model]) -> bool {
+    let seal = (engine.rig.tag(text).to_u64() * 31 + 1)
+    for m in models { seal = (seal * 31 + m.mesh.to_u64() + 1) % 4294967291 }
+    if g.seal.to_u64() == seal { return false }
+    let (s, _) = engine.words.read(text)
+    let set = engine.set.build(s, models)
+    g.count = 0
+    if s.ground is .Some(a) {
+        g.things[0] = Stood { at: v3(0.0, -0.05, 0.0), turn: 0.0, size: 1.0, shape: v3(a.size, 0.1, a.size), tint: a.tint, alpha: 1.0, mesh: engine.draw.CUBE, clip: 0, time: 0.0, name: engine.rig.tag("ground"), solid: BOX, hidden: 0 }
+        g.count = 1
+    }
+    for k in 0..set.things.len() {
+        if g.count.to_u64() >= g.things.len() { break }
+        let t = set.things[k]
+        let i = s.items[t.item.to_u64()]
+        // Of several copies the first has the name.
+        let first = k == 0 || set.things[k - 1].item != t.item
+        g.things[g.count.to_u64()] = Stood {
+            at: t.at, turn: t.turn, size: t.size, shape: i.shape, tint: i.tint, alpha: i.alpha,
+            mesh: match i.kind { .Model => if i.model.to_u64() < models.len() { models[i.model.to_u64()].mesh } else { engine.draw.CUBE }, .Box => engine.draw.CUBE, .Ball => engine.draw.BALL },
+            clip: if i.clip == "" { 0 } else { engine.rig.tag(i.clip) }, time: i.time, name: if first && i.name != "" { engine.rig.tag(i.name) } else { 0 },
+            solid: match i.kind { .Model => i.model, .Box => BOX, .Ball => BALL }, hidden: 0,
+        }
+        g.count += 1
+    }
+    let solids = engine.set.solids(s, set, models)
+    for k in 0..solids.len() { if k < g.solids.len() { g.solids[k] = solids[k] } }
+    g.lit = 0
+    for l in s.lamps {
+        g.lamps[g.lit.to_u64()] = l.lamp
+        g.lit += 1
+    }
+    g.hour = s.hour
+    g.looks = 0
+    if s.camera is .Some(c) {
+        g.looks = 1
+        g.eye = c.eye
+        g.ahead = c.ahead
+        g.angle = c.angle
+    }
+    g.seal = seal.to_u32()
+    true
+}
+
+/// The number in `things` of the thing that the text names with `as`. Ask again after `stage` was called.
+pub fn find(g: Stage, name: str) -> Option<u64> {
+    let t = engine.rig.tag(name)
+    for k in 0..g.count.to_u64() { if g.things[k].name == t { return .Some(k) } }
+    .None
+}
+
+/// Moves the clips on, by the seconds of one step.
+pub fn step(mut g: Stage, dt: f32) { g.time += dt }
+
+/// Gives a picture the scene's time of day and lamps. Pass `engine.day.at(g.hour).way` to `engine.draw.view` first.
+pub fn dress(g: Stage, mut v: engine.draw.View) {
+    engine.day.dress(mut v, engine.day.at(g.hour))
+    for k in 0..g.lit.to_u64() { let _ = engine.draw.shine(mut v, g.lamps[k]) }
+}
+
+fn stretch(a: engine.space.V4, k: f32) -> engine.space.V4 { engine.space.v4(a.x * k, a.y * k, a.z * k, a.w) }
+
+/// Adds the scene to `out` from place `from` on and returns the new count. `used` counts the joints of all characters
+/// in the picture, as in `engine.act.pose`. What does not fit is left out.
+pub fn draw(g: Stage, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], mut joints: [engine.space.Mat4], mut used: u32, mut out: [engine.draw.Draw], from: u32) -> u32 {
+    let n = from.to_u64()
+    for k in 0..g.count.to_u64() {
+        if n >= out.len() { break }
+        let t = g.things[k]
+        if t.hidden != 0 { continue }
+        let m = engine.space.place(t.at, t.turn, t.size)
+        m.a = stretch(m.a, t.shape.x)
+        m.b = stretch(m.b, t.shape.y)
+        m.c = stretch(m.c, t.shape.z)
+        out[n] = engine.draw.placed(t.mesh, m, t.tint)
+        out[n].alpha = t.alpha
+        if t.mesh >= engine.draw.MODELS && t.mesh.to_u64() < rigs.len() && rigs[t.mesh.to_u64()].joints > 0 { out[n].skinned = posed(t, g.time, rigs[t.mesh.to_u64()], baked, mut joints, mut used) }
+        n += 1
+    }
+    n.to_u32()
+}
+
+/// A character without a clip of its own stands in `idle`, if it has that.
+fn posed(t: Stood, time: f32, rig: engine.rig.Rig, baked: [engine.space.Mat4], mut joints: [engine.space.Mat4], mut used: u32) -> u32 {
+    let want = if t.clip == 0 { engine.rig.tag("idle") } else { t.clip }
+    for k in 0..rig.count {
+        if rig.clips[k.to_u64()].name != want { continue }
+        let a = engine.act.start()
+        a.now = k
+        let long = engine.rig.seconds(rig.clips[k.to_u64()])
+        let now = time + t.time
+        a.time = now - (now / long).floor() * long
+        return engine.act.pose(a, rig, baked, mut joints, mut used)
+    }
+    0
+}
+
+/// Keeps a character out of the scene's things. `floor` is the height it walks at.
+pub fn avoid(g: Stage, mut w: engine.walker.Walker, floor: f32) {
+    // Pushing out of one thing can push into the next.
+    for _ in 0..3 {
+        let before = w
+        for k in 0..g.count.to_u64() {
+            let t = g.things[k]
+            if t.hidden != 0 { continue }
+            let (wide, high, deep) = (t.shape.x * 0.5, t.shape.y * 0.5, t.shape.z * 0.5)
+            let solid = if t.solid >= BOX { engine.level.Solid { round: t.solid == BALL, x: 0.0, z: 0.0, wide, deep, low: -high, high } } else { g.solids[t.solid.to_u64()] }
+            engine.level.avoid_one(mut w, engine.level.Thing { model: 0, x: t.at.x, y: t.at.y, z: t.at.z, angle: t.turn, size: t.size }, solid, floor)
+        }
+        if w.x == before.x && w.z == before.z { break }
+    }
+}
+
+priv fn model(mesh: u32) -> engine.set.Model {
+    let m = engine.set.blank()
+    m.low = v3(-1.0, 0.0, -1.0)
+    m.high = v3(1.0, 2.0, 1.0)
+    for k in 0u64..8 { m.shapes.solids[k] = engine.level.Solid { round: false, x: 0.0, z: 0.0, wide: 1.0, deep: 1.0, low: 0.0, high: 2.0 } }
+    m.shapes.high = 2.0
+    m.mesh = mesh
+    m
+}
+
+test "a scene stands in the game, and a new text replaces it" {
+    let g = start()
+    let text = "sky 20\nground 30\nput house at 0 -4 as home\nbox 1 1 1 at 5 0 color #f00 as crate\nlamp at 0 2 0\ncamera 0 2 9 to 0 1 0\nput house at 9 9 size 2"
+    assert wrong(text) == "" && files(text) == "house.glb\n"
+    assert open(mut g, text, [model(7)])
+    assert g.count == 4 && g.lit == 1 && g.looks == 1 && g.hour == 20.0
+    let .Some(crate) = find(g, "crate") else { assert false; return }
+    assert g.things[crate].at.x == 5.0 && g.things[crate].at.y == 0.5
+    assert find(g, "roof") is .None
+    // The rules move a thing. The same scene again, as after the window was away, leaves it there.
+    g.things[crate].at.x = 6.0
+    assert !open(mut g, text, [model(7)]) && g.things[crate].at.x == 6.0
+    // Another mesh for the same text is a model that was changed.
+    assert open(mut g, text, [model(8)]) && g.things[crate].at.x == 5.0 && g.things[1].mesh == 8
+    assert open(mut g, "ball 1", []) && g.count == 1 && g.lit == 0 && g.looks == 0
+}
+
+test "the scene is drawn and stands in the way" {
+    let g = start()
+    let _ = open(mut g, "ground 30\nput house at 0 -4 as home\nbox 1 1 1 at 5 0\nball 1 at -5 0", [model(7)])
+    let out: Vec<engine.draw.Draw> = []
+    for _ in 0..4 { out.push(engine.draw.thing(0, v3(0.0, 0.0, 0.0), 0.0, 1.0)) }
+    let used = 0u32
+    let none: Vec<engine.space.Mat4> = []
+    let n = draw(g, [], [], mut none, mut used, mut out, 1)
+    assert n == 4 && out[2].mesh == 7 && out[2].model.d.z == -4.0 && out[3].model.b.y == 1.0
+    for (x, z) in [(0.1f32, -4.9f32), (5.4, 0.1), (-5.4, 0.1)] {
+        let w = engine.walker.start()
+        w.x = x
+        w.z = z
+        avoid(g, mut w, 0.0)
+        assert (w.x - x).abs() + (w.z - z).abs() > 0.05
+        let again = w
+        avoid(g, mut again, 0.0)
+        assert (again.x - w.x).abs() + (again.z - w.z).abs() < 0.01
+    }
+    // What is hidden is neither seen nor felt.
+    let .Some(home) = find(g, "home") else { assert false; return }
+    g.things[home].hidden = 1
+    assert draw(g, [], [], mut none, mut used, mut out, 0) == 3
+    let w = engine.walker.start()
+    w.x = 0.0
+    w.z = -4.0
+    avoid(g, mut w, 0.0)
+    assert w.x == 0.0 && w.z == -4.0
+}
+
+test "mistakes are told in few lines" {
+    let s = wrong("bx 1\nbx 2\nbx 3\nbx 4\nbx 5\nbx 6\nbx 7")
+    assert s.starts_with("line 1: ") && s.ends_with("and 2 more\n")
+}

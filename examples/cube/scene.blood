@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-/// The smallest whole game: a window, input, a fixed-step loop and a cube that moves. Copy this
-/// folder to start your own. `exports.blood` hands these functions to the host.
+/// The smallest whole game: a window, input, a fixed-step loop, a cube that moves, and a scene for it in `scene.stage`. Copy
+/// this folder to start your own. `exports.blood` hands these functions to the host.
 namespace cube.scene;
 
 /// Everything the scene remembers. `before` is one step older, to draw smoothly between the two.
 @repr(C)
-pub struct State { orbit: engine.orbit.Orbit, clock: engine.clock.Clock, now: Cube, before: Cube, push_x: f32, push_z: f32 }
+pub struct State { orbit: engine.orbit.Orbit, clock: engine.clock.Clock, now: Cube, before: Cube, push_x: f32, push_z: f32, stage: engine.stage.Stage }
 
 @repr(C) @derive(Copy)
 pub struct Cube { x: f32, z: f32, turn: f32 }
@@ -18,7 +18,7 @@ fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
 
 pub fn open(mut s: State, _: u32, _: u32) {
     let c = Cube { x: 0.0, z: 0.0, turn: 0.4 }
-    s = State { orbit: engine.orbit.start(), clock: engine.clock.start(), now: c, before: c, push_x: 0.0, push_z: 0.0 }
+    s = State { orbit: engine.orbit.start(), clock: engine.clock.start(), now: c, before: c, push_x: 0.0, push_z: 0.0, stage: engine.stage.start() }
 }
 
 pub fn release(mut s: State) {
@@ -47,14 +47,15 @@ fn step(mut s: State) {
     s.now.x = within(s.now.x + s.push_x * pace)
     s.now.z = within(s.now.z + s.push_z * pace)
     s.now.turn = s.now.turn + 0.6 * engine.clock.STEP
+    engine.stage.step(mut s.stage, engine.clock.STEP)
 }
 
 /// Runs the steps that are due, then writes the camera and the list of things to draw.
 pub fn frame(
-    mut s: State, dt: f32, aspect: f32, _: [engine.rig.Rig], _: [engine.space.Mat4], _: [engine.font.Glyph],
-    mut view: engine.draw.View, mut _: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad], mut _: [engine.puff.Puff],
+    mut s: State, dt: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], _: [engine.font.Glyph],
+    mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad], mut _: [engine.puff.Puff],
 ) -> u32 {
-    if out.len() < 2 { return 0 }
+    if out.len() < 1 { return 0 }
     for _ in 0..engine.clock.advance(mut s.clock, dt) {
         s.before = s.now
         step(mut s)
@@ -67,11 +68,14 @@ pub fn frame(
     let target = v3(0.0, 0.5, 0.0)
     let eye = engine.space.add(target, engine.space.scale(engine.orbit.away(s.orbit), s.orbit.distance))
     view = engine.draw.view(eye, target, aspect, engine.space.unit(v3(0.6, 1.0, 0.45)), v3(0.0, 0.0, 0.0), 10.0)
-    // The floor is a big cube whose top is the ground.
-    out[0] = engine.draw.box(v3(0.0, -6.0, 0.0), 0.0, 12.0, v3(0.45, 0.62, 0.42))
-    out[1] = engine.draw.box(v3(x, 0.5, z), turn, 1.0, v3(0.95, 0.45, 0.25))
-    2
+    out[0] = engine.draw.box(v3(x, 0.5, z), turn, 1.0, v3(0.95, 0.45, 0.25))
+    let used = 0u32
+    engine.stage.draw(s.stage, rigs, baked, mut joints, mut used, mut out, 1)
 }
+
+/// What stands around the cube. The text is read when the game starts, so a change of it needs no new build.
+pub fn stage_name() -> str { "scene.stage" }
+pub fn stage(mut s: State, text: str, models: [engine.set.Model]) { let _ = engine.stage.open(mut s.stage, text, models) }
 
 /// Field numbers of the save.
 const X: u32 = 1

@@ -26,6 +26,20 @@ Work like this:
 1. `models` once, then `scene` with the whole `text`.
 2. Mend with `edits`; do not send the text again. `{"find":"at 3.5 1","put":"at 4 1"}` changes, an empty `find` adds lines at the end.
 3. Trust the numbers of the report for distances, and the picture for looks. Leave pictures out with `picture: 0` while only numbers matter. `camera` looks from elsewhere once.
-4. `write_level` turns the scene into the game's `level.blood`.
+4. A new game shows its `scene.stage` by itself, see below. For a game with a `level.blood` of its own, `write_level` writes the scene as one.
 
 The report compares the boxes around things, so round or hollow things may be told though nothing touches. The picture comes from the engine's own renderer and stands still: no rules, smoke or menus.
+
+## In a game
+
+The game names the file, and keeps the scene in its `State` as `stage: engine.stage.Stage`. `examples/cube` does all of this:
+
+```blood
+pub fn stage_name() -> str { "scene.stage" }
+pub fn stage(mut s: State, text: str, models: [engine.set.Model]) { let _ = engine.stage.open(mut s.stage, text, models) }
+```
+
+- `engine.stage.draw` adds it to the picture, `avoid` keeps the walker out of it, `step` moves its clips on, `dress` gives the view its light and lamps.
+- `engine.stage.find(s.stage, "table")` is the number in `s.stage.things` of what has `as table`. Rules may move, turn, tint and hide it.
+- Models of the scene need no line in `model_name`. Whoever starts the game anew keeps `s.stage`, as the file is read only once.
+- The text needs no build. `scripts/windows.sh <game> --live` starts the game and shows the scene again when the `.stage` file or one of its models changes; what the rules had moved goes back to where the text says. A mistake leaves the old scene and stands in the title of the window. On Android the text comes with the app.

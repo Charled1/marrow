@@ -43,7 +43,7 @@ want 9 yes 'can be checked'
 # Follow the server's own instructions, then compile.
 scene="$TRY/examples/village/scene.blood"
 sed -i -e 's/^pub fn model_name(_: u32) -> str { "" }$/pub fn model_name(id: u32) -> str { village.level.model_name(id) }/' \
-    -e 's/^    2$/    village.level.draw(engine.draw.MODELS, mut out, 2)/' "$scene"
+    -e 's/^    \(engine\.stage\.draw(.*)\)$/    let n = \1\n    village.level.draw(engine.draw.MODELS, mut out, n)/' "$scene"
 [ "$(grep -c 'village\.level\.' "$scene")" = 2 ]
 printf '\nfn walk(mut w: engine.walker.Walker) { village.level.avoid(mut w, 0.0) }\n' >> "$scene"
 (cd "$TRY" && blood check)

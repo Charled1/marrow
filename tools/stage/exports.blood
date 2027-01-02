@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-/// The C interface of a scene written as text: what `platform/render` calls, and `engine_stage_open`. There is no
+/// The C interface of a scene written as text: what `platform/render` calls. There is no
 /// game, so there is no input, sound or save.
 namespace stage.exports;
 
@@ -12,23 +12,38 @@ fn write_name(name: str, mut out: [u8]) -> u32 {
 @export("engine_state_size")
 pub fn state_size() -> u64 { std.mem.size_of<stage.scene.State>() }
 
-/// Returns 0, or the line of the first mistake.
-@export("engine_stage_open")
-pub fn open(mut s: stage.scene.State, text: [u8]) -> u32 { stage.scene.open(mut s, text) }
+@export("engine_open")
+pub fn open(mut s: stage.scene.State, _: u32, _: u32) { stage.scene.open(mut s) }
 
-/// Writes the file name of model `id` and returns its length, or zero past the last.
+/// Writes the name of the scene and returns its length.
 @export("engine_stage_asset")
-pub fn asset(s: stage.scene.State, id: u32, mut out: [u8]) -> u32 { write_name(stage.scene.asset(s, id), mut out) }
+pub fn stage_asset(mut out: [u8]) -> u32 { write_name(stage.scene.FILE, mut out) }
 
-/// Model `id` has been read.
-@export("engine_stage_ready")
-pub fn ready(mut s: stage.scene.State, id: u32, vertices: [engine.draw.Vertex]) { stage.scene.ready(mut s, id, vertices) }
+/// Writes what is wrong with a scene's text and returns the length, or zero when it is good.
+@export("engine_stage_wrong")
+pub fn stage_wrong(text: [u8], mut out: [u8]) -> u32 { engine.files.stage_wrong(text, mut out) }
+
+/// Writes the files of the scene's models, one to a line, and returns the length.
+@export("engine_stage_files")
+pub fn stage_files(text: [u8], mut out: [u8]) -> u32 { engine.files.stage_files(text, mut out) }
+
+/// Measures a model of the scene that has just been read.
+@export("engine_stage_measure")
+pub fn stage_measure(vertices: [engine.draw.Vertex], mut model: engine.set.Model) { model = engine.set.measure(vertices) }
+
+/// Takes the text and its models.
+@export("engine_stage_open")
+pub fn stage_open(mut s: stage.scene.State, text: [u8], models: [engine.set.Model]) { stage.scene.stage(mut s, std.text.from_utf8_lossy(text), models) }
 
 @export("engine_frame")
 pub fn frame(
     mut s: stage.scene.State, _: f32, aspect: f32, rigs: [engine.rig.Rig], baked: [engine.space.Mat4], _: [engine.font.Glyph],
     mut view: engine.draw.View, mut joints: [engine.space.Mat4], mut out: [engine.draw.Draw], mut _: [engine.ui.Quad], mut _: [engine.puff.Puff],
 ) -> u32 { stage.scene.frame(s, aspect, rigs, baked, mut view, mut joints, mut out) }
+
+/// All models belong to the scene.
+@export("engine_asset")
+pub fn asset(_: u32, mut _: [u8]) -> u32 { 0 }
 
 /// A scene has no writing.
 @export("engine_font_asset")

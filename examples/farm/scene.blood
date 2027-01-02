@@ -129,6 +129,10 @@ pub fn sound_name(id: u32) -> str {
     }
 }
 
+/// The level is not a scene of `engine.stage`.
+pub fn stage_name() -> str { "" }
+pub fn stage(mut _: State, _: str, _: [engine.set.Model]) {}
+
 pub fn font_name() -> str { "baloo2-bold.ttf" }
 
 /// The next chance number, from zero to just under one.

@@ -136,7 +136,7 @@ static void open_window(Host *h) {
         if (again) open_window(h);
         return;
     }
-    if (!h->loaded && !render_open(read_asset, h, h->error, sizeof h->error)) {
+    if (!h->loaded && !(render_open(read_asset, h, h->error, sizeof h->error) && render_stage(h->scene, read_asset, h, h->error, sizeof h->error))) {
         LOG("failed: %s", h->error);
         close_gpu(h);
         return;

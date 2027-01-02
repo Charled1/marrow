@@ -11,7 +11,7 @@ for a in "$@"; do case "$a" in --*) FLAG=$a;; *) EXAMPLE=$a;; esac; done
 [ -f "examples/$EXAMPLE/scene.blood" ] || { echo "no examples/$EXAMPLE"; exit 1; }
 unset BLOOD_CC LIB # left by windows-link.sh, for another linker
 shopt -s nullglob
-FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf)
+FILES=(examples/"$EXAMPLE"/models/*.glb examples/"$EXAMPLE"/sounds/*.wav examples/"$EXAMPLE"/fonts/*.ttf examples/"$EXAMPLE"/*.stage)
 for d in "ndk/$NDK_VERSION" platforms/android-36 build-tools/36.0.0; do
     [ -d "$ANDROID_HOME/$d" ] || lack "$ANDROID_HOME/$d" "Install it with: sdkmanager \"${d//\//;}\", or set ANDROID_HOME."
 done

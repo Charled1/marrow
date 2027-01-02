@@ -66,3 +66,18 @@ pub fn sound(file: [u8], mut about: engine.sound.Sound, loops: u32, mut out: [f3
         engine.glb.Unsupported { at } => -100 - at.to_i32(),
     }
 }
+
+fn write(s: str, mut out: [u8]) -> u32 {
+    if s.len() <= out.len() { for i in 0..s.len() { out[i] = s.byte(i) } }
+    s.len().to_u32()
+}
+
+/// Writes what is wrong with the text of a scene and returns the length, or zero when it is good. It fits into 4096 bytes.
+pub fn stage_wrong(text: [u8], mut out: [u8]) -> u32 {
+    let plain = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => return write("it is not plain text", mut out) }
+    let s = engine.stage.wrong(plain)
+    write(s[0..s.floor_char_boundary(if s.len() < 4000 { s.len() } else { 4000 })], mut out)
+}
+
+/// Writes the model files of a good scene, one to a line, and returns the length.
+pub fn stage_files(text: [u8], mut out: [u8]) -> u32 { write(engine.stage.files(std.text.from_utf8_lossy(text)), mut out) }

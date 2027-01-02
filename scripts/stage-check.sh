@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Builds a scene through the MCP server like an assistant would, then compiles the level it wrote. Works in
+# Builds a scene through the MCP server like an assistant would, changes the scene of a running game, and compiles the level it wrote. Works in
 # build/stage/try, never in the real examples. Run scripts/stage.sh first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 TRY=build/stage/try
 rm -rf "$TRY"; mkdir -p "$TRY/examples" "$TRY/docs" "$TRY/build/stage"
 cp -r core "$TRY/"; cp -r examples/cube "$TRY/examples/"; cp docs/STAGE.md "$TRY/docs/"
-mkdir "$TRY/examples/cube/models"; cp examples/farm/models/{house,tree,player}.glb "$TRY/examples/cube/models/"
+mkdir "$TRY/examples/cube/models"; cp examples/farm/models/{house,tree,player,hen,crate,pond}.glb "$TRY/examples/cube/models/"
 [ ! -e build/stage/shot ] || cp build/stage/shot build/stage/libstage.so "$TRY/build/stage/"
 echo 'Workspace { members: ["core", "examples/*"] }' > "$TRY/workspace.blood"
 call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$@"; }
@@ -47,10 +47,18 @@ want 9 no 'Wrote examples/cube/level.blood'
 want 10 yes 'is not a game name'
 want 11 yes 'is not a scene name'
 [ -z "$(ls "$TRY/build/stage" | grep -v -e '^shot$' -e '^libstage.so$')" ]
+# A game shows a changed scene without a new build.
+if [ -e build/stage/shot ]; then
+    printf 'ground 14 #6f9b58\nput house at 0 -4\nput player at 2 2 play walk time 0.2\nput hen at -2 2 play peck\nput pond at -4 0\n' > "$TRY/one.stage"
+    printf 'ground 14 #6f9b58\nput hen at 2 2 play walk time 0.3\nput crate at -2 0 every 1.1 0 0 times 3\nput tree at 0 -4\nput player at -2 3\nbox 1 2 1 at 4 0 color #a33\n' > "$TRY/two.stage"
+    (cd "$TRY" && blood build cube.exports --emit cdylib --emit-header build/stage/engine.h -o build/stage/libgame.so)
+    gcc -std=gnu17 -O2 -Wall -Wextra -I "$TRY/build/stage" -I platform/render platform/linux/live.c platform/render/render.c -L "$TRY/build/stage" -lgame -lEGL -lGL -lm -Wl,-rpath,'$ORIGIN' -o "$TRY/build/stage/live"
+    "$TRY/build/stage/live" "$TRY/examples/cube" "$TRY/one.stage" "$TRY/two.stage" "$TRY/two.ppm"
+fi
 # Follow the server's own instructions, then compile.
 scene="$TRY/examples/cube/scene.blood"
 sed -i -e 's/^pub fn model_name(_: u32) -> str { "" }$/pub fn model_name(id: u32) -> str { cube.level.model_name(id) }/' \
-    -e 's/^    2$/    cube.level.draw(engine.draw.MODELS, mut out, 2)/' "$scene"
+    -e 's/^    \(engine\.stage\.draw(.*)\)$/    let n = \1\n    cube.level.draw(engine.draw.MODELS, mut out, n)/' "$scene"
 [ "$(grep -c 'cube\.level\.' "$scene")" = 2 ]
 printf '\nfn walk(mut w: engine.walker.Walker) { cube.level.avoid(mut w, 0.0) }\n' >> "$scene"
 (cd "$TRY" && blood check)

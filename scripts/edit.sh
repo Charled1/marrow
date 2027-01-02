@@ -21,7 +21,7 @@ if [ "${2:-}" = "--game" ]; then
     [ -n "$(find platform "$OUT/host.exe" -newer "$OUT/host.exe" -name '*.[ch]' 2>&1)" ] &&
         gcc -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -I "$OUT" -I platform/render -I platform/sound -I platform/save "${PARTS[@]}" "$OUT/engine.lib" -lopengl32 -lgdi32 -lwinmm -o "$OUT/host.exe"
     rm -f "$OUT"/files/*
-    FILES=(examples/"$GAME"/models/*.glb examples/"$GAME"/sounds/*.wav examples/"$GAME"/fonts/*.ttf)
+    FILES=(examples/"$GAME"/models/*.glb examples/"$GAME"/sounds/*.wav examples/"$GAME"/fonts/*.ttf examples/"$GAME"/*.stage)
     [ ${#FILES[@]} = 0 ] || cp "${FILES[@]}" "$OUT/files/"
     exit 0
 fi

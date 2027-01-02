@@ -14,6 +14,9 @@ typedef unsigned char *(*ReadAsset)(void *host, const char *name, size_t *size);
 
 // Both need a current OpenGL context. Return 0 after writing the reason to `error`.
 int render_open(ReadAsset read, void *host, char *error, int size);
+// Reads the game's scene, if it has one, with the models it names, and hands it to the game. Call it after `render_open`,
+// and again when the files have changed: a scene with a mistake then changes nothing. The reason can take a few lines.
+int render_stage(State *scene, ReadAsset read, void *host, char *error, int size);
 // Advances the scene by `dt` seconds and draws it. The host swaps buffers.
 int render_frame(State *scene, float dt, int width, int height, char *error, int size);
 // Reports a trap in the core since the last call into it.

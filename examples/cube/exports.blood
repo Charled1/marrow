@@ -92,6 +92,26 @@ pub fn sound_asset(id: u32, mut out: [u8]) -> u32 { write_name(cube.scene.sound_
 @export("engine_font_asset")
 pub fn font_asset(mut out: [u8]) -> u32 { write_name(cube.scene.font_name(), mut out) }
 
+/// Writes the name of the game's scene, the file of `engine.stage`, and returns its length, or zero for none.
+@export("engine_stage_asset")
+pub fn stage_asset(mut out: [u8]) -> u32 { write_name(cube.scene.stage_name(), mut out) }
+
+/// Writes what is wrong with a scene's text and returns the length, or zero when it is good.
+@export("engine_stage_wrong")
+pub fn stage_wrong(text: [u8], mut out: [u8]) -> u32 { engine.files.stage_wrong(text, mut out) }
+
+/// Writes the files of the scene's models, one to a line, and returns the length.
+@export("engine_stage_files")
+pub fn stage_files(text: [u8], mut out: [u8]) -> u32 { engine.files.stage_files(text, mut out) }
+
+/// Measures a model of the scene that has just been read.
+@export("engine_stage_measure")
+pub fn stage_measure(vertices: [engine.draw.Vertex], mut model: engine.set.Model) { model = engine.set.measure(vertices) }
+
+/// Hands the scene to the game, when it starts and each time the text has changed.
+@export("engine_stage_open")
+pub fn stage_open(mut s: cube.scene.State, text: [u8], models: [engine.set.Model]) { cube.scene.stage(mut s, std.text.from_utf8_lossy(text), models) }
+
 /// Width and height of the picture that holds the letters.
 @export("engine_font_size")
 pub fn font_size() -> u32 { engine.font.SIZE }

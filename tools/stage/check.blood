@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MPL-2.0
+/// Looks for mistakes of building in a scene, such as a cup that floats, and chooses where to look at it from.
+namespace stage.check;
+
+/// Less than this is no mistake, in metres.
+const SLACK: f32 = 0.03
+/// Enough different mistakes to know that much is wrong; looking for all could take minutes.
+pub const FAULTS: u64 = 50
+
+fn v3(x: f32, y: f32, z: f32) -> engine.space.V3 { engine.space.v3(x, y, z) }
+
+/// How far two boxes reach into each other seen from above, or zero. Tries the directions of all four sides.
+fn across(a: engine.set.Placed, b: engine.set.Placed) -> f32 {
+    let least = 1000000.0f32
+    let (dx, dz) = (b.x - a.x, b.z - a.z)
+    for turn in [a.turn, b.turn] {
+        let (sin, cos) = (turn.sin(), turn.cos())
+        for (x, z) in [(cos, -sin), (sin, cos)] {
+            let reach = 0.0f32
+            for t in [a, b] {
+                let (s, c) = (t.turn.sin(), t.turn.cos())
+                reach += t.wide * (x * c - z * s).abs() + t.deep * (x * s + z * c).abs()
+            }
+            let in_by = reach - (dx * x + dz * z).abs()
+            if in_by <= 0.0 { return 0.0 }
+            if in_by < least { least = in_by }
+        }
+    }
+    least
+}
+
+/// A mistake of building. `other` is the line of the second thing, or zero, and `by` is in metres.
+@derive(Copy, Eq)
+pub enum Fault { Floats, Sinks, Overlaps }
+
+@derive(Copy)
+pub struct Found { line: u32, other: u32, fault: Fault, by: f32, times: u32 }
+
+fn note(mut out: Vec<Found>, f: Found) {
+    for k in 0..out.len() {
+        if out[k].line == f.line && out[k].other == f.other && out[k].fault == f.fault {
+            out[k].times += 1
+            if f.by > out[k].by { out[k].by = f.by }
+            return
+        }
+    }
+    if out.len() < FAULTS { out.push(f) }
+}
+
+/// What stands in something else, floats, or is under the ground at height zero. The boxes around the things
+/// are compared, so a round or hollow thing may be told though nothing touches.
+pub fn faults(s: engine.words.Scene, set: engine.set.Set) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let things = set.things.view_of()
+    for k in 0..things.len() {
+        let a = things[k]
+        let i = s.items[a.item.to_u64()]
+        if out.len() >= FAULTS { break }
+        if i.loose { continue }
+        if a.low.y < -SLACK { note(mut out, Found { line: i.line, other: 0, fault: .Sinks, by: -a.low.y, times: 1 }) }
+        let under = 0.0f32
+        for n in 0..things.len() {
+            if n == k { continue }
+            let b = things[n]
+            if a.low.x >= b.high.x || a.high.x <= b.low.x || a.low.z >= b.high.z || a.high.z <= b.low.z { continue }
+            if b.high.y > under && b.high.y <= a.low.y + SLACK && across(a, b) > 0.0 { under = b.high.y }
+            let j = s.items[b.item.to_u64()]
+            if n < k || j.loose || a.low.y >= b.high.y - SLACK || a.high.y <= b.low.y + SLACK { continue }
+            let up = if a.high.y - b.low.y < b.high.y - a.low.y { a.high.y - b.low.y } else { b.high.y - a.low.y }
+            let flat = across(a, b)
+            let by = if flat < up { flat } else { up }
+            if by > SLACK { note(mut out, Found { line: i.line, other: j.line, fault: .Overlaps, by, times: 1 }) }
+        }
+        if a.low.y > under + SLACK && !held(a, k, things) { note(mut out, Found { line: i.line, other: 0, fault: .Floats, by: a.low.y - under, times: 1 }) }
+    }
+    out
+}
+
+/// A shelf on a wall does not float: it touches something at its side.
+fn held(a: engine.set.Placed, k: u64, things: [engine.set.Placed]) -> bool {
+    let wider = a
+    wider.wide += SLACK
+    wider.deep += SLACK
+    for n in 0..things.len() {
+        let b = things[n]
+        if n != k && a.low.y < b.high.y && a.high.y > b.low.y && across(wider, b) > 0.0 { return true }
+    }
+    false
+}
+
+/// The box around everything but the ground.
+pub fn around(set: engine.set.Set) -> (engine.space.V3, engine.space.V3) {
+    if set.things.len() == 0 { return (v3(-1.0, 0.0, -1.0), v3(1.0, 1.0, 1.0)) }
+    let (low, high) = (set.things[0].low, set.things[0].high)
+    for t in set.things {
+        low = v3(if t.low.x < low.x { t.low.x } else { low.x }, if t.low.y < low.y { t.low.y } else { low.y }, if t.low.z < low.z { t.low.z } else { low.z })
+        high = v3(if t.high.x > high.x { t.high.x } else { high.x }, if t.high.y > high.y { t.high.y } else { high.y }, if t.high.z > high.z { t.high.z } else { high.z })
+    }
+    (low, high)
+}
+
+/// The eight corners around a thing.
+fn corner(t: engine.set.Placed, n: u32) -> engine.space.V4 {
+    engine.space.v4(if n % 2 == 0 { t.low.x } else { t.high.x }, if n / 2 % 2 == 0 { t.low.y } else { t.high.y }, if n / 4 == 0 { t.low.z } else { t.high.z }, 1.0)
+}
+
+/// Whether all things are inside the picture, with a little room at the edges.
+fn whole(set: engine.set.Set, c: engine.words.Camera, aspect: f32) -> bool {
+    let clip = engine.space.mul(engine.space.perspective(c.angle, aspect, 0.01, 1000.0), engine.space.look_at(c.eye, c.ahead))
+    for t in set.things {
+        for n in 0..8u32 {
+            let p = engine.space.apply(clip, corner(t, n))
+            if p.w <= 0.0 || p.x.abs() > p.w * 0.94 || p.y.abs() > p.w * 0.94 { return false }
+        }
+    }
+    true
+}
+
+/// The scene's camera, or one that comes as close as it can and still sees everything.
+pub fn camera(s: engine.words.Scene, set: engine.set.Set, aspect: f32) -> engine.words.Camera {
+    if s.camera is .Some(c) { return c }
+    let (low, high) = around(set)
+    let middle = engine.space.scale(engine.space.add(low, high), 0.5)
+    let size = engine.space.sub(high, low)
+    let way = engine.space.unit(v3(0.55, 0.5, 0.8))
+    let c = engine.words.Camera { eye: middle, ahead: middle, angle: 0.8 }
+    let far = engine.space.dot(size, size).sqrt() * 2.0 + 0.1
+    let close = 0.0f32
+    for _ in 0..12 {
+        let half = (close + far) * 0.5
+        c.eye = engine.space.add(middle, engine.space.scale(way, half))
+        if whole(set, c, aspect) { far = half } else { close = half }
+    }
+    c.eye = engine.space.add(middle, engine.space.scale(way, far))
+    c
+}
+
+pub fn view(s: engine.words.Scene, set: engine.set.Set, aspect: f32) -> engine.draw.View {
+    let c = camera(s, set, aspect)
+    let (low, high) = around(set)
+    let middle = engine.space.scale(engine.space.add(low, high), 0.5)
+    let size = engine.space.sub(high, low)
+    let reach = engine.space.dot(size, size).sqrt() * 0.5 + 1.0
+    let off = engine.space.sub(c.eye, middle)
+    let far = (engine.space.dot(off, off).sqrt() + reach) * 1.5 + 20.0
+    let day = engine.day.at(s.hour)
+    let v = engine.draw.view_through(engine.draw.Lens { angle: c.angle, far, haze: far * 2.0 }, c.eye, c.ahead, aspect, day.way, middle, reach)
+    engine.day.dress(mut v, day)
+    for l in s.lamps { let _ = engine.draw.shine(mut v, l.lamp) }
+    v
+}
+
+/// The lines of which nothing is in the picture.
+pub fn unseen(s: engine.words.Scene, set: engine.set.Set, aspect: f32) -> Vec<u32> {
+    let v = view(s, set, aspect)
+    let seen = Vec.filled(s.items.len(), false)
+    for t in set.things {
+        // Out of sight when all eight corners are past the same side.
+        let past = [0u32, 0, 0, 0, 0]
+        for n in 0..8u32 {
+            let p = engine.space.apply(v.clip, corner(t, n))
+            if p.x < -p.w { past[0] += 1 }
+            if p.x > p.w { past[1] += 1 }
+            if p.y < -p.w { past[2] += 1 }
+            if p.y > p.w { past[3] += 1 }
+            if p.w <= 0.0 { past[4] += 1 }
+        }
+        if past[0] < 8 && past[1] < 8 && past[2] < 8 && past[3] < 8 && past[4] < 8 { seen[t.item.to_u64()] = true }
+    }
+    let out: Vec<u32> = []
+    for k in 0..s.items.len() { if !seen[k] { out.push(s.items[k].line) } }
+    out
+}
+
+priv fn try_out(text: str) -> (engine.words.Scene, engine.set.Set) {
+    let (s, wrong) = engine.words.read(text)
+    assert wrong.len() == 0
+    let m = engine.set.blank()
+    m.low = v3(-1.0, -0.5, -2.0)
+    m.high = v3(1.0, 1.5, 2.0)
+    let set = engine.set.build(s, [m])
+    (move s, move set)
+}
+
+test "building mistakes are found, and good work is left alone" {
+    let (s, set) = try_out("box 2 1 1 at 0 0 as t\nball 0.3 on t\nbox 1 1 1 at 1 0\nball 1 at 9 2 9\nball 1 at 20 -0.5 0\nball 1 at 30 5 0 loose\nbox 0.1 3 4 at 40 0\nbox 1 0.1 1 at 40.55 1 0")
+    let found = faults(s, set)
+    assert found.len() == 3
+    assert found[0].fault == .Overlaps && found[0].line == 1 && found[0].other == 3 && (found[0].by - 0.5).abs() < 0.01
+    assert found[1].fault == .Floats && found[1].line == 4 && found[1].by == 2.0
+    assert found[2].fault == .Sinks && found[2].line == 5
+}
+
+test "turned boxes only meet when they really do" {
+    let (s, set) = try_out("box 4 1 0.2 at 0 0 turn 45\nbox 1 1 1 at 1.2 1.2\nbox 1 1 1 at 1.2 -1.2")
+    let found = faults(s, set)
+    assert found.len() == 1 && found[0].other == 3
+}
+
+test "spread things do not stand in each other" {
+    let (s, set) = try_out("box 2 2 2 at 0 0\nbox 1 1 1 in -5 -5 5 5 times 12 gap 0.2 size 0.5 1.5 seed 4")
+    assert set.things.len() == 13 && faults(s, set).len() == 0
+}
+
+test "the camera sees everything by itself, and tells what it misses" {
+    let (s, set) = try_out("put house at 0 0\nball 1 at 30 30\nbox 1 9 1 at -20 4")
+    assert unseen(s, set, 1.5).len() == 0
+    let (t, other) = try_out("put house at 0 0\nball 1 at 0 30\ncamera 0 2 10 to 0 1 0")
+    let gone = unseen(t, other, 1.5)
+    assert gone.len() == 1 && gone[0] == 2
+}

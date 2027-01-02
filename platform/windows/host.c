@@ -3,6 +3,8 @@
 // `host.exe --shot out.bmp [drag_x drag_y zoom walk_x walk_y frames [menu]]` turns the camera,
 // walks for `frames` sixtieths of a second, with `menu` opens it, saves the picture
 // and `out.wav` beside it, then exits.
+// `host.exe --live <folder of a game> ...` reads the game's files from there instead of from `files`, and shows a scene in the
+// running game again as soon as it or one of its models changes. It touches no saved game. The other arguments can follow.
 // `host.exe --fresh` starts from the beginning and touches no saved game; the scene editor plays this way.
 // `host.exe --play steps.txt` plays the game by itself. Each line of the file is one step:
 //   move 0.5 0.5 | drop 0.5 0.9 | key 90 1 (number, Ctrl) |
@@ -25,6 +27,7 @@
 static State *scene;
 static int width = 900, height = 600, running = 1, posing, pressed;
 static char error[512];
+static wchar_t live[MAX_PATH]; // the folder of `--live`, or empty
 
 // A finger number of its own tells the core that this is the mouse.
 static void button(uint32_t id, uint32_t phase, LPARAM l) {
@@ -84,13 +87,20 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM w, LPARAM l
     return DefWindowProcA(window, message, w, l);
 }
 
+// Where a game keeps files of this kind.
+static const char *shelf(const char *name) {
+    const char *end = strrchr(name, '.');
+    return !end ? "" : !strcmp(end, ".glb") ? "models/" : !strcmp(end, ".wav") ? "sounds/" : !strcmp(end, ".ttf") ? "fonts/" : "";
+}
+
 // Models and sounds lie in `files` beside the program.
 static unsigned char *read_asset(void *host, const char *name, size_t *size) {
     wchar_t path[MAX_PATH + 80]; // wide, because a folder's name may hold any letter
     (void)host;
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (!length || length >= MAX_PATH) return NULL;
-    swprintf(wcsrchr(path, L'\\') + 1, 80, L"files\\%hs", name);
+    if (live[0]) swprintf(path, MAX_PATH + 80, L"%ls/%hs%hs", live, shelf(name), name);
+    else swprintf(wcsrchr(path, L'\\') + 1, 80, L"files\\%hs", name);
     FILE *f = _wfopen(path, L"rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -101,6 +111,48 @@ static unsigned char *read_asset(void *host, const char *name, size_t *size) {
     fclose(f);
     return file;
 }
+
+#ifndef MARROW_EDITOR
+// A number that changes with the scenes and models of the live folder.
+static uint64_t state_of_files(void) {
+    static const wchar_t *kinds[] = {L"/*.stage", L"/models/*.glb"};
+    uint64_t sum = 1;
+    for (int i = 0; i < 2; i++) {
+        wchar_t path[MAX_PATH + 80];
+        WIN32_FIND_DATAW found;
+        swprintf(path, MAX_PATH + 80, L"%ls%ls", live, kinds[i]);
+        HANDLE list = FindFirstFileW(path, &found);
+        if (list == INVALID_HANDLE_VALUE) continue;
+        do {
+            sum = (sum ^ found.ftLastWriteTime.dwLowDateTime) * 1099511628211u;
+            sum = (sum ^ found.ftLastWriteTime.dwHighDateTime) * 1099511628211u;
+            sum = (sum ^ found.nFileSizeLow) * 1099511628211u;
+        } while (FindNextFileW(list, &found));
+        FindClose(list);
+    }
+    return sum;
+}
+
+// Shows the scene again when its files have changed, and a mistake in them in the title of the window.
+static void look_after(HWND window) {
+    static uint64_t shown, last;
+    static DWORD then;
+    if (!live[0] || GetTickCount() - then < 250) return;
+    then = GetTickCount();
+    uint64_t now = state_of_files();
+    if (!shown) shown = now;
+    // Twice the same, so a file that is still being written is left alone.
+    int still = now == last;
+    last = now;
+    if (!still || now == shown) return;
+    shown = now;
+    char why[4200] = "";
+    int ok = render_stage(scene, read_asset, NULL, why, sizeof why);
+    fprintf(stderr, "%s\n", ok ? "scene: shown again" : why);
+    fflush(stderr);
+    SetWindowTextA(window, ok ? "Marrow" : why);
+}
+#endif
 
 static int save(const char *path) {
     int row = (width * 3 + 3) & ~3, size = row * height;
@@ -228,6 +280,15 @@ static int follow(FILE *steps, int *wait, HWND window) {
 }
 
 int main(int argc, char **argv) {
+#ifndef MARROW_EDITOR
+    int count = 0;
+    wchar_t **wide = argc >= 3 && !strcmp(argv[1], "--live") ? CommandLineToArgvW(GetCommandLineW(), &count) : NULL;
+    if (wide && count >= 3 && wcslen(wide[2]) < MAX_PATH) {
+        wcscpy(live, wide[2]);
+        argv += 2;
+        argc -= 2;
+    }
+#endif
     const char *shot = argc >= 3 && !strcmp(argv[1], "--shot") ? argv[2] : NULL;
 #ifdef MARROW_EDITOR
     // editor.exe <level to read> <level to write> [steps]
@@ -263,7 +324,7 @@ int main(int argc, char **argv) {
 #ifdef MARROW_EDITOR
     if (!edit_open(scene, argv[1], argv[2], error, sizeof error)) { fprintf(stderr, "%s\n", error); return 1; }
 #else
-    if (!posing && !(argc == 2 && !strcmp(argv[1], "--fresh"))) open_save();
+    if (!posing && !live[0] && !(argc == 2 && !strcmp(argv[1], "--fresh"))) open_save();
 #endif
     if (shot && argc >= 9) {
         engine_pointer(scene, 0, 0, 5, 0);
@@ -275,6 +336,14 @@ int main(int argc, char **argv) {
     if (shot && argc == 10) engine_back(scene);
     int frames = shot && argc >= 9 ? atoi(argv[8]) : 60, result = 0, silent = 0;
     if (render_trapped("start", error, sizeof error) || !render_open(read_asset, scene, error, sizeof error)) running = 0, result = 1;
+#ifndef MARROW_EDITOR
+    static char why[4200];
+    if (running && !render_stage(scene, read_asset, NULL, why, sizeof why)) {
+        // While someone works on the scene, a mistake is no reason to close the game.
+        if (live[0]) { fprintf(stderr, "%s\n", why); SetWindowTextA(window, why); }
+        else { running = 0; result = 1; snprintf(error, sizeof error, "%.*s", (int)sizeof error - 1, why); }
+    }
+#endif
     if (running && !sound_open(read_asset, NULL, 48000, error, sizeof error)) running = 0, result = 1;
     HANDLE ready = CreateEventA(NULL, FALSE, FALSE, NULL), player = NULL;
     WAVEFORMATEX wave = {3 /* WAVE_FORMAT_IEEE_FLOAT */, 2, 48000, 48000 * 8, 8, 32, 0};
@@ -296,6 +365,9 @@ int main(int argc, char **argv) {
         QueryPerformanceCounter(&time);
         float dt = posing ? 1.0f / 60.0f : (float)(time.QuadPart - last.QuadPart) / (float)rate.QuadPart;
         last = time;
+#ifndef MARROW_EDITOR
+        look_after(window);
+#endif
         if (!render_frame(scene, dt, width, height, error, sizeof error) || !sound_frame(scene, error, sizeof error)) { result = 1; break; }
         if (sound_trap() && !silent) {
             silent = 1;
