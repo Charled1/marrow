@@ -1,0 +1,4 @@
+// The cube and what stands around it.
+count box >= 1
+hold right for 1
+tap box

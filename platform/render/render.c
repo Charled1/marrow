@@ -56,6 +56,7 @@ static GLsizei small_width, small_height;
 unsigned render_pace;
 float render_hour = -1;
 long render_later;
+long long render_time;
 // `flat_program` draws the interface: rectangles and letters, all in one go.
 typedef engine_ui_Quad Quad;
 static GLuint flat_program, flat_array, flat_buffer, letters, sheet;
@@ -72,6 +73,7 @@ static engine_space_Mat4 baked[MAX_POSES], posed[MAX_POSED];
 static GLuint joint_picture; // holds the joints, three points for each
 static size_t baked_count;
 static uint32_t own_meshes; // those of the game itself come first
+static uint32_t built_in; // and of these, the shapes that need no file
 #ifndef MARROW_EDITOR
 // The models of the scene in `engine.stage`, by the number of their mesh. `mark` tells a changed file from the old one, and
 // is zero for a mesh that is free. `from` and `poses` are its stretch of `baked`.
@@ -660,7 +662,6 @@ static int unpack(uint32_t id, const char *name, const unsigned char *file, size
 // Fills `vertices` with built-in mesh `id`, or with a model file once those run out.
 // Returns the vertex count, 0 when nothing is left, or -1 after writing the reason to `error`.
 static int fetch(uint32_t id, Vertex *vertices, ReadAsset read, void *host, char *error, int size) {
-    static uint32_t built_in;
     if (id == 0) built_in = 0;
     if (id == built_in) {
         uint32_t count = engine_mesh(id, vertices, MAX_VERTICES);
@@ -1257,24 +1258,46 @@ static int lamp_farther(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-int render_frame(State *scene, float dt, int width, int height, char *error, int size) {
-    static Draw draws[MAX_DRAWS];
-    static Quad quads[MAX_QUADS];
-    static Puff puffs[MAX_PUFFS];
-    static View view;
-    const engine_draw_Mood *mood = &view.mood;
-    time_t seconds = time(NULL) + render_later;
+// What the game wrote for the picture that is drawn next.
+static Draw draws[MAX_DRAWS];
+static Quad quads[MAX_QUADS];
+static Puff puffs[MAX_PUFFS];
+static View view;
+static uint32_t draw_count;
+
+int render_step(State *scene, float dt, float aspect, char *error, int size) {
+    time_t seconds = render_time ? (time_t)render_time : time(NULL) + render_later;
     struct tm *clock = localtime(&seconds);
     engine_now(scene, (uint64_t)seconds, render_hour >= 0 ? render_hour : clock ? (float)clock->tm_hour + (float)clock->tm_min / 60 : 12);
     if (render_trapped("engine_now", error, size)) return 0;
     // After a pause, continue from where the scene stopped.
-    uint32_t count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, (float)width / (float)height, rigs, MAX_MESHES, baked, baked_count,
-                                  glyphs, glyph_count, &view, posed, MAX_POSED, draws, MAX_DRAWS, quads, MAX_QUADS, puffs, MAX_PUFFS);
+    draw_count = engine_frame(scene, dt > 0.1f ? 0.1f : dt, aspect, rigs, MAX_MESHES, baked, baked_count,
+                              glyphs, glyph_count, &view, posed, MAX_POSED, draws, MAX_DRAWS, quads, MAX_QUADS, puffs, MAX_PUFFS);
     if (render_trapped("engine_frame", error, size)) return 0;
-    if (count > MAX_DRAWS) count = MAX_DRAWS;
+    if (draw_count > MAX_DRAWS) draw_count = MAX_DRAWS;
     if (view.quads > MAX_QUADS) view.quads = MAX_QUADS;
     if (view.puffs > MAX_PUFFS) view.puffs = MAX_PUFFS;
     render_pace = view.pace;
+    return 1;
+}
+
+#ifndef MARROW_EDITOR
+Seen render_seen(void) { return (Seen){draws, draw_count, quads, view.quads, glyphs, glyph_count, &view}; }
+
+int render_name(uint32_t mesh, char *name, int size) {
+    if (mesh >= own_meshes && mesh < MAX_MESHES && staged[mesh].mark) { snprintf(name, size, "%s", staged[mesh].name); return 1; }
+    if (mesh >= own_meshes) return 0;
+    if (mesh < built_in) { snprintf(name, size, "%s", mesh ? "ball" : "box"); return 1; }
+    uint32_t length = engine_asset(mesh - built_in, (uint8_t *)name, (size_t)size - 1);
+    if (blood_last_trap_code() || !length || length >= (uint32_t)size) return 0;
+    name[length] = 0;
+    return 1;
+}
+#endif
+
+void render_draw(int width, int height) {
+    const engine_draw_Mood *mood = &view.mood;
+    uint32_t count = draw_count;
     uint32_t fronts = view.fronts < count ? view.fronts : count;
     send_joints(draws, count);
     count -= fronts;
@@ -1345,5 +1368,10 @@ int render_frame(State *scene, float dt, int width, int height, char *error, int
         glActiveTexture(GL_TEXTURE0);
     }
     if (fronts) draw_front(&view, draws + count, fronts);
+}
+
+int render_frame(State *scene, float dt, int width, int height, char *error, int size) {
+    if (!render_step(scene, dt, (float)width / (float)height, error, size)) return 0;
+    render_draw(width, height);
     return 1;
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-/// An MCP server with which an AI assistant builds scenes: it writes a few lines of text and gets back sizes,
-/// mistakes and a small picture. It writes only inside `examples/` and `build/stage/` of the engine folder, and
-/// the one program it starts is `build/stage/shot`, which draws the picture. It cannot use the network.
+/// An MCP server with which an AI assistant builds scenes and plays games: it writes a few lines of text and gets back
+/// sizes, mistakes, what happened and a small picture. It writes only inside `examples/` and `build/` of the engine
+/// folder. It starts two programs: `build/stage/shot`, which draws a scene, and `scripts/play.sh`, which compiles a game of
+/// the folder and plays it. It cannot use the network.
 namespace agent;
 
 const VERSION: str = "0.1.0"
@@ -21,6 +22,9 @@ struct Edit { find: str, put: str }
 struct Work { game: str, name: str = "scene", text: str = "", edits: Vec<Edit> = [], camera: str = "", picture: u32 = 480 }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
+struct Game { game: str, name: str = "play", text: str = "", edits: Vec<Edit> = [], picture: u32 = 480 }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
 struct Which { game: str, name: str = "scene" }
 
 /// What stops a tool, in words for the assistant.
@@ -33,13 +37,17 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     let none = mcp.Schema.empty_object()
     let game = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"}},"required":["game"],"additionalProperties":false}"#)?
     let work = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"},"name":{"type":"string","description":"The scene's name, `scene` when left out"},"text":{"type":"string","description":"The whole scene. Only for a new one; later send edits"},"edits":{"type":"array","items":{"type":"object","properties":{"find":{"type":"string","description":"Text that is there exactly once. Empty adds `put` at the end"},"put":{"type":"string"}},"required":["find","put"],"additionalProperties":false}},"camera":{"type":"string","description":"Look from elsewhere this once: `x y z to x y z`"},"picture":{"type":"integer","description":"Width in pixels, 0 for none. 480 when left out","minimum":0,"maximum":1600}},"required":["game"],"additionalProperties":false}"#)?
+    let play = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"},"name":{"type":"string","description":"The play's name, `play` when left out"},"text":{"type":"string","description":"The whole play. Only for a new one; later send edits"},"edits":{"type":"array","items":{"type":"object","properties":{"find":{"type":"string","description":"Text that is there exactly once. Empty adds `put` at the end"},"put":{"type":"string"}},"required":["find","put"],"additionalProperties":false}},"picture":{"type":"integer","description":"Pixels of the longer side, 0 for none. 480 when left out","minimum":0,"maximum":1600}},"required":["game"],"additionalProperties":false}"#)?
     let which = mcp.Schema.parse(r#"{"type":"object","properties":{"game":{"type":"string","description":"Folder in examples/"},"name":{"type":"string","description":"The scene's name, `scene` when left out"}},"required":["game"],"additionalProperties":false}"#)?
     let reads = mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) }
     let swaps = mcp.Tool.Annotations { read_only_hint: .Some(false), destructive_hint: .Some(true), open_world_hint: .Some(false) }
+    let reads_again = reads.clone()
     [
         mcp.Tool.new("guide", "The scene language on one page. Read it once before `scene`.", move none).with_annotations(reads.clone()),
         mcp.Tool.new("models", "The models a game has, with size, triangles and clips.", move game).with_annotations(move reads),
         mcp.Tool.new("scene", "Write a scene, or change it with `edits`, and see it: answers with sizes, mistakes and a picture. Without text and edits it only looks.", move work).with_annotations(swaps.clone()),
+        mcp.Tool.new("play_guide", "How a play is written, on one page. Read it once before `play`.", mcp.Schema.empty_object()).with_annotations(reads_again),
+        mcp.Tool.new("play", "Compile the game as it is now and play it by a list of steps: tells what is on the screen, what moved and was heard, which check failed or where the game broke, with a picture of the end. Without text and edits it plays the same again, as after a change of the rules.", move play).with_annotations(swaps.clone()),
         mcp.Tool.new("write_level", "Turn a finished scene into the game's level.blood.", move which).with_annotations(move swaps),
     ]
 }
@@ -148,10 +156,10 @@ fn changed(old: str, edits: Vec<Edit>) -> str fails { Stop } {
 }
 
 /// What a tool says. `bad` text is a mistake to mend.
-struct Answer { text: str, picture: Option<Vec<u8>>, bad: bool }
+struct Answer { text: str, pictures: Vec<Vec<u8>>, bad: bool }
 
-fn plain(s: str) -> Answer { Answer { text: s.clone(), picture: .None, bad: false } }
-fn told(s: str) -> Answer { Answer { text: s.clone(), picture: .None, bad: true } }
+fn plain(s: str) -> Answer { Answer { text: s.clone(), pictures: [], bad: false } }
+fn told(s: str) -> Answer { Answer { text: s.clone(), pictures: [], bad: true } }
 
 /// Loads what the scene names. Missing models are mistakes of the text.
 fn loaded(at: str, scene: engine.words.Scene) -> (Loaded, Vec<engine.words.Problem>) needs { std.sys.Fs } fails { Stop } {
@@ -208,14 +216,7 @@ fn scene(root: str, a: Work) -> Answer needs { std.sys.Fs, std.sys.Process } fai
     if a.picture > 1600 || (a.picture > 0 && a.picture < 64) { fail Stop { why: "a picture is 64 to 1600 wide, or 0 for none" } }
     let file = "$at/${a.name}.stage"
     let short = "examples/${a.game}/${a.name}.stage"
-    if a.text != "" && a.edits.len() > 0 { fail Stop { why: "send the whole text or edits, not both" } }
-    let now = if a.text != "" { a.text.clone() } else {
-        if !there(file)? && a.edits.len() == 0 { fail Stop { why: "there is no $short yet. Send `text`" } }
-        changed(if there(file)? { text(file, short)? } else { "" }, a.edits)?
-    }
-    if now.len() > engine.words.LARGEST { fail Stop { why: "a scene is at most ${engine.words.LARGEST} letters" } }
-    // Kept even with mistakes, so that a small edit can mend them.
-    if a.text != "" || a.edits.len() > 0 { write(file, short, now)? }
+    let now = kept(file, short, a.text, a.edits, engine.words.LARGEST)?
     let seen = if a.camera == "" { now.clone() } else { "$now\ncamera ${std.text.replace(a.camera, "\n", " ")}\n" }
     let (s, wrong) = engine.words.read(seen)
     let (ready, missing) = loaded(at, s)?
@@ -223,13 +224,84 @@ fn scene(root: str, a: Work) -> Answer needs { std.sys.Fs, std.sys.Process } fai
     if missing.len() == 0 { for p in stage.look.clips(s, ready.known) { wrong.push(engine.words.Problem { line: p.line, why: p.why.clone() }) } }
     if wrong.len() > 0 { return told(stage.look.wrong(wrong)) }
     let set = engine.set.build(s, ready.models)
-    let out = Answer { text: stage.look.report(s, ready.known, set, 1.6), picture: .None, bad: false }
+    let out = Answer { text: stage.look.report(s, ready.known, set, 1.6), pictures: [], bad: false }
     if a.picture > 0 {
         if !there("$root/build/stage/shot")? { out.text.push("No picture: build/stage/shot is not there. scripts/stage.sh builds it, on Linux only.\n") } else {
-            try { out.picture = .Some(picture(root, at, seen, a.picture)?) } catch { Stop { why } => out.text.push("No picture: $why\n") }
+            try { out.pictures.push(picture(root, at, seen, a.picture)?) } catch { Stop { why } => out.text.push("No picture: $why\n") }
         }
     }
     out
+}
+
+/// Makes the game ready to be played: `scripts/play.sh` compiles what has changed.
+fn compiled(root: str, game: str) needs { std.sys.Process } fails { Stop } {
+    let cmd = std.sys.command("bash")
+    for a in ["$root/scripts/play.sh", "$game"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 300 * SECOND)
+    try { let _ = std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => fail Stop { why: "the compiler could not start, or took more than five minutes" },
+        std.sys.Nonzero { output, .. } => fail Stop { why: "the game does not compile:\n${tail("${output.stdout}${output.stderr}".trim(), 6000)}" },
+    }
+}
+
+/// The first part of a long text, cut at the end of a line.
+fn tail(s: str, most: u64) -> str {
+    let out = ""
+    for line in s.split("\n") {
+        if out.len() + line.len() > most { out.push("..."); break }
+        out.push("$line\n")
+    }
+    out
+}
+
+/// Carries out the steps, and brings the answer with its pictures.
+fn played(root: str, at: str, game: str, own: str, p: play.words.Play) -> Answer needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let cmd = std.sys.command("$root/build/play/$game/play")
+    for a in ["$at", "$own.steps", "${p.width}", "${p.height}", "$own"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 110 * SECOND)
+    let said = try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.IoError { .. } => fail Stop { why: "the game did not end by itself. A rule may run for ever, or the play is too long for this computer" },
+        std.sys.Nonzero { output, .. } => fail Stop { why: if output.stderr.trim() == "" { "the program that plays was stopped. A rule may run for ever" } else { output.stderr.trim() } },
+    }
+    let t = play.look.told(p.lines, said)
+    let out = Answer { text: t.text.clone(), pictures: [], bad: t.bad }
+    for k in 1..t.pictures + 1 { out.pictures.push(agent.png.write(read("$own$k.ppm", "the picture")?, p.width, p.height) ?? fail Stop { why: "the picture came out damaged" }) }
+    out
+}
+
+fn play(root: str, a: Game) -> Answer needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let at = home(root, a.game)?
+    if !named(a.name) { fail Stop { why: "`${a.name}` is not a name for a play: small letters, digits and _" } }
+    if a.picture > 1600 || (a.picture > 0 && a.picture < 64) { fail Stop { why: "a picture is 64 to 1600 wide, or 0 for none" } }
+    let short = "examples/${a.game}/${a.name}.play"
+    let now = kept("$at/${a.name}.play", short, a.text, a.edits, play.words.LARGEST)?
+    let (p, wrong) = play.words.read(now, a.picture)
+    if wrong.len() > 0 { return told(std.text.replace(stage.look.wrong(wrong), "nothing drawn", "nothing played")) }
+    if !there("$root/build/stage/shot")? { fail Stop { why: "games are played on Linux only, after scripts/stage.sh" } }
+    compiled(root, a.game)?
+    let own = "$root/build/play/${a.game}/${std.sys.Process.pid()}-"
+    write("$own.steps", "the steps", p.steps)?
+    let out: Result<Answer, str> = try { .Ok(played(root, at, a.game, own, p)?) } catch { Stop { why } => .Err(why) }
+    let files: Vec<str> = ["$own.steps"]
+    for k in 1..play.words.PHOTOS + 2 { files.push("$own$k.ppm") }
+    for file in files { if there(file)? { std.sys.Fs.remove(file) catch { e => fail Stop { why: "cannot delete $file: ${said(e)}" } } } }
+    match move out {
+        .Ok(answer) => answer,
+        .Err(why) => fail Stop { why },
+    }
+}
+
+/// What a file should hold now: the whole new text, or the old one after the edits. Kept even with mistakes, so that a small
+/// edit can mend them.
+fn kept(file: str, short: str, whole: str, edits: Vec<Edit>, most: u64) -> str needs { std.sys.Fs } fails { Stop } {
+    if whole != "" && edits.len() > 0 { fail Stop { why: "send the whole text or edits, not both" } }
+    let now = if whole != "" { whole.clone() } else {
+        if !there(file)? && edits.len() == 0 { fail Stop { why: "there is no $short yet. Send `text`" } }
+        changed(if there(file)? { text(file, short)? } else { "" }, edits)?
+    }
+    if now.len() > most { fail Stop { why: "$short is at most $most letters" } }
+    if whole != "" || edits.len() > 0 { write(file, short, now)? }
+    now
 }
 
 fn write_level(root: str, a: Which) -> str needs { std.sys.Fs } fails { Stop } {
@@ -258,6 +330,11 @@ fn answer(root: str, call: mcp.Tool.Call) -> Answer needs { std.sys.Fs, std.sys.
         let _ = call.decode<Nothing>()?
         return plain(text("$root/docs/STAGE.md", "docs/STAGE.md")?)
     }
+    if call.name == "play_guide" {
+        let _ = call.decode<Nothing>()?
+        return plain(text("$root/docs/PLAY.md", "docs/PLAY.md")?)
+    }
+    if call.name == "play" { return play(root, call.decode<Game>()?)? }
     if call.name == "models" { return plain(models(root, call.decode<OneGame>()?.game)?) }
     if call.name == "write_level" { return plain(write_level(root, call.decode<Which>()?)?) }
     scene(root, call.decode<Work>()?)?
@@ -271,9 +348,8 @@ fn letters(p: [u8]) -> str {
 }
 
 fn result(a: Answer) -> mcp.Tool.Result {
-    if a.bad { return mcp.Tool.Result.error(a.text.clone()) }
-    let r = mcp.Tool.Result.text(a.text.clone())
-    if a.picture is .Some(p) { r.content.push(mcp.Content.Image { data_base64: letters(p), mime_type: "image/png" }) }
+    let r = if a.bad { mcp.Tool.Result.error(a.text.clone()) } else { mcp.Tool.Result.text(a.text.clone()) }
+    for p in a.pictures { r.content.push(mcp.Content.Image { data_base64: letters(p), mime_type: "image/png" }) }
     r
 }
 
@@ -291,11 +367,26 @@ fn serve(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails {
     }
 }
 
-/// The first argument is the engine folder; without it, the folder the server starts in.
+/// Plays a game once for a script: the answer goes to the error output, and a failed check ends with 1.
+fn once(root: str, game: str, name: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let a = try { play(root, Game { game: game.clone(), name: name.clone(), picture: 0 })? } catch { Stop { why } => told("$why\n") }
+    std.sys.Stdio.eprintln("$game/$name:\n${a.text.trim()}")
+    if a.bad { 1 } else { 0 }
+}
+
+/// The first argument is the engine folder; without it, the folder the server starts in. `play`, a game and the name of a play
+/// after it play that once, without a server.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let root = if std.sys.Env.arg(0) is .Some(a) { a } else { "." }
     if !(try { there("$root/docs/STAGE.md")? } catch { Stop { why } => { std.sys.Stdio.eprintln("marrow-stage: $why"); false } }) {
         std.sys.Stdio.eprintln("marrow-stage: $root is not the engine folder. Give its path as the first argument.")
+        return 1
+    }
+    if std.sys.Env.arg(1) is .Some(w) {
+        if w == "play" {
+            if std.sys.Env.arg(2) is .Some(game) { return once(root, game, std.sys.Env.arg(3) ?? "play") }
+        }
+        std.sys.Stdio.eprintln("marrow-stage: after the engine folder comes nothing, or `play <game> <name>`")
         return 1
     }
     try { serve(root)?; 0 } catch {

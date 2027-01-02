@@ -28,7 +28,7 @@ Work like this:
 3. Trust the numbers of the report for distances, and the picture for looks. Leave pictures out with `picture: 0` while only numbers matter. `camera` looks from elsewhere once.
 4. A new game shows its `scene.stage` by itself, see below. For a game with a `level.blood` of its own, `write_level` writes the scene as one.
 
-The report compares the boxes around things, so round or hollow things may be told though nothing touches. The picture comes from the engine's own renderer and stands still: no rules, smoke or menus.
+The report compares the boxes around things, so round or hollow things may be told though nothing touches. The picture comes from the engine's own renderer and stands still: no rules, smoke or menus. To see the running game, `play` it, see `docs/PLAY.md`.
 
 ## In a game
 

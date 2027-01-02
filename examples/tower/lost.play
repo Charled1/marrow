@@ -1,0 +1,9 @@
+// Nobody builds, on a phone held upright, in Turkish.
+screen tall
+language tr
+tap "Oyna"
+see "Geçtiler" within 60
+see "Durdurulan 0/8"
+tap "Ana menü"
+see "Oyna" within 2
+count enemy 0
